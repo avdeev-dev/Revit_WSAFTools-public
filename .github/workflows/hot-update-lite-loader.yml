@@ -36,5 +36,5 @@ jobs:
         run: |
           dotnet build lite-evidence/tools/LiteLoaderSmoke/LiteLoaderSmoke.csproj -c Release
           if ($LASTEXITCODE -ne 0) { throw 'Harness compilation failed' }
-          & ./lite-evidence/tools/LiteLoaderSmoke/bin/Release/net48/LiteLoaderSmoke.exe ./src/Loader/bin/Release/2024/VKiPT.Utilities.dll ./src/Core/bin/Release/2024/VKiPT.Utilities.Core.dll WFAS_Tools
+          & ./lite-evidence/tools/LiteLoaderSmoke/bin/Release/2024/LiteLoaderSmoke.exe ./src/Loader/bin/Release/2024/VKiPT.Utilities.dll ./src/Core/bin/Release/2024/VKiPT.Utilities.Core.dll WFAS_Tools
           if ($LASTEXITCODE -ne 0) { throw 'Loader gate evidence failed' }
