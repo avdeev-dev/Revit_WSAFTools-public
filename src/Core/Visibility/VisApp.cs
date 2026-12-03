@@ -1,0 +1,324 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Events;
+using Autodesk.Revit.DB.ExtensibleStorage;
+using Autodesk.Revit.UI;
+using Autodesk.Revit.UI.Events;
+
+namespace VKiPT.Utilities
+{
+    internal sealed class VisItem
+    {
+        public long Id;
+        public string Name = "";
+        public bool On;                 // для связей — видимость экземпляра
+        public long WsId;
+        public string WsName = "";
+        public bool WsOn;               // для связей — рабочий набор включён на виде
+    }
+
+    /// <summary>Состояние активного вида для панели (читается в контексте Revit API).</summary>
+    internal sealed class VisSnapshot
+    {
+        public bool ViewOk, Workshared, IsTemp;
+        public string ViewName = "", Template = "", Problem = "";
+        // Identity only; the WPF thread never reads Revit objects. Rechecked inside ExternalEvent.
+        internal Document SourceDocument;
+        internal string SourceViewUid;
+        public List<VisItem> Links = new List<VisItem>(), Model = new List<VisItem>(), Annot = new List<VisItem>(), Filters = new List<VisItem>();
+    }
+
+    /// <summary>
+    /// Служба панели «Фильтры и видимость»: чтение состояния вида и изменения — только через внешнее событие Revit (панель немодальная),
+    /// подписка на смену вида и изменения модели (обновить панель). Один экземпляр на сеанс; при обновлении ядра прежний отписывается.
+    /// </summary>
+    internal sealed class VisApp : IDisposable
+    {
+        const string InstanceKey = "VKiPT.VisApp", PaneHostKey = "VKiPT.VisPaneHost";
+        public static readonly Guid PaneGuid = new Guid("9A4E1C62-3D7B-4F25-8B90-5E2C7A1D4F36");
+
+        public readonly TasksBridge Bridge;
+        readonly UIApplication _uiapp;
+        readonly EventHandler<ViewActivatedEventArgs> _onView;
+        readonly EventHandler<DocumentChangedEventArgs> _onDoc;
+        VisPaneView _view;
+        bool _disposed;
+
+        public static VisApp Ensure(UIApplication app)
+        {
+            var old = AppDomain.CurrentDomain.GetData(InstanceKey) as IDisposable;
+            if (old != null)
+            {
+                if (old is VisApp same && !same._disposed) return same;
+                try { old.Dispose(); } catch { }
+            }
+            CrashLog.Install();
+            var a = new VisApp(app);
+            AppDomain.CurrentDomain.SetData(InstanceKey, a);
+            return a;
+        }
+
+        VisApp(UIApplication app)
+        {
+            _uiapp = app;
+            Bridge = TasksBridge.Create();
+            _onView = (s, e) => _view?.RequestRefresh();
+            _onDoc = (s, e) => _view?.RequestRefresh();
+            try { app.ViewActivated += _onView; } catch { }
+            try { app.Application.DocumentChanged += _onDoc; } catch { }
+            AttachPane();
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            try { _uiapp.ViewActivated -= _onView; } catch { }
+            try { _uiapp.Application.DocumentChanged -= _onDoc; } catch { }
+            try { _view?.Detach(); } catch { }
+            try { Bridge.Dispose(); } catch (Exception ex) { CrashLog.Write(ex, "видимость: освобождение ExternalEvent"); }
+            try { AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", null); } catch { }
+        }
+
+        bool _paneRegistered, _dark;
+
+        /// <summary>Фабрика содержимого для Revit (новое содержимое при каждом перевстраивании) + заполнить уже созданную панель.</summary>
+        void AttachPane()
+        {
+            try
+            {
+                _paneRegistered = AppDomain.CurrentDomain.GetData(PaneHostKey + ".Registered") is bool reg && reg;
+                if (!_paneRegistered) return;
+                _dark = FluentTheme.RevitDark();
+                AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", (Func<System.Windows.FrameworkElement>)CreateView);
+                if (AppDomain.CurrentDomain.GetData(PaneHostKey) is System.Windows.Controls.Panel host)
+                {
+                    foreach (var old in host.Children.OfType<VisPaneView>()) old.Detach();
+                    host.Children.Clear();
+                    host.Children.Add(CreateView());
+                }
+            }
+            catch (Exception ex) { CrashLog.Write(ex, "видимость: панель"); }
+        }
+
+        System.Windows.FrameworkElement CreateView()
+        {
+            try { _view?.Detach(); } catch { }
+            _view = new VisPaneView(this, _dark);
+            return _view;
+        }
+
+        public bool HasPane => _paneRegistered;
+
+        public void ShowPane(UIApplication app)
+        {
+            if (!_paneRegistered) { TaskDialog.Show("Фильтры и видимость", "Панель не зарегистрирована. Перезапустите Revit после установки плагина."); return; }
+            try { app.GetDockablePane(new DockablePaneId(PaneGuid)).Show(); } catch (Exception ex) { CrashLog.Write(ex, "видимость: показ панели"); }
+            _view?.RequestRefresh();
+        }
+
+        /// <summary>Прочитать состояние вида и показать в панели.</summary>
+        public void Refresh()
+        {
+            if (_disposed) return;
+            if (!Bridge.TryRun(app =>
+            {
+                if (_disposed) return;
+                var snap = Snapshot(app);
+                var view = _view;
+                view?.Post(() => view.Apply(snap, null));
+            }, out var reason)) Reject(reason);
+        }
+
+        /// <summary>Выполнить действие с видом (в контексте Revit API), затем показать новое состояние; message — текст для строки состояния.</summary>
+        public void Do(VisSnapshot expected, Func<UIApplication, string> action)
+        {
+            if (_disposed) return;
+            if (!Bridge.TryRun(app =>
+            {
+                if (_disposed) return;
+                string msg;
+                try
+                {
+                    var doc = app.ActiveUIDocument?.Document;
+                    var active = doc?.ActiveView;
+                    if (expected == null || !expected.ViewOk || doc == null || active == null ||
+                        expected.SourceDocument == null || !expected.SourceDocument.Equals(doc) ||
+                        !string.Equals(expected.SourceViewUid, active.UniqueId, StringComparison.Ordinal))
+                        msg = "Активная модель или вид изменились. Список обновлён; повторите действие.";
+                    else msg = action(app);
+                }
+                catch (Exception ex) { msg = ex.Message; CrashLog.Write(ex, "видимость: действие"); }
+                var snap = Snapshot(app);
+                var view = _view;
+                view?.Post(() => view.Apply(snap, msg));
+            }, out var reason)) Reject(reason);
+        }
+
+        void Reject(string reason)
+        {
+            // Drop stale rows; a fresh snapshot is required before another model action.
+            var view = _view;
+            view?.Post(() => { if (!_disposed) view.Apply(new VisSnapshot { Problem = reason }, null); });
+        }
+
+        // ------------------------------------------------------------ чтение состояния
+
+        static View ActiveView(UIApplication app) => app.ActiveUIDocument?.Document?.ActiveView;
+
+        static bool Supported(View v) =>
+            v != null && !v.IsTemplate && (v is ViewPlan || v is ViewSection || v is View3D || v.ViewType == ViewType.Elevation || v.ViewType == ViewType.Detail);
+
+        public static VisSnapshot Snapshot(UIApplication app)
+        {
+            var s = new VisSnapshot();
+            try
+            {
+                var doc = app.ActiveUIDocument?.Document;
+                var v = doc?.ActiveView;
+                if (doc == null || v == null) { s.Problem = "Нет открытой модели."; return s; }
+                s.ViewName = v.Name;
+                if (!Supported(v)) { s.Problem = "Откройте план, разрез, фасад или 3D-вид."; return s; }
+                s.SourceDocument = doc; s.SourceViewUid = v.UniqueId;
+                s.ViewOk = true;
+                s.Workshared = doc.IsWorkshared;
+                s.IsTemp = TempOf(v) != null;
+                if (v.ViewTemplateId != ElementId.InvalidElementId) s.Template = doc.GetElement(v.ViewTemplateId)?.Name ?? "";
+
+                // связи
+                bool linksCatHidden = false;
+                try { linksCatHidden = v.GetCategoryHidden(new ElementId(BuiltInCategory.OST_RvtLinks)); } catch { }
+                var wt = doc.IsWorkshared ? doc.GetWorksetTable() : null;
+                var insts = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToList();
+                var counts = new Dictionary<string, int>();
+                foreach (var inst in insts.OrderBy(i => doc.GetElement(i.GetTypeId())?.Name ?? i.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(i=>i.Id.Value))
+                {
+                    string name = doc.GetElement(inst.GetTypeId())?.Name ?? inst.Name;
+                    counts[name] = counts.TryGetValue(name, out int c) ? c + 1 : 1;
+                    var it = new VisItem { Id = inst.Id.Value, Name = counts[name] > 1 ? $"{name} (#{counts[name]})" : name };
+                    try { it.On = !linksCatHidden && !inst.IsHidden(v); } catch { it.On = !linksCatHidden; }
+                    if (wt != null)
+                    {
+                        it.WsId = inst.WorksetId.IntegerValue;
+                        try { it.WsName = wt.GetWorkset(inst.WorksetId)?.Name ?? ""; } catch { }
+                        try { it.WsOn = v.IsWorksetVisible(inst.WorksetId); } catch { }
+                    }
+                    s.Links.Add(it);
+                }
+
+                // категории, как в «Переопределении видимости/графики»
+                foreach (Category c in doc.Settings.Categories)
+                {
+                    if (c == null || c.Parent != null) continue;
+                    bool model = c.CategoryType == CategoryType.Model, annot = c.CategoryType == CategoryType.Annotation;
+                    if (!model && !annot) continue;
+                    try { if (!c.get_AllowsVisibilityControl(v)) continue; } catch { continue; }
+                    if (c.Id.Value == (long)BuiltInCategory.OST_RvtLinks) continue;     // связи — на вкладке «Связи»
+                    var it = new VisItem { Id = c.Id.Value, Name = c.Name };
+                    try { it.On = !v.GetCategoryHidden(c.Id); } catch { }
+                    (model ? s.Model : s.Annot).Add(it);
+                }
+                s.Model = s.Model.OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                s.Annot = s.Annot.OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+
+                // фильтры вида
+                foreach (var id in v.GetFilters())
+                {
+                    var it = new VisItem { Id = id.Value, Name = doc.GetElement(id)?.Name ?? id.ToString() };
+                    try { it.On = v.GetFilterVisibility(id); } catch { }
+                    s.Filters.Add(it);
+                }
+            }
+            catch (Exception ex) { s.Problem = "Не удалось прочитать вид: " + ex.Message; CrashLog.Write(ex, "видимость: чтение вида"); }
+            return s;
+        }
+
+        // ------------------------------------------------------------ изменения (по одной операции на щелчок)
+
+        static string InView(UIApplication app, string name, Action<Document, View> change)
+        {
+            var doc = app.ActiveUIDocument?.Document;
+            var v = doc?.ActiveView;
+            if (doc == null || !Supported(v)) return "Откройте план, разрез, фасад или 3D-вид.";
+            using (var t = new Transaction(doc, name))
+            {
+                t.Start();
+                try { change(doc, v); t.Commit(); return null; }
+                catch (Exception ex)
+                {
+                    t.RollBack();
+                    return v.ViewTemplateId != ElementId.InvalidElementId
+                        ? $"Видимостью управляет шаблон вида «{doc.GetElement(v.ViewTemplateId)?.Name}». Измените шаблон или отключите его у вида."
+                        : "Не удалось изменить: " + ex.Message;
+                }
+            }
+        }
+
+        public static string ToggleCategory(UIApplication app, long id) =>
+            InView(app, "Видимость категории", (doc, v) => { var cid = new ElementId(id); v.SetCategoryHidden(cid, !v.GetCategoryHidden(cid)); });
+
+        public static string ToggleFilter(UIApplication app, long id) =>
+            InView(app, "Видимость фильтра", (doc, v) => { var fid = new ElementId(id); v.SetFilterVisibility(fid, !v.GetFilterVisibility(fid)); });
+
+        public static string ToggleLink(UIApplication app, long id) =>
+            InView(app, "Видимость связи", (doc, v) =>
+            {
+                var lid = new ElementId(id);
+                var inst = doc.GetElement(lid);
+                if (inst == null) return;
+                var cat = new ElementId(BuiltInCategory.OST_RvtLinks);
+                bool catHidden = v.GetCategoryHidden(cat);
+                bool visible = !catHidden && !inst.IsHidden(v);
+                if (visible) v.HideElements(new List<ElementId> { lid });
+                else
+                {
+                    if (catHidden) v.SetCategoryHidden(cat, false);
+                    if (inst.IsHidden(v)) v.UnhideElements(new List<ElementId> { lid });
+                }
+            });
+
+        public static string ToggleWorkset(UIApplication app, long wsId) =>
+            InView(app, "Рабочий набор связи на виде", (doc, v) =>
+            {
+                if (!doc.IsWorkshared) return;
+                var ws = new WorksetId((int)wsId);
+                v.SetWorksetVisibility(ws, v.IsWorksetVisible(ws) ? WorksetVisibility.Hidden : WorksetVisibility.Visible);
+            });
+
+        // ------------------------------------------------------------ полупрозрачность (временный вид)
+
+        static readonly Guid TempSchemaGuid = new Guid("E2B7A95C-41D6-4C8E-9F3A-6D0B2C8E7A14");
+
+        /// <summary>Временный вид плагина — UniqueId исходного вида; иначе null.</summary>
+        static string TempOf(View v)
+        {
+            try
+            {
+                var s = Schema.Lookup(TempSchemaGuid);
+                if (s == null) return null;
+                var e = v.GetEntity(s);
+                if (!e.IsValid()) return null;
+                var of = e.Get<string>("Of");
+                return string.IsNullOrEmpty(of) ? null : of;
+            }
+            catch { return null; }
+        }
+
+        // Recovery only for views created by older releases. Never create or delete views here.
+        public static string ReturnFromLegacyView(UIApplication app)
+        {
+            var uidoc=app.ActiveUIDocument;
+            var doc=uidoc?.Document;
+            var view=doc?.ActiveView;
+            if(view==null)return "Нет активного вида.";
+            var source=TempOf(view);
+            if(source==null)return "Активный вид не является прежним временным видом.";
+            var original=doc.GetElement(source) as View;
+            if(original==null)return "Исходный вид не найден. Откройте нужный вид вручную.";
+            uidoc.ActiveView=original;
+            return "Открыт исходный вид. Прежняя копия сохранена; при необходимости удалите её вручную.";
+        }
+    }
+}

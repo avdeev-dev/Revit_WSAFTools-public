@@ -1,0 +1,173 @@
+<Project>
+  <!-- The hot-safe list contains only previously reviewed synchronous/modal commands.
+       New files, loader changes, common code, background services and configs require restart.
+       Review this list if a command starts retaining Revit state or callbacks after Execute. -->
+  <PropertyGroup>
+    <VKiPTContractRoot>$(MSBuildThisFileDirectory)..\</VKiPTContractRoot>
+  </PropertyGroup>
+  <!-- Use the actual absolute input path, not RecursiveDir metadata which
+       may disappear when items are returned by a task. Build-time only. -->
+  <UsingTask TaskName="VKiPTWriteHotContract" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <RepositoryRoot Required="true" />
+      <ProjectDirectory Required="true" />
+      <OutputFile Required="true" />
+      <Year Required="true" />
+      <LoaderFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <CoreFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <SharedFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <RootFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <ToolsFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Text" />
+      <Using Namespace="System.Linq" />
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="System.Security.Cryptography" />
+      <Using Namespace="Microsoft.Build.Framework" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        if (Year != "2024" && Year != "2025" && Year != "2026" && Year != "2027")
+            throw new InvalidDataException("Unsupported Revit year.");
+        var root = Path.GetFullPath(RepositoryRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var rows = new SortedDictionary<string,string>(StringComparer.Ordinal);
+        Action<string,string,ITaskItem[]> collect = (group, directory, items) =>
+        {
+            if (items == null || items.Length == 0)
+                throw new InvalidDataException("Empty contract group: " + group);
+            string prefix = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            foreach (var item in items)
+            {
+                string full = Path.GetFullPath(item.GetMetadata("FullPath"));
+                if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("File outside contract group: " + group);
+                string relative = full.Substring(prefix.Length).Replace('\\', '/');
+                if (relative.Split('/').Any(x => x.Length == 0 || x == "." || x == "..") ||
+                    relative.IndexOfAny(new[] {'|', '\r', '\n', ':', ';'}) >= 0 ||
+                    ((group == "Root" || group == "Tools") && relative.Contains("/")))
+                    throw new InvalidDataException("Invalid relative contract path: " + group);
+                string key = group + "/" + relative;
+                if (!names.Add(key) || names.Count > 4096)
+                    throw new InvalidDataException("Duplicate or excessive contract files: " + key);
+                using (var stream = File.OpenRead(full))
+                using (var sha = SHA256.Create())
+                    rows.Add(key, BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", ""));
+            }
+        };
+        collect("Loader", Path.Combine(root, "src", "Loader"), LoaderFiles);
+        collect("Core", Path.Combine(root, "src", "Core"), CoreFiles);
+        collect("Shared", Path.Combine(root, "src", "Shared"), SharedFiles);
+        collect("Root", root, RootFiles);
+        collect("Tools", Path.Combine(root, "tools"), ToolsFiles);
+        var content = new UTF8Encoding(false).GetBytes("Revit=" + Year + "\n" +
+            string.Join("\n", rows.Select(x => x.Key + "|" + x.Value)) + "\n");
+        if (content.Length > 2 * 1024 * 1024 || rows.Count < 10)
+            throw new InvalidDataException("Generated contract outside size/row limits.");
+        string output = Path.GetFullPath(Path.Combine(ProjectDirectory, OutputFile));
+        Directory.CreateDirectory(Path.GetDirectoryName(output));
+        if (!File.Exists(output) || new FileInfo(output).Length != content.Length ||
+            !File.ReadAllBytes(output).SequenceEqual(content))
+            File.WriteAllBytes(output, content);
+        Log.LogMessage(MessageImportance.High, "VKiPT.HotContract: {0} files, {1} bytes", rows.Count, content.Length);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="VKiPTGenerateHotContract" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <_VKiPTLoader Include="$(VKiPTContractRoot)src\Loader\**\*"
+        Exclude="$(VKiPTContractRoot)src\Loader\bin\**;$(VKiPTContractRoot)src\Loader\obj\**" />
+      <_VKiPTCore Include="$(VKiPTContractRoot)src\Core\**\*"
+        Exclude="$(VKiPTContractRoot)src\Core\bin\**;$(VKiPTContractRoot)src\Core\obj\**;
+        $(VKiPTContractRoot)src\Core\AutoTag\AutoDimCommand.cs;
+        $(VKiPTContractRoot)src\Core\AutoTag\AutoTagCommand.cs;
+        $(VKiPTContractRoot)src\Core\AutoTag\AutoTagForm.cs;
+        $(VKiPTContractRoot)src\Core\AutoTag\AutoTagService.cs;
+        $(VKiPTContractRoot)src\Core\Documentation\AnnotationAudit.cs;
+        $(VKiPTContractRoot)src\Core\Documentation\AnnotationPlacement.cs;
+        $(VKiPTContractRoot)src\Core\Documentation\DimensionPlacement.cs;
+        $(VKiPTContractRoot)src\Core\Documentation\DocumentationAuditCommand.cs;
+        $(VKiPTContractRoot)src\Core\Documentation\DocumentationAuditForm.cs;
+        $(VKiPTContractRoot)src\Core\Documentation\SectionEnvelope.cs;
+        $(VKiPTContractRoot)src\Core\Documentation\SheetPacking.cs;
+        $(VKiPTContractRoot)src\Core\Documentation\BundleSearch.cs;
+        $(VKiPTContractRoot)src\Core\Section\SelectionSection.cs;
+        $(VKiPTContractRoot)src\Core\CeilingSpace\AbCeilingCommand.cs;
+        $(VKiPTContractRoot)src\Core\CeilingSpace\AbCeilingForm.cs;
+        $(VKiPTContractRoot)src\Core\CeilingSpace\AbCeilingService.cs;
+        $(VKiPTContractRoot)src\Core\ClearHeight\CalloutMaker.cs;
+        $(VKiPTContractRoot)src\Core\ClearHeight\ClearHeightAnalyzer.cs;
+        $(VKiPTContractRoot)src\Core\ClearHeight\ElementPainter.cs;
+        $(VKiPTContractRoot)src\Core\ClearHeight\ExcelReport.cs;
+        $(VKiPTContractRoot)src\Core\ClearHeight\Geometry.cs;
+        $(VKiPTContractRoot)src\Core\ClearHeight\ModelSource.cs;
+        $(VKiPTContractRoot)src\Core\ClearHeight\PlanRegionTiles.cs;
+        $(VKiPTContractRoot)src\Core\ClearHeight\RoomReader.cs;
+        $(VKiPTContractRoot)src\Core\ClearHeight\Settings.cs;
+        $(VKiPTContractRoot)src\Core\ClearHeight\SettingsForm.cs;
+        $(VKiPTContractRoot)src\Core\CopyInsert\CopyInsertCommand.cs;
+        $(VKiPTContractRoot)src\Core\CopyInsert\CopyInsertForm.cs;
+        $(VKiPTContractRoot)src\Core\CopyInsert\CopyInsertService.cs;
+        $(VKiPTContractRoot)src\Core\FamilyParams\FamilyParamCommand.cs;
+        $(VKiPTContractRoot)src\Core\FamilyParams\FamilyParamErrorsForm.cs;
+        $(VKiPTContractRoot)src\Core\FamilyParams\FamilyParamFiller.cs;
+        $(VKiPTContractRoot)src\Core\FamilyParams\FamilyParamForm.cs;
+        $(VKiPTContractRoot)src\Core\FamilyParams\FamilyParamSettings.cs;
+        $(VKiPTContractRoot)src\Core\FindSelected\FindSelectedCommand.cs;
+        $(VKiPTContractRoot)src\Core\Fish\FishCommand.cs;
+        $(VKiPTContractRoot)src\Core\Fish\FishForm.cs;
+        $(VKiPTContractRoot)src\Core\Fish\FishService.cs;
+        $(VKiPTContractRoot)src\Core\Legend\SystemLegendCommand.cs;
+        $(VKiPTContractRoot)src\Core\Legend\SystemLegendForm.cs;
+        $(VKiPTContractRoot)src\Core\Legend\SystemLegendService.cs;
+        $(VKiPTContractRoot)src\Core\LowHeight\LowHeightCommand.cs;
+        $(VKiPTContractRoot)src\Core\LowHeight\LowHeightForm.cs;
+        $(VKiPTContractRoot)src\Core\LowHeight\LowHeightService.cs;
+        $(VKiPTContractRoot)src\Core\OffsetCopy\OffsetCopyCommand.cs;
+        $(VKiPTContractRoot)src\Core\OffsetCopy\OffsetCopyService.cs;
+        $(VKiPTContractRoot)src\Core\PipeAlign\PipeSpacingCommand.cs;
+        $(VKiPTContractRoot)src\Core\Openings\BoxCalibrate.cs;
+        $(VKiPTContractRoot)src\Core\Openings\BoxCorrect.cs;
+        $(VKiPTContractRoot)src\Core\Openings\BoxCorrectCommands.cs;
+        $(VKiPTContractRoot)src\Core\Openings\OpeningCheck.cs;
+        $(VKiPTContractRoot)src\Core\Openings\OpeningCheckCommand.cs;
+        $(VKiPTContractRoot)src\Core\Openings\OpeningCommand.cs;
+        $(VKiPTContractRoot)src\Core\Openings\OpeningForm.cs;
+        $(VKiPTContractRoot)src\Core\Openings\OpeningService.cs;
+        $(VKiPTContractRoot)src\Core\Risers\RiserCommand.cs;
+        $(VKiPTContractRoot)src\Core\Risers\RiserForm.cs;
+        $(VKiPTContractRoot)src\Core\Risers\RiserNumbering.cs;
+        $(VKiPTContractRoot)src\Core\Risers\RiserSettings.cs;
+        $(VKiPTContractRoot)src\Core\RotateAxis\RotateAxisCommand.cs;
+        $(VKiPTContractRoot)src\Core\Section\SectionCommand.cs;
+        $(VKiPTContractRoot)src\Core\Section\SectionForm.cs;
+        $(VKiPTContractRoot)src\Core\Section\SectionService.cs;
+        $(VKiPTContractRoot)src\Core\Sheets\SheetsCommands.cs;
+        $(VKiPTContractRoot)src\Core\Sheets\SheetsForms.cs;
+        $(VKiPTContractRoot)src\Core\Sheets\SheetsService.cs;
+        $(VKiPTContractRoot)src\Core\TagAlign\TagAlignCommands.cs;
+        $(VKiPTContractRoot)src\Core\TagAlign\TagAlignService.cs;
+        $(VKiPTContractRoot)src\Core\ViewAlign\AlignRotationCommand.cs;
+        $(VKiPTContractRoot)src\Core\ViewAlign\ModelAnglesCommand.cs;
+        $(VKiPTContractRoot)src\Core\ViewAlign\ViewAlignCommands.cs;
+        $(VKiPTContractRoot)src\Core\ViewFilters\VfCommands.cs;
+        $(VKiPTContractRoot)src\Core\ViewFilters\VfFilterService.cs;
+        $(VKiPTContractRoot)src\Core\ViewFilters\VfForm.cs;
+        $(VKiPTContractRoot)src\Core\ViewFilters\VfModel.cs" />
+      <_VKiPTShared Include="$(VKiPTContractRoot)src\Shared\**\*" />
+      <_VKiPTRoot Include="$(VKiPTContractRoot)Directory.Build.props;$(VKiPTContractRoot)BUILD_Revit*.bat;$(VKiPTContractRoot)VKiPT_Utilities*.addin" />
+      <_VKiPTTools Include="$(VKiPTContractRoot)tools\HotUpdateContract.targets;$(VKiPTContractRoot)tools\WFAS.HotContract.props;$(VKiPTContractRoot)tools\install.bat;$(VKiPTContractRoot)tools\rollback.bat;$(VKiPTContractRoot)tools\uninstall.bat;$(VKiPTContractRoot)tools\make_hashes.bat" />
+    </ItemGroup>
+    <VKiPTWriteHotContract RepositoryRoot="$(VKiPTContractRoot)"
+        ProjectDirectory="$(MSBuildProjectDirectory)"
+        OutputFile="$(IntermediateOutputPath)vkipt-hot-contract.txt"
+        Year="$(RevitVersion)"
+        LoaderFiles="@(_VKiPTLoader)" CoreFiles="@(_VKiPTCore)" SharedFiles="@(_VKiPTShared)"
+        RootFiles="@(_VKiPTRoot)" ToolsFiles="@(_VKiPTTools)" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(IntermediateOutputPath)vkipt-hot-contract.txt" LogicalName="VKiPT.HotContract" />
+    </ItemGroup>
+  </Target>
+</Project>

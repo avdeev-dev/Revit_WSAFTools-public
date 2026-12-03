@@ -1,0 +1,107 @@
+using System;
+using System.Linq;
+using System.Collections.Generic;
+using Autodesk.Revit.Attributes;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
+using DialogResult = System.Windows.Forms.DialogResult;
+using TaskDialog = Autodesk.Revit.UI.TaskDialog;
+
+namespace VKiPT.Utilities
+{
+    [Transaction(TransactionMode.Manual)]
+    public class ViewsToSheetCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
+        {
+            const string title = "Разместить на новом листе";
+            var uidoc = data.Application.ActiveUIDocument;
+            var doc = uidoc?.Document;
+            if (doc == null || doc.IsFamilyDocument) return Result.Cancelled;
+            var views = SheetsService.SelectedViews(uidoc);
+            if (views.Count == 0)
+            {
+                TaskDialog.Show(title, "Выделите виды в диспетчере проекта (Ctrl или Shift для нескольких) и запустите команду снова.");
+                return Result.Cancelled;
+            }
+            try
+            {
+                SheetOptions options;
+                using(var f=new ViewsToSheetForm(doc,views))
+                {
+                    if(f.ShowDialog(new WindowWrapper(data.Application.MainWindowHandle))!=DialogResult.OK)return Result.Cancelled;
+                    options=f.Options;
+                }
+                ViewSheet first;
+                List<string> log;
+                using(var group=new TransactionGroup(doc,"Компоновка новых листов"))
+                {
+                    if(group.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать компоновку.");
+                    log=SheetsService.Place(doc,views,options,out first);
+                    if(first==null)
+                    {
+                        if(group.RollBack()!=TransactionStatus.RolledBack)throw new InvalidOperationException("Не удалось отменить компоновку.");
+                        TaskDialog.Show(title,string.Join("\n",log));
+                        return Result.Cancelled;
+                    }
+                    var preview=new TaskDialog(title){MainInstruction="Проверьте результат компоновки перед сохранением",
+                        MainContent=log[0]+"\nОтмена удалит все созданные в этом запуске листы.",
+                        ExpandedContent=string.Join("\n",log.Skip(1)),CommonButtons=TaskDialogCommonButtons.Cancel};
+                    preview.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,"Подтвердить создание листов");
+                    if(preview.Show()!=TaskDialogResult.CommandLink1)
+                    {
+                        if(group.RollBack()!=TransactionStatus.RolledBack)throw new InvalidOperationException("Не удалось отменить компоновку.");
+                        return Result.Cancelled;
+                    }
+                    if(group.Assimilate()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил компоновку.");
+                }
+                if(options.Open&&first!=null)
+                    try{uidoc.ActiveView=first;}catch(Exception ex){CrashLog.Write(ex,"листы: открытие");TaskDialog.Show(title,"Листы созданы; открыть первый не удалось: "+ex.Message);}
+
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                message = ex.Message;
+                TaskDialog.Show(title + " — ошибка", ex.ToString());
+                return Result.Failed;
+            }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class RenameViewsCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
+        {
+            const string title = "Переименовать виды по маске";
+            var uidoc = data.Application.ActiveUIDocument;
+            var doc = uidoc?.Document;
+            if (doc == null || doc.IsFamilyDocument) return Result.Cancelled;
+            var views = SheetsService.SelectedViews(uidoc, includeSheets: true);
+            if (views.Count == 0)
+            {
+                TaskDialog.Show(title, "Выделите виды (или листы) в диспетчере проекта и запустите команду снова.");
+                return Result.Cancelled;
+            }
+            try
+            {
+                List<(View v,string newName,string note)> plan;
+                using(var f=new RenameViewsForm(doc,views))
+                {
+                    if(f.ShowDialog(new WindowWrapper(data.Application.MainWindowHandle))!=DialogResult.OK)return Result.Cancelled;
+                    plan=f.Plan.ToList();
+                }
+                var log=SheetsService.Rename(doc,plan);
+                TaskDialog.Show(title, string.Join("\n", log));
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                message = ex.Message;
+                TaskDialog.Show(title + " — ошибка", ex.ToString());
+                return Result.Failed;
+            }
+        }
+    }
+}

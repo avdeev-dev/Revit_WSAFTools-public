@@ -1,0 +1,300 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
+using VKiPT.Utilities.Documentation;
+
+namespace VKiPT.Utilities
+{
+    public class ViewExportOptions
+    {
+        public string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "VKiPT_Экспорт");
+        public string Mask = "{view}";
+        public bool OpenFolder = true;
+        public bool AskFolder = true;             // перед выгрузкой — окно выбора папки назначения (окно проводника)
+        // PDF
+        public string Paper = "Default";          // имя значения ExportPaperFormat (Default — по размеру вида)
+        public int Orientation;                   // 0 — авто, 1 — книжная, 2 — альбомная
+        public bool FitToPage;                    // false — масштаб 100 %
+        public int Color;                         // 0 — цветной, 1 — оттенки серого, 2 — чёрно-белый
+        public bool HideCrop = true, HideScope = true, HideRefPlanes = true, HideUnrefTags = true;
+        public bool ThinLines;                    // PDF только тонкими линиями (на время выгрузки — толщины = 1, затем откат)
+        public bool DeletePcp = true;             // DWG: удалять файлы .pcp, созданные выгрузкой
+        public List<string> Favorites = new List<string>();   // избранные папки (до 8 — быстрый список на ленте)
+        // DWG
+        public string DwgSetup = "";              // настройка экспорта DWG проекта; пусто — по умолчанию
+        // оптимизация размера
+        public int PdfSize = 1;                   // 0 — наилучшее качество, 1 — сбалансированный (300 dpi), 2 — компактный (144 dpi)
+        public bool PdfVector = true;             // векторная обработка (не растр) — обычно в разы меньше
+        public bool PdfNoLinks;                   // не выводить связанные модели (на время выгрузки, затем откат)
+        public int DwgLinks;                      // 0 — в одном файле, 1 — внешними ссылками (отдельные файлы), 2 — не выводить
+        public bool DwgCompact = true;            // «по слою» вместо «по объекту», сетки вместо ACIS, без фона штриховок
+        public string LastPdf = "", LastDwg = ""; // размер последней выгрузки — для сравнения в окне настроек
+
+        static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "view_export.ini");
+
+        public static ViewExportOptions Load()
+        {
+            var o = new ViewExportOptions();
+            try
+            {
+                if (!File.Exists(FilePath)) return o;
+                foreach (var l in File.ReadAllLines(FilePath, Encoding.UTF8))
+                {
+                    var p = l.Split(new[] { '\t' }, 2);
+                    if (p.Length < 2) continue;
+                    if (p[0] == "Fav") { if (p[1].Trim().Length > 0 && !o.Favorites.Contains(p[1].Trim())) o.Favorites.Add(p[1].Trim()); continue; }
+                    var f = typeof(ViewExportOptions).GetField(p[0]);
+                    if (f == null) continue;
+                    if (f.FieldType == typeof(bool)) f.SetValue(o, p[1] == "1");
+                    else if (f.FieldType == typeof(int) && int.TryParse(p[1], out int i)) f.SetValue(o, i);
+                    else if (f.FieldType == typeof(string)) f.SetValue(o, p[1]);
+                }
+            }
+            catch { }
+            return o;
+        }
+
+        public void Save()
+        {
+            try
+            {
+                var sb = new StringBuilder();
+                foreach (var fav in Favorites.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct()) sb.AppendLine("Fav\t" + fav.Trim());
+                foreach (var f in typeof(ViewExportOptions).GetFields())
+                {
+                    if (f.FieldType == typeof(List<string>)) continue;
+                    var v = f.GetValue(this);
+                    sb.AppendLine(f.Name + "\t" + (v is bool b ? (b ? "1" : "0") : Convert.ToString(v, CultureInfo.InvariantCulture)?.Replace('\t', ' ')));
+                }
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                File.WriteAllText(FilePath, sb.ToString(), Encoding.UTF8);
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>Экспорт вида (или выделенных в диспетчере проекта видов) в PDF и DWG — без размещения на листе.</summary>
+    public static class ViewExportService
+    {
+        /// <summary>Виды для экспорта: выделенные в диспетчере проекта, иначе — активный.</summary>
+        public static List<View> TargetViews(UIDocument uidoc)
+        {
+            var doc = uidoc.Document;
+            var sel = uidoc.Selection.GetElementIds().Select(doc.GetElement).OfType<View>().Where(v => !v.IsTemplate && v.CanBePrinted).ToList();
+            if (sel.Count > 0) return sel;
+            var a = doc.ActiveView;
+            return a != null && !a.IsTemplate && a.CanBePrinted ? new List<View> { a } : new List<View>();
+        }
+
+        public static string FileName(Document doc, View v, string mask)
+        {
+            string n = (string.IsNullOrWhiteSpace(mask) ? "{view}" : mask)
+                .Replace("{view}", v.Name).Replace("{project}", doc.Title)
+                .Replace("{scale}", v.Scale > 0 ? "1-" + v.Scale : "")
+                .Replace("{date}", DateTime.Now.ToString("yyyy-MM-dd")).Replace("{time}", DateTime.Now.ToString("HH-mm"));
+            foreach (var c in Path.GetInvalidFileNameChars()) n = n.Replace(c, '_');
+            n = n.Trim(' ', '.', '_');
+            if(n.Length>120)n=n.Substring(0,120).TrimEnd(' ','.');
+            if(System.Text.RegularExpressions.Regex.IsMatch(n,@"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)",System.Text.RegularExpressions.RegexOptions.IgnoreCase))n="_"+n;
+            return n.Length > 0 ? n : "Вид";
+        }
+
+        static string ExportDirectory(string folder,string kind)
+        {
+            string path=Path.Combine(folder,kind+"_"+DateTime.Now.ToString("yyyyMMdd_HHmmss",CultureInfo.InvariantCulture)+"_"+Guid.NewGuid().ToString("N").Substring(0,8));
+            Directory.CreateDirectory(path);return path;
+        }
+
+        static bool Produced(string path)=>File.Exists(path)&&new FileInfo(path).Length>0;
+
+        /// <summary>Установить свойство по имени (значение — имя элемента перечисления или bool): имена свойств экспорта различаются по версиям.</summary>
+        static void Set(object target, string prop, object value)
+        {
+            try
+            {
+                var p = target.GetType().GetProperty(prop);
+                if (p == null || !p.CanWrite) return;
+                if (p.PropertyType.IsEnum && value is string s) p.SetValue(target, Enum.Parse(p.PropertyType, s), null);
+                else p.SetValue(target, value, null);
+            }
+            catch { }
+        }
+
+        public static string[] PaperFormats()
+        {
+            try
+            {
+                var t = typeof(Document).Assembly.GetType("Autodesk.Revit.DB.ExportPaperFormat");
+                return t == null ? new[] { "Default" } : Enum.GetNames(t);
+            }
+            catch { return new[] { "Default" }; }
+        }
+
+        public static string ExportPdf(Document doc, List<View> views, ViewExportOptions o)
+        {
+            Directory.CreateDirectory(o.Folder);
+            string name = views.Count == 1 ? FileName(doc, views[0], o.Mask) : FileName(doc, views[0], o.Mask) + $" (+{views.Count - 1})";
+            string stage=ExportDirectory(o.Folder,"PDF");
+            var opt = new PDFExportOptions { FileName = name, Combine = true };
+            Set(opt, "PaperFormat", string.IsNullOrWhiteSpace(o.Paper) ? "Default" : o.Paper);
+            Set(opt, "PaperOrientation", o.Orientation == 1 ? "Portrait" : o.Orientation == 2 ? "Landscape" : "Auto");
+            Set(opt, "ZoomType", o.FitToPage ? "FitToPage" : "Zoom");
+            if (!o.FitToPage) Set(opt, "ZoomPercentage", 100);
+            Set(opt, "PaperPlacement", "Center");
+            Set(opt, "ColorDepth", o.Color == 1 ? "GrayScale" : o.Color == 2 ? "BlackLine" : "Color");
+            Set(opt, "HideCropBoundaries", o.HideCrop);
+            Set(opt, "HideScopeBoxes", o.HideScope);
+            Set(opt, "HideReferencePlane", o.HideRefPlanes);
+            Set(opt, "HideUnreferencedViewTags", o.HideUnrefTags);
+            // размер файла: векторная обработка и разрешение растра (имена свойств — по версии Revit; нет свойства — не применяется)
+            Set(opt, "AlwaysUseRaster", !o.PdfVector);
+            if (o.PdfSize == 1) { Set(opt, "RasterQuality", "Medium"); Set(opt, "ExportQuality", "DPI300"); }
+            else if (o.PdfSize == 2) { Set(opt, "RasterQuality", "Low"); Set(opt, "ExportQuality", "DPI144"); }
+            else { Set(opt, "RasterQuality", "High"); Set(opt, "ExportQuality", "DPI600"); }
+            var ids = views.Select(v => v.Id).ToList();
+            Action change = null;
+            if (o.ThinLines || o.PdfNoLinks)
+                change = () => { if (o.ThinLines) ThinAll(doc, views); if (o.PdfNoLinks) HideLinks(doc, views); };
+            bool ok = WithTemp(doc, "Экспорт PDF", change, () => doc.Export(stage, ids, opt));
+            string temp=Path.Combine(stage,name+".pdf");
+            if(!ok||!Produced(temp))return null;
+            string path=Path.Combine(o.Folder,DocumentationSafety.UniqueName(name,n=>File.Exists(Path.Combine(o.Folder,n+".pdf")))+".pdf");
+            File.Move(temp,path); // no overwrite, including concurrent exports
+            if(!Directory.EnumerateFileSystemEntries(stage).Any())Directory.Delete(stage);
+            o.LastPdf=SizeText(new[]{path});o.Save();
+            return path;
+        }
+
+        /// <summary>Выполнить экспорт с временными изменениями модели (в группе транзакций, затем откат — модель и история отмены не меняются).</summary>
+        static T WithTemp<T>(Document doc, string name, Action change, Func<T> export)
+        {
+            if (change == null) return export();
+            using (var tg = new TransactionGroup(doc, name))
+            {
+                if(tg.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать временное изменение.");
+                try
+                {
+                using (var t = new Transaction(doc, name + " (временно)"))
+                {
+                    if(t.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать временную транзакцию.");
+                    change();
+                    if(t.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Не удалось применить временные настройки экспорта.");
+                }
+                return export();
+                }
+                finally { if(tg.GetStatus()==TransactionStatus.Started&&tg.RollBack()!=TransactionStatus.RolledBack)throw new InvalidOperationException("Revit не подтвердил восстановление модели после экспорта."); }
+            }
+        }
+
+        /// <summary>Временно скрыть экземпляры связей на выгружаемых видах (связанные модели — основной вес PDF и DWG).</summary>
+        static void HideLinks(Document doc, List<View> views)
+        {
+            var links = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).ToElementIds();
+            if (links.Count == 0) return;
+            foreach (var v in views)
+                try
+                {
+                    var can = links.Where(id => { try { return doc.GetElement(id).CanBeHidden(v); } catch { return false; } }).ToList();
+                    if (can.Count > 0) v.HideElements(can);
+                }
+                catch { }
+        }
+
+        public static string SizeText(IEnumerable<string> files)
+        {
+            long b = 0;
+            foreach (var f in files) try { b += new FileInfo(f).Length; } catch { }
+            return b >= 1024 * 1024 ? (b / 1048576.0).ToString("0.0", CultureInfo.GetCultureInfo("ru-RU")) + " МБ"
+                                    : (b / 1024.0).ToString("0", CultureInfo.GetCultureInfo("ru-RU")) + " КБ";
+        }
+
+        /// <summary>Временно: толщина линий 1 у всех стилей объектов и линий (с подкатегориями) и у переопределений выгружаемых видов.</summary>
+        static void ThinAll(Document doc, List<View> views)
+        {
+            void Cat(Category c)
+            {
+                try { if (c.GetLineWeight(GraphicsStyleType.Projection).HasValue) c.SetLineWeight(1, GraphicsStyleType.Projection); } catch { }
+                try { if (c.GetLineWeight(GraphicsStyleType.Cut).HasValue) c.SetLineWeight(1, GraphicsStyleType.Cut); } catch { }
+            }
+            foreach (Category c in doc.Settings.Categories)
+            {
+                if (c == null) continue;
+                Cat(c);
+                foreach (Category sc in c.SubCategories) Cat(sc);
+            }
+            OverrideGraphicSettings Thin(OverrideGraphicSettings g)
+            {
+                if (g.ProjectionLineWeight > 0) g.SetProjectionLineWeight(1);
+                if (g.CutLineWeight > 0) g.SetCutLineWeight(1);
+                return g;
+            }
+            foreach (var v in views)
+            {
+                try { foreach (var fid in v.GetFilters()) try { v.SetFilterOverrides(fid, Thin(v.GetFilterOverrides(fid))); } catch { } } catch { }
+                foreach (Category c in doc.Settings.Categories)
+                    try { var g = v.GetCategoryOverrides(c.Id); if (g.ProjectionLineWeight > 0 || g.CutLineWeight > 0) v.SetCategoryOverrides(c.Id, Thin(g)); } catch { }
+            }
+        }
+
+        public static List<string> ExportDwg(Document doc, List<View> views, ViewExportOptions o, List<string> problems)
+        {
+            Directory.CreateDirectory(o.Folder);
+            DWGExportOptions opt = null;
+            if (!string.IsNullOrWhiteSpace(o.DwgSetup))
+                try { opt = DWGExportOptions.GetPredefinedOptions(doc, o.DwgSetup); } catch { }
+            if (opt == null) opt = new DWGExportOptions();
+            // связанные модели: в одном файле или внешними ссылками (отдельные DWG связей — основной файл в разы меньше)
+            try { opt.MergedViews = o.DwgLinks != 1; } catch { }
+            if (o.DwgCompact)
+            {
+                Set(opt, "PropOverrides", "ByLayer");                 // свойства по слою, а не у каждого объекта
+                Set(opt, "ExportOfSolids", "Polymesh");               // 3D: сетки вместо ACIS-тел
+                Set(opt, "UseHatchBackgroundColor", false);           // без заливки фона штриховок
+                Set(opt, "HideScopeBox", true); Set(opt, "HideReferencePlane", true); Set(opt, "HideUnreferenceViewTags", true);
+            }
+            var res = new List<string>();
+            string runFolder=ExportDirectory(o.Folder,"DWG");
+            var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var targets = views.Where(v => v.ViewType != ViewType.Schedule && v.ViewType != ViewType.PanelSchedule).ToList();
+            WithTemp<bool>(doc, "Экспорт DWG", o.DwgLinks == 2 ? (Action)(() => HideLinks(doc, targets)) : null, () =>
+            {
+                foreach (var v in views)
+                {
+                    if (v.ViewType == ViewType.Schedule || v.ViewType == ViewType.PanelSchedule) { problems.Add($"«{v.Name}»: спецификацию в DWG не выгрузить."); continue; }
+                    string name=DocumentationSafety.UniqueName(FileName(doc,v,o.Mask),n=>names.Contains(n)||File.Exists(Path.Combine(runFolder,n+".dwg")));
+                    names.Add(name);
+                    string target=Path.Combine(runFolder,name+".dwg");
+                    try
+                    {
+                        if(doc.Export(runFolder,name,new List<ElementId>{v.Id},opt)&&Produced(target))res.Add(target);
+                        else problems.Add($"«{v.Name}»: Revit не выгрузил вид.");
+                    }
+                    catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+                    catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
+                    catch (Exception ex) { problems.Add($"«{v.Name}»: {ex.Message}"); }
+                }
+                return true;
+            });
+            if (o.DeletePcp)
+                try
+                {
+                    // Only files in the newly created, private run directory.
+                    foreach(var pcp in Directory.GetFiles(runFolder,"*.pcp"))
+                        try { File.Delete(pcp); } catch { }
+                }
+                catch { }
+            if (res.Count > 0) { o.LastDwg = SizeText(res); o.Save(); }
+            return res;
+        }
+
+        public static void OpenFolder(string file)
+        {
+            try { System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + file + "\""); } catch { }
+        }
+    }
+}

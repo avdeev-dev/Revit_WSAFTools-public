@@ -1,0 +1,256 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace VKiPT.Utilities
+{
+    /// <summary>
+    /// Панель «Фильтры и видимость». Сверху — вкладки «Модель» / «Связи»; ниже — режимы и разделы, поиск,
+    /// список: включённые на виде элементы подсвечены, щелчок — включить/выключить. Те же правила устойчивости, что у панели задач:
+    /// стандартные элементы WPF, обновление только отложенно (не во время стыковки), каждый обработчик защищён.
+    /// </summary>
+    internal sealed class VisPaneView : Grid
+    {
+        readonly VisApp _svc;
+        readonly Brush _bg, _fg, _fg2, _on, _onText, _tabOn, _red;
+        readonly PaneButton _tabLinks, _tabModel, _settings, _legacy;
+        VisSettings _vs = VisSettings.Load();
+        readonly PanePalette _pal;
+        readonly WrapPanel _sub;
+        readonly TextBox _search;
+        readonly TextBlock _banner;
+        readonly StackPanel _items;
+        readonly DispatcherTimer _debounce;
+        VisSnapshot _snap = new VisSnapshot();
+        int _tab;             // 0 — связи, 1 — модель
+        int _linkMode;        // 0 — рабочие наборы связей, 1 — видимость связей
+        int _section;         // 0 — элементы, 1 — аннотации, 2 — фильтры
+        bool _detached, _dirty = true;
+        string _message;
+
+        static void Safe(Action a, string where)
+        {
+            try { a(); } catch (Exception ex) { CrashLog.Write(ex, "видимость (панель): " + where); }
+        }
+
+        public VisPaneView(VisApp svc, bool dark)
+        {
+            _svc = svc;
+            _pal = PanePalette.Make(dark);
+            _bg = _pal.Bg; _fg = _pal.Text; _fg2 = _pal.Text2; _red = _pal.Red;
+            _on = _pal.Sel; _onText = _pal.SelText; _tabOn = _pal.Accent;
+            Background = _bg; ClipToBounds=true;
+            for (int i = 0; i < 4; i++) RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            // вкладки и настройки
+            // Construct once; wrap controls rather than clip them on narrow docked panes.
+            var top = new WrapPanel { Margin = new Thickness(6, 6, 6, 2) };
+            _tabLinks = TabButton("Связи", () => { _tab = 0; Render(); });
+            _tabModel = TabButton("Модель", () => { _tab = 1; Render(); });
+            _settings = new PaneButton("⚙", _pal, "Настройки: имена связей и состав списков")
+            { Padding = new Thickness(8, 3, 8, 3) };
+            _legacy=new PaneButton("Исходный вид",_pal,"Вернуться из временного вида старой версии, не удаляя копию");
+            _legacy.Visibility=Visibility.Collapsed;
+            _legacy.Click+=()=>Safe(()=>_svc.Do(_snap,VisApp.ReturnFromLegacyView),"исходный вид");
+            _settings.Click += () => Safe(() => Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => { if (!_detached) Safe(OpenSettings, "настройки"); })), "настройки");
+            top.Children.Add(_tabModel); top.Children.Add(_tabLinks); top.Children.Add(_settings);
+            top.Children.Add(TabButton("⟳", RequestRefresh)); top.Children.Add(_legacy);
+            Grid.SetRow(top, 0); Children.Add(top);
+
+            _sub = new WrapPanel { Margin = new Thickness(6, 2, 6, 2) };
+            Grid.SetRow(_sub, 1); Children.Add(_sub);
+
+            var row2 = new StackPanel { Margin = new Thickness(6, 2, 6, 2) };
+            _search = _pal.SearchBox("Поиск по короткому, полному имени или рабочему набору");
+            _search.TextChanged += (s, e) => Safe(RenderList, "поиск");
+            _banner = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 4, 2, 2), Foreground = _fg2 };
+            row2.Children.Add(_search); row2.Children.Add(_banner);
+            Grid.SetRow(row2, 2); Children.Add(row2);
+
+            _items = new StackPanel { Margin = new Thickness(4, 2, 4, 4) };
+            var scroll = new ScrollViewer { Content = _items, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+            Grid.SetRow(scroll, 4); Children.Add(scroll);
+
+            _debounce = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(350) };
+            _debounce.Tick += (s, e) => Safe(() => { _debounce.Stop(); if (!_detached && IsVisible) { _dirty = false; _svc.Refresh(); } }, "обновление");
+
+            // при стыковке Revit переносит содержимое — только отложенный запрос
+            Loaded += (s, e) => RequestRefresh();
+            IsVisibleChanged += (s, e) => { if (IsVisible && _dirty) RequestRefresh(); };
+            Render();
+        }
+
+        PaneButton TabButton(string text, Action a)
+        {
+            var b = new PaneButton(text, _pal) { Padding = new Thickness(14, 4, 14, 4) };
+            b.Click += () => Safe(a, text);
+            return b;
+        }
+
+        public void Detach()
+        {
+            _detached = true;
+            try { _debounce.Stop(); } catch { }
+        }
+
+        /// <summary>Выполнить в интерфейсном потоке панели (из внешнего события Revit).</summary>
+        public void Post(Action a)
+        {
+            if (_detached) return;
+            try { Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => { if (!_detached) Safe(a, "показ"); })); } catch { }
+        }
+
+        /// <summary>Вид сменился или модель изменилась — обновить (не чаще чем раз в 350 мс; скрытая панель — при показе).</summary>
+        public void RequestRefresh()
+        {
+            if (_detached) return;
+            _dirty = true;
+            try { Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => Safe(() => { if (!_detached) { _debounce.Stop(); _debounce.Start(); } }, "обновление"))); } catch { }
+        }
+
+        public void Apply(VisSnapshot snap, string message)
+        {
+            if (_detached) return;
+            _snap = snap ?? new VisSnapshot();
+            _message = message;
+            Render();
+        }
+
+        // ------------------------------------------------------------ отображение
+
+        void Render()
+        {
+            _tabLinks.Active = _tab == 0;
+            _tabModel.Active = _tab == 1;
+            _legacy.Visibility=_snap.IsTemp?Visibility.Visible:Visibility.Collapsed;
+
+            _sub.Children.Clear();
+            if (_tab == 0)
+            {
+                _sub.Children.Add(SubButton("РН связи", _linkMode == 0, () => { _linkMode = 0; Render(); },
+                    "Подсвечены связи, рабочий набор которых включён на виде; щелчок — включить/выключить рабочий набор"));
+                _sub.Children.Add(SubButton("Видимость", _linkMode == 1, () => { _linkMode = 1; Render(); },
+                    "Подсвечены связи, видимые на виде; щелчок — показать/скрыть связь"));
+            }
+            else
+            {
+                _sub.Children.Add(SubButton("Элементы", _section == 0, () => { _section = 0; Render(); }, "Категории модели"));
+                _sub.Children.Add(SubButton("Аннотации", _section == 1, () => { _section = 1; Render(); }, "Категории аннотаций"));
+                _sub.Children.Add(SubButton("Фильтры", _section == 2, () => { _section = 2; Render(); }, "Фильтры вида"));
+            }
+
+            var lines = new List<string>();
+            _banner.ToolTip=string.Join("\n",new[]{"Вид: "+_snap.ViewName,string.IsNullOrEmpty(_snap.Template)?"":"Шаблон: "+_snap.Template+" — может управлять видимостью."}.Where(x=>x.Length>0));
+            if (!string.IsNullOrEmpty(_snap.Template)) lines.Add("Видимость зависит от шаблона.");
+            if(_snap.IsTemp)lines.Add("Временный вид старой версии.");
+            if (!string.IsNullOrEmpty(_snap.Problem)) lines.Add(_snap.Problem);
+            if (_tab == 0 && _linkMode == 0 && _snap.ViewOk && !_snap.Workshared) lines.Add("Модель без рабочих наборов.");
+            if (!string.IsNullOrEmpty(_message)) lines.Add(_message);
+            _banner.Text = string.Join("\n", lines);
+            _banner.Visibility=lines.Count==0?Visibility.Collapsed:Visibility.Visible;
+            _banner.Foreground = !string.IsNullOrEmpty(_message) || !string.IsNullOrEmpty(_snap.Problem) ? _red : _fg2;
+            RenderList();
+        }
+
+        PaneButton SubButton(string text, bool active, Action a, string tip)
+        {
+            var b = new PaneButton(text, _pal, tip) { Active = active };
+            b.Click += () => Safe(a, text);
+            return b;
+        }
+
+        /// <summary>Окно настроек панели — поверх окна самой панели (откреплённой или пристыкованной).</summary>
+        void OpenSettings()
+        {
+            System.Windows.Forms.IWin32Window owner = null;
+            try
+            {
+                if (PresentationSource.FromVisual(this) is System.Windows.Interop.HwndSource src && src.Handle != IntPtr.Zero)
+                {
+                    var root = TkWin.GetAncestor(src.Handle, 2);
+                    if (root != IntPtr.Zero) owner = new WindowWrapper(root);
+                }
+            }
+            catch { }
+            if (VisSettings.ShowDialog(owner, _snap.Links.Select(x => x.Name), _snap.Model.Select(x => x.Name), _snap.Annot.Select(x => x.Name)))
+            {
+                _vs = VisSettings.Load();
+                RenderList();
+            }
+        }
+
+        void RenderList()
+        {
+            _items.Children.Clear();
+            if (!_snap.ViewOk || _detached) return;
+            var expected = _snap;
+            string q = (_search.Text ?? "").Trim();
+            bool Match(string n) => q.Length == 0 || n.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0;
+
+            if (_tab == 0)
+            {
+                var labels=VisLinkNames.Labels(_snap.Links.Select(x=>x.Name),_vs.LinkAliases);
+                foreach (var it in _snap.Links.Where(x => !_vs.HiddenLinks.Contains(x.Name) && (Match(x.Name) || Match(x.WsName)||Match(labels[x.Name]))))
+                {
+                    string label=labels[it.Name];
+                    string details=it.Name+(string.IsNullOrEmpty(it.WsName)?"":"\nРН: "+it.WsName);
+                    if (_linkMode == 0)
+                    {
+                        long ws = it.WsId;
+                        _items.Children.Add(Item(label, "", it.WsOn && _snap.Workshared, _snap.Workshared,
+                            () => _svc.Do(expected, app => VisApp.ToggleWorkset(app, ws)),details,true));
+                    }
+                    else
+                    {
+                        long id = it.Id;
+                        _items.Children.Add(Item(label, "", it.On, true, () => _svc.Do(expected, app => VisApp.ToggleLink(app, id)),details,true));
+                    }
+                }
+                if (_snap.Links.Count == 0) _items.Children.Add(Note("Связей в модели нет."));
+            }
+            else
+            {
+                var list = _section == 0 ? _snap.Model : _section == 1 ? _snap.Annot : _snap.Filters;
+                var hidden = _section == 0 ? _vs.HiddenModel : _section == 1 ? _vs.HiddenAnnot : null;
+                foreach (var it in list.Where(x => (hidden == null || !hidden.Contains(x.Name)) && Match(x.Name)))
+                {
+                    long id = it.Id;
+                    _items.Children.Add(Item(it.Name, "", it.On, true, _section == 2
+                        ? (Action)(() => _svc.Do(expected, app => VisApp.ToggleFilter(app, id)))
+                        : () => _svc.Do(expected, app => VisApp.ToggleCategory(app, id))));
+                }
+                if (list.Count == 0) _items.Children.Add(Note(_section == 2 ? "На виде нет фильтров." : "Нет категорий."));
+            }
+        }
+
+        UIElement Note(string text) => new TextBlock { Text = text, Foreground = _fg2, Margin = new Thickness(6, 6, 6, 6), TextWrapping = TextWrapping.Wrap };
+
+        /// <summary>Строка списка: включённое подсвечено; щелчок — переключить.</summary>
+        UIElement Item(string name, string sub, bool on, bool enabled, Action toggle,string details=null,bool compact=false)
+        {
+            var sp = new StackPanel();
+            sp.Children.Add(new TextBlock { Text = name, TextWrapping = compact?TextWrapping.NoWrap:TextWrapping.Wrap, TextTrimming=compact?TextTrimming.CharacterEllipsis:TextTrimming.None, Foreground = on ? _onText : _fg2, FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal });
+            if (!string.IsNullOrEmpty(sub))
+                sp.Children.Add(new TextBlock { Text = sub, FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = on ? _onText : _fg2 });
+            var b = new Border
+            {
+                Child = sp, Background = on ? _on : Brushes.Transparent, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 1, 0, 1),
+                CornerRadius = new CornerRadius(3), Cursor = enabled ? Cursors.Hand : Cursors.Arrow,
+                ToolTip = (details??name)+(enabled?"\n"+(on ? "Включено на виде — щелчок, чтобы выключить" : "Выключено на виде — щелчок, чтобы включить"):"")
+            };
+            if (enabled)
+                b.PreviewMouseLeftButtonDown += (s, e) =>      // по нажатию: в откреплённой панели отпускание мыши перехватывает Revit
+                {
+                    e.Handled = true;
+                    if (!_detached) Safe(() => { _message = null; toggle(); }, "переключение");
+                };
+            return b;
+        }
+    }
+}

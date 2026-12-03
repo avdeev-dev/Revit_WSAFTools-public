@@ -1,0 +1,1128 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Collections.Generic;
+using VKiPT.Utilities.Shared;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Autodesk.Revit.Attributes;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
+
+namespace VKiPT.Utilities.Loader
+{
+    public class App : IExternalApplication
+    {
+        public const string TabName = "ВКиПТ Утилиты";
+
+        public Result OnStartup(UIControlledApplication app)
+        {
+            try { app.CreateRibbonTab(TabName); } catch { /* вкладка уже есть */ }
+            string asm = Assembly.GetExecutingAssembly().Location;
+
+            Dark = IsDarkTheme();
+            try { app.SelectionChanged += (s, e) => ModifyTabButton.OnSelection(e); } catch { /* Revit без события выделения */ }
+            try { app.ThemeChanged += (s, e) => OnThemeChanged(app); } catch { /* Revit без событий темы — значки светлые */ }
+
+            // Лента собрана в 7 блоков (было 19): частые команды — крупно, остальные — компактными столбиками и списками.
+            // Имена кнопок (VKiPT_…) прежние — на них завязаны подсказки, быстрые кнопки, «Мои задачи», меню правой кнопки.
+
+            // ===== Проверки
+            RibbonPanel chk = app.CreateRibbonPanel(TabName, "Проверки");
+            var hsb = chk.AddItem(new SplitButtonData("VKiPT_CheckSplit", "Высота\nв чистоте")) as SplitButton;
+            if (hsb != null)
+            {
+                hsb.IsSynchronizedWithCurrentItem = false;
+                hsb.AddPushButton(Button("VKiPT_Check", "Проверить высоту", asm, typeof(CheckCommand), "check",
+                    "Поиск мест, где высота в чистоте (от пола до низа труб, воздуховодов, лотков из связей) меньше требуемой."));
+                hsb.AddPushButton(Button("VKiPT_Clear", "Удалить метки", asm, typeof(ClearCommand), "clear",
+                    "Удаляет с активного вида метки, заливки, легенду, выносные виды и фрагменты плана проверки."));
+            }
+            chk.AddItem(Button("VKiPT_LowHeight", "Занижение\nвысот", asm, typeof(LowHeightCommand), "lowheight",
+                    "Пересечения элементов основной модели и связей с зонами из связи (например «Парковка» ЭОМ): " + "подкраска зон и участков элементов по моделям, подпись моделей и самой низкой отметки от уровня АР."));
+            chk.AddItem(Button("VKiPT_AboveCeiling", "Потолки\nи запотолочное", asm, typeof(AboveCeilingCommand), "ceiling",
+                    "Потолки из связи АР: что не спрятать под потолком (элемент поднимается выше нижней грани) и что проходит над потолком " +
+                    "с зазором меньше заданного (например 50 мм). Подкраска потолка и участков по моделям, марки с отметкой — как в «Занижении высот»."));
+
+            // ===== Вид: видимость, подсветка, разрезы (построить и вернуть), связи
+            RibbonPanel vw = app.CreateRibbonPanel(TabName, "Вид");
+            vw.AddItem(Button("VKiPT_VisPane", "Фильтры и\nвидимость", asm, typeof(VisPaneCommand), "vispane",
+                    "Панель: связи (рабочие наборы и видимость на виде), категории элементов и аннотаций, фильтры вида — включённое подсвечено, " + "щелчок включает/выключает. «Полупрозрачность» — временный вид: связи полупрозрачные, сети — цветом своей системы."));
+            var hlSplit = vw.AddItem(new SplitButtonData("VKiPT_HighlightSplit", "Подсветка")) as SplitButton;
+            if (hlSplit != null)
+            {
+                hlSplit.IsSynchronizedWithCurrentItem = false;
+                hlSplit.AddPushButton(Button("VKiPT_Highlight", "Подсветка", asm, typeof(HighlightCommand), "highlight",
+                    "Цвет, штриховка и прозрачность для элементов по категории, семейству, типу или параметру: " + "фильтром вида (имя по маске), переопределением категории или элементов. На любых видах."));
+                hlSplit.AddPushButton(Button("VKiPT_HighlightRepeat", "Повторить подсветку", asm, typeof(HighlightRepeatCommand), "repeat",
+                    "Применить последнее действие из истории подсветки к активному виду."));
+            }
+            var secMenu = vw.AddItem(new PulldownButtonData("VKiPT_SectionMenu", "Разрезы")
+            {
+                ToolTip = "Построить разрез по двум точкам; вернуть заданный разрез в точку щелчка на плане (четыре настраиваемые кнопки).",
+                LargeImage = Icon("section32.png"), Image = Icon("section16.png")
+            }) as PulldownButton;
+            IconOf["VKiPT_SectionMenu"] = "section";
+            if (secMenu != null)
+            {
+                secMenu.AddPushButton(Button("VKiPT_Section", "Построить разрез", asm, typeof(SectionCommand), "section",
+                    "Разрез по двум точкам: имя по маске, SMNX_Группа вида и SMNX_Комплект, скрытие связей, осей и уровней в связях, " + "полутона, рабочие наборы, марки; расстояние от самого низкого элемента до пола/потолка АР."));
+                PushButtonData SR(int n, Type cmd) => Button("VKiPT_SecBack" + n, "Вернуть разрез " + n, asm, cmd, "secback",
+                    "Щёлкните на плане — заданный разрез перенесётся в точку щелчка и на уровень этого плана. Разрез и подпись кнопки — в «Настройках разрезов».");
+                secMenu.AddPushButton(SR(1, typeof(SectionReturn1Command)));
+                secMenu.AddPushButton(SR(2, typeof(SectionReturn2Command)));
+                secMenu.AddPushButton(SR(3, typeof(SectionReturn3Command)));
+                secMenu.AddPushButton(SR(4, typeof(SectionReturn4Command)));
+                secMenu.AddPushButton(Button("VKiPT_SecBackSettings", "Настройки разрезов…", asm, typeof(SectionReturnSettingsCommand), "settings",
+                    "Для каждой из четырёх кнопок — подпись и разрез, который она возвращает в точку щелчка."));
+            }
+            vw.AddItem(Button("VKiPT_Links", "Связанные\nфайлы", asm, typeof(LinkSettingsCommand), "links",
+                    "Связи по разделам (АР, КР, ОВ…): скрыть/показать, полутона, режим отображения, " + "категории (оси, уровни, облака, марки) на активном или выбранных видах; рабочие наборы связей."));
+
+            // ===== Сети: действия — столбик; изоляция, параметры, настройки — столбик; переключатели — столбик
+            RibbonPanel net = app.CreateRibbonPanel(TabName, "Сети");
+            net.AddItem(Button("VKiPT_NetworkAnalysis", "Анализ\nсетей", asm, typeof(NetworkAnalysisCommand), "network",
+                "Граф физических соединений труб, фитингов и арматуры. Открытые концы и группы. Без изменения модели."));
+            var paSplit = new SplitButtonData("VKiPT_PipeAlignSplit", "Выровнять по связи");
+            IconOf["VKiPT_PipeAlignSplit"] = "align";
+            net.AddStackedItems(
+                Button("VKiPT_Risers", "Нумерация стояков", asm, typeof(RiserNumberingCommand), "risers",
+                    "Нумерация стояков по системам: весь стояк по высоте, ответвления (к1-2.1, к1-2.2), " + "подъёмы/опуски, перезапись или дополнение текущей нумерации."),
+                paSplit,
+                Button("VKiPT_CopyInsert", "Копировать с врезкой", asm, typeof(CopyInsertCommand), "copyinsert",
+                    "Копирование узла (тройник с заглушкой, арматура…) с врезкой в трубу по свободным соосным коннекторам: " + "в указанные места или по стояку на уровнях; тип системы и параметры — как у трубы."));
+            foreach (var it in net.GetItems())
+                if (it is SplitButton paSb && it.Name == "VKiPT_PipeAlignSplit")
+                {
+                    paSb.IsSynchronizedWithCurrentItem = false;
+                    paSb.AddPushButton(Button("VKiPT_PipeAlignQuick", "Выровнять выделенные", asm, typeof(PipeAlignQuickCommand), "align",
+                        "Выделите трубы или стояки и нажмите — выравнивание по связи сразу, по настройкам окна «Выровнять по связи» " +
+                        "(связь, зона поиска, допуски, что выравнивать). Окно не открывается."));
+                    paSb.AddPushButton(Button("VKiPT_PipeAlign", "Выровнять по связи…", asm, typeof(PipeAlignCommand), "alignlink",
+                    "Поиск стояков и труб, не совпадающих с трубами связанной части здания (по оси, по высоте, по торцам, " + "по имени системы), и их выравнивание."));
+                    paSb.AddPushButton(Button("VKiPT_PipeSpacing", "Выставить зазор у труб", asm, typeof(PipeSpacingCommand), "pipegap",
+                        "Равное межосевое расстояние параллельных труб от крайней левой; горизонтальные на экране — от верхней."));
+                    PipeGapPreview.Button=paSb.AddPushButton(Button("VKiPT_PipeGapPreview", "Отображение зазора", asm, typeof(PipeGapPreviewCommand), "gappreview",
+                        "Экспериментальный временный размер при перемещении предварительно выделенной трубы на плане."));
+                    paSb.AddPushButton(Button("VKiPT_PipeGapPreviewSettings", "Настройки отображения зазора…", asm, typeof(PipeGapPreviewSettingsCommand), "settings",
+                        "Максимальное межосевое расстояние поиска ближайшей параллельной трубы."));
+                    PipeGapPreview.Init();
+                }
+            var netSet = new PulldownButtonData("VKiPT_NetSettings", "Настройки")
+            {
+                ToolTip = "Настройки автоизоляции (правила: тип трубы, диаметр, система) и мультипостроения.",
+                LargeImage = Icon("settings32.png"), Image = Icon("settings16.png")
+            };
+            IconOf["VKiPT_NetSettings"] = "settings";
+            var netItems = net.AddStackedItems(
+                Button("VKiPT_Insulation", "Изоляция труб", asm, typeof(InsulationCommand), "insulation",
+                    "Добавление, замена и удаление изоляции трубопроводов, соединительных деталей и арматуры " + "по системам («Сокращение для системы») и размерам."),
+                Button("VKiPT_FamilyParams", "Заполнить параметры", asm, typeof(FamilyParamCommand), "params",
+                    "Заполнение параметров экземпляров и типов по категориям (и по семействам, типам, системам), " + "в том числе во вложенных общих семействах. Список ошибок — с причинами."),
+                netSet);
+            if (netItems != null && netItems.Count > 2 && netItems[2] is PulldownButton nsPd)
+            {
+                nsPd.AddPushButton(Button("VKiPT_AutoInsulation", "Настройки автоизоляции…", asm, typeof(AutoInsulationCommand), "settings",
+                    "Заранее задать для типов и диаметров труб тип и толщину изоляции — новые трубы (и по желанию фитинги и арматура) " +
+                    "получают изоляцию автоматически при моделировании. Правила хранятся в модели."));
+                nsPd.AddPushButton(Button("VKiPT_MultiBuildSettings", "Настройки мультипостроения…", asm, typeof(MultiBuildSettingsCommand), "settings",
+                    "Отметка достраиваемых труб (как у нового участка или с сохранением разницы), подключение к прежним трубам, радиус поиска."));
+            }
+            // переключатели (значок и подпись показывают «вкл/выкл»)
+            var toggles = net.AddStackedItems(
+                new PushButtonData("VKiPT_AutoInsToggle", "Автоизоляция", asm, typeof(AutoInsulationToggleCommand).FullName),
+                new PushButtonData("VKiPT_InheritElevation", "Наследовать отметку", asm, typeof(InheritElevationCommand).FullName),
+                new PushButtonData("VKiPT_MultiBuild", "Мультипостроение", asm, typeof(MultiBuildToggleCommand).FullName));
+            AutoInsToggle.Button = toggles != null && toggles.Count > 0 ? toggles[0] as PushButton : null;
+            AutoInsToggle.Init();
+            InheritElevation.Button = toggles != null && toggles.Count > 1 ? toggles[1] as PushButton : null;
+            RegisterButton("VKiPT_InheritElevation", typeof(InheritElevationCommand));
+            RegisterButton("VKiPT_AutoInsToggle", typeof(AutoInsulationToggleCommand));
+            RegisterButton("VKiPT_MultiBuild", typeof(MultiBuildToggleCommand));
+            if (CanUse("InheritElevation")) InheritElevation.Init();
+            MultiToggle.Button = toggles != null && toggles.Count > 2 ? toggles[2] as PushButton : null;
+            MultiToggle.Init();
+            net.AddItem(Button("VKiPT_OffsetCopy", "Копировать\nсо смещением", asm, typeof(OffsetCopyCommand), "offsetcopy",
+                "Параллельная копия выделенной трассы труб (с поворотами и отводами): задайте смещение от оси и систему копий, затем щёлкните " +
+                "с нужной стороны трассы. Углы и тройники пересчитываются — расстояние до исходной трассы одинаково на всех участках."));
+
+            // ===== Экспорт вида: PDF и DWG — одним щелчком; папки и настройки — в списке
+            RibbonPanel ex = app.CreateRibbonPanel(TabName, "Экспорт вида");
+            var folders = new PulldownButtonData("VKiPT_ExpFolders", "Папка экспорта")
+            {
+                ToolTip = "Избранные папки экспорта: выберите — следующая выгрузка пойдёт туда. Здесь же — «Настройки экспорта».",
+                LargeImage = Icon("exportfolder32.png"), Image = Icon("exportfolder16.png")
+            };
+            IconOf["VKiPT_ExpFolders"] = "exportfolder";
+            var exItems = ex.AddStackedItems(
+                Button("VKiPT_ViewPdf", "PDF вида", asm, typeof(ViewPdfCommand), "exportpdf",
+                    "Выгрузить активный вид в PDF без размещения на листе (выделенные в диспетчере проекта виды — в один PDF) по настройкам экспорта. " +
+                    "Перед выгрузкой — окно выбора папки назначения."),
+                Button("VKiPT_ViewDwg", "DWG вида", asm, typeof(ViewDwgCommand), "exportdwg",
+                    "Выгрузить активный вид в DWG без размещения на листе (выделенные в диспетчере проекта виды — каждый своим файлом) по настройке экспорта DWG проекта. " +
+                    "Перед выгрузкой — окно выбора папки назначения."),
+                folders);
+            if (exItems != null && exItems.Count > 2 && exItems[2] is PulldownButton fpd)
+            {
+                fpd.AddPushButton(Button("VKiPT_ViewExportSettings", "Настройки экспорта…", asm, typeof(ViewExportSettingsCommand), "settings",
+                    "Папка, маска имени файла, бумага, масштаб и цвет PDF, настройка экспорта DWG."));
+                var folderTypes = new[] { typeof(ExportFolder1Command), typeof(ExportFolder2Command), typeof(ExportFolder3Command), typeof(ExportFolder4Command),
+                                          typeof(ExportFolder5Command), typeof(ExportFolder6Command), typeof(ExportFolder7Command), typeof(ExportFolder8Command) };
+                for (int k = 0; k < folderTypes.Length; k++)
+                {
+                    RegisterButton("VKiPT_ExpFolder" + (k + 1), folderTypes[k]);
+                    var fb = fpd.AddPushButton(new PushButtonData("VKiPT_ExpFolder" + (k + 1), k == 0 ? "Избранных папок нет — добавьте в настройках (★)" : "—", asm, folderTypes[k].FullName));
+                    if (fb != null && k > 0) { fb.Enabled = false; try { fb.Visible = false; } catch { } }
+                }
+            }
+
+            // ===== Выравнивание: виды — в списке; поворот элементов — отдельной кнопкой
+            RibbonPanel va = app.CreateRibbonPanel(TabName, "Выравнивание");
+            var vaMenu = va.AddItem(new PulldownButtonData("VKiPT_ViewAlignMenu", "Выровнять\nвид")
+            {
+                ToolTip = "Выровнять план по оси, рамку 3D-вида по элементу, моделирование по углам модели (непрямоугольные оси).",
+                LargeImage = Icon("alignplan32.png"), Image = Icon("alignplan16.png")
+            }) as PulldownButton;
+            IconOf["VKiPT_ViewAlignMenu"] = "alignplan";
+            if (vaMenu != null)
+            {
+                vaMenu.AddPushButton(Button("VKiPT_AlignPlan", "Выровнять план", asm, typeof(AlignPlanCommand), "alignplan",
+                "Показывает поворот плана относительно внутреннего начала Revit и поворачивает вид так, чтобы выбранная ось (основной " +
+                "модели или связи) стала горизонтальной или вертикальной; или ортогонально внутреннему началу."));
+                vaMenu.AddPushButton(Button("VKiPT_Align3D", "Выровнять 3D", asm, typeof(Align3DCommand), "align3d",
+                "Выберите элемент на 3D-виде — рамка вида (и камера) повернётся по его длинной стороне; выключенная рамка включится вокруг элемента."));
+                vaMenu.AddPushButton(Button("VKiPT_ModelAngles", "Моделирование по углам модели", asm, typeof(ModelAnglesCommand), "modelangles",
+                "Для осей под нестандартным углом (9,72°, 3,34°…): выберите угол из списка осей модели и связей — план повернётся так, " +
+                "что эти оси станут на экране ортогональными, и привязки Revit (90°, 45°, 30°) заработают вдоль них. «Вернуть» — исходный поворот вида."));
+            }
+            va.AddItem(Button("VKiPT_AlignRotation", "Выровнять\nповорот", asm, typeof(AlignRotationCommand), "alignrot",
+                "Щелчок — элемент (Ctrl+щелчок — добавить ещё), следующий щелчок — ось: элементы повернутся в плане параллельно оси, без смещения. " +
+                "Трубы, оборудование, сантехприборы, обобщённые модели, соединительные детали и арматура трубопроводов."));
+
+            // ===== Расстановка отверстий
+            RibbonPanel op = app.CreateRibbonPanel(TabName, "Расстановка отверстий");
+            op.AddItem(Button("VKiPT_Openings", "Расставить\nотверстия", asm, typeof(OpeningCommand), "openings",
+                "Пересечения сетей основной модели со стенами, перекрытиями и фундаментами связей КР и с выбранными конструкциями АР → " +
+                "боксы выбранного семейства: зазор от грани и доп. зазор по ЗнП, ориентация по конструкции, объединение близких отверстий, " +
+                "шахты (рабочий набор «2_Шахты») — по пересечению шахты с конструкцией без зазора."));
+            op.AddItem(Button("VKiPT_OpeningsCheck", "Проверить\nбоксы", asm, typeof(OpeningCheckCommand), "openingcheck",
+                "Проверка уже расставленных боксов без повторной расстановки: боксы в перекрытиях — на стены АР снизу и сверху плиты; " +
+                "боксы в стенах — на перекрытия по сторонам стены. Сдвиг, если трубы остаются внутри (фиолетовый), иначе «попадает» (красный)."));
+            op.AddStackedItems(
+                Button("VKiPT_BoxCorrect", "Корректировать боксы", asm, typeof(BoxCorrectCommand), "boxfix",
+                    "Выделите боксы и нажмите: по сохранённым настройкам — общий габарит выбранных боксов (от крайней точки до крайней) " +
+                    "с запасом по ЗнП; расширяется наибольший бокс или все боксы. Без окон."),
+                Button("VKiPT_BoxCorrectSettings", "Корректировка боксов…", asm, typeof(BoxCorrectSettingsCommand), "settings",
+                    "Тип бокса, вариант (расширить один бокс или все), запас по ЗнП, округление — затем выбор боксов и выполнение. Настройки — и для быстрой кнопки."));
+
+            // ===== Оформление
+            RibbonPanel of = app.CreateRibbonPanel(TabName, "Оформление");
+            of.AddItem(Button("VKiPT_DocumentationAudit", "Проверка\nоформления", asm, typeof(DocumentationAuditCommand), "docaudit",
+                "Проверить возможные наложения и дубли марок и текстов на активном плане. Без изменения модели."));
+            of.AddStackedItems(
+                Button("VKiPT_AutoTag", "Марки на виде", asm, typeof(AutoTagCommand), "autotag",
+                    "Марки на активном плане: стояки, подъёмы/опуски, горизонтальные трубы (по длине / через N участков), арматура; " + "марки по типам труб, без наложений, пучки — «этажеркой», группы стояков — стопкой. Размеры не меняет."),
+                Button("VKiPT_AutoDim", "Размеры на виде", asm, typeof(AutoDimCommand), "autodim",
+                    "Размеры на активном плане до стен, колонн и осей (связи АР/КР и основная модель): группы стояков и пучки горизонтальных " + "труб — одной цепочкой; размер подъёма на линии трубы не дублируется. Марки не меняет."),
+                Button("VKiPT_SystemLegend", "Условные обозначения", asm, typeof(SystemLegendCommand), "legend",
+                    "Таблица условных обозначений трубопроводных систем выбранного на листе вида: обозначение, наименование, " + "линия цвета системы. Только существующие стили линий и типы текста проекта."));
+            var ta = of.AddItem(new PulldownButtonData("VKiPT_TagAlignMenu", "Выравнивание\nмарок")
+            {
+                ToolTip = "Выравнивание марок: друг под другом, друг за другом, между собой; обновить после сдвига труб; настройки.",
+                LargeImage = Icon("alignstack32.png"), Image = Icon("alignstack16.png")
+            }) as PulldownButton;
+            IconOf["VKiPT_TagAlignMenu"] = "alignstack";
+            if (ta != null)
+            {
+                ta.AddPushButton(Button("VKiPT_TagStack", "Друг под другом", asm, typeof(TagAlignStackCommand), "alignstack",
+                    "Выделите марки и нажмите: столбик с одинаковым шагом, полки подряд, общая вертикальная выноска — как на рабочих чертежах."));
+                ta.AddPushButton(Button("VKiPT_TagRow", "Друг за другом", asm, typeof(TagAlignRowCommand), "alignrow",
+                    "Выделите марки и нажмите: общая выноска поперёк труб становится полкой первой марки, от неё вниз — стойка, остальные марки — под первой на своих полках."));
+                ta.AddPushButton(Button("VKiPT_TagTogether", "Выровнять между собой", asm, typeof(TagAlignTogetherCommand), "aligntogether",
+                    "Выделите марки и нажмите: марки — в линию или в столбец по марке-образцу; выноски — параллельно под одним углом " + "(45°, 60°, 90° или как у образца) от начала полки к элементу."));
+                ta.AddPushButton(Button("VKiPT_TagUpdate", "Обновить марки", asm, typeof(TagAlignUpdateCommand), "alignupdate",
+                    "Труба сдвинулась — выделите любую марку группы и нажмите: группа сдвинется вслед за трубой и выстроится заново. Ничего не выделено — обновятся все выровненные группы на виде."));
+                ta.AddPushButton(Button("VKiPT_TagAlignSettings", "Настройки выравнивания", asm, typeof(TagAlignSettingsCommand), "settings",
+                    "Зазор между марками, одинаковый шаг, порядок марок, выстраивать ли выноски."));
+            }
+            var shMenu = of.AddItem(new PulldownButtonData("VKiPT_SheetsMenu", "Листы\nи виды")
+            {
+                ToolTip = "Разместить виды на новом листе; переименовать виды по маске.",
+                LargeImage = Icon("tosheet32.png"), Image = Icon("tosheet16.png")
+            }) as PulldownButton;
+            IconOf["VKiPT_SheetsMenu"] = "tosheet";
+            if (shMenu != null)
+            {
+                shMenu.AddPushButton(Button("VKiPT_ViewsToSheet", "Виды на новый лист", asm, typeof(ViewsToSheetCommand), "tosheet",
+                    "Выделите виды в диспетчере проекта — они будут размещены на новом листе (или каждый на своём): рамка, формат, " + "номер и имя по маске, SMNX_Группа вида и SMNX_Комплект. В Revit 2025+ — также в меню правой кнопки."));
+                shMenu.AddPushButton(Button("VKiPT_RenameViews", "Переименовать по маске", asm, typeof(RenameViewsCommand), "rename",
+                    "Выделите виды или листы в диспетчере проекта — пакетное переименование по маске с предпросмотром."));
+            }
+#if !REVIT2024
+            _ctrlApp = app;
+            app.Idling += RegisterContextMenuOnce;
+#endif
+
+            // ===== Найти выбранное: зум активного вида к выделенным элементам
+            RibbonPanel fnd = app.CreateRibbonPanel(TabName, "Найти выбранное");
+            fnd.AddItem(Button("VKiPT_FindSelected", "Найти\nвыбранное", asm, typeof(FindSelectedCommand), "findsel",
+                "Выделите элемент (или несколько, в т.ч. элемент связи) и нажмите — активный вид приблизится к ним, вид не переключается."));
+
+            // ===== Поворот элемента по оси: тройник с ответвлением и т. п. — вокруг оси присоединённой трубы
+            RibbonPanel rax = app.CreateRibbonPanel(TabName, "Поворот элемента по оси");
+            rax.AddItem(Button("VKiPT_RotateAxis", "Поворот\nпо оси", asm, typeof(RotateAxisCommand), "rotaxis",
+                "Выделите элементы (например, тройник и трубу ответвления), задайте угол по часовой или против часовой и выберите присоединённую трубу — ось поворота. " +
+                "Уклон оси учитывается; магистраль на оси не сдвигается, соединения сохраняются, по желанию поворачивается всё ответвление."));
+
+            // ===== Рыба для схем: принципиальная схема ВК по помещениям связей АР
+            RibbonPanel fish = app.CreateRibbonPanel(TabName, "Рыба для схем");
+            fish.AddItem(Button("VKiPT_Fish", "Рыба\nдля схем", asm, typeof(FishCommand), "fish",
+                "Помещения из связей АР — по этажам, только уникальные наименования; отметьте нужные. Создаётся чертёжный вид: контур здания, " +
+                "корпусов и паркинга линиями (по координатам модели, упрощённо, с арками и проездами) и кубики помещений семейства SMNX_DC_ВК_т_Помещение."));
+
+            // --- Блок 12: Фильтры видов (+ 10 быстрых кнопок)
+            RibbonPanel vf = app.CreateRibbonPanel(TabName, "Фильтры видов");
+            vf.AddItem(Button("VKiPT_ViewFilters", "Фильтры\nвидов", asm, typeof(VfCommand), "viewfilters",
+                "Связи и категории на виде (полутон, прозрачность, заливка), 10 быстрых кнопок, создание фильтров видов."));
+            var names = PresetNames();
+            var presetTypes = new[] { typeof(VfPreset1Command), typeof(VfPreset2Command), typeof(VfPreset3Command), typeof(VfPreset4Command), typeof(VfPreset5Command),
+                                      typeof(VfPreset6Command), typeof(VfPreset7Command), typeof(VfPreset8Command), typeof(VfPreset9Command), typeof(VfPreset10Command) };
+            for (int i = 0; i < 10; i++) { IconOf["VKiPT_VF" + (i + 1)] = "vfpreset"; RegisterButton("VKiPT_VF" + (i + 1), presetTypes[i]); }
+            IconOf["VKiPT_MyTasks"] = "tasks";
+            PushButtonData P(int i) => new PushButtonData("VKiPT_VF" + (i + 1), names[i], asm, presetTypes[i].FullName)
+            {
+                ToolTip = $"Быстрая кнопка {i + 1}: применить сохранённые настройки к активному виду (ненастроенная — открыть настройку).",
+                Image = Icon("vfpreset16.png")
+            };
+            vf.AddStackedItems(P(0), P(1), P(2));
+            vf.AddStackedItems(P(3), P(4), P(5));
+            vf.AddStackedItems(P(6), P(7), P(8));
+            vf.AddItem(new PushButtonData("VKiPT_VF10", names[9], asm, presetTypes[9].FullName)
+            {
+                ToolTip = "Быстрая кнопка 10: применить сохранённые настройки к активному виду.",
+                LargeImage = Icon("vfpreset32.png"), Image = Icon("vfpreset16.png")
+            });
+
+
+            // --- Блок 14: Задачи (окно внутри Revit)
+            RibbonPanel tk = app.CreateRibbonPanel(TabName, "Задачи");
+            tk.AddItem(Button("VKiPT_Tasks", "Задачи", asm, typeof(TasksCommand), "tasks",
+                "Личные и общие задачи бюро со сроками, временем, напоминаниями и привязкой к видам, листам и элементам модели. " +
+                "Закрепляемая панель Revit (к краю области видов или вкладкой рядом со «Свойствами»); задачи хранятся в файлах, модель не меняется."));
+            // «Мои задачи»: в подписи — число открытых и просроченных, при наведении — сводка, в списке — до 10 ближайших задач
+            var myTasks = tk.AddItem(new PulldownButtonData("VKiPT_MyTasks", "Мои задачи\n…")
+            {
+                ToolTip = "Ваши открытые задачи появятся здесь после запуска службы задач (несколько секунд после старта Revit).",
+                LargeImage = Icon("tasks32.png"), Image = Icon("tasks16.png")
+            }) as PulldownButton;
+            if (myTasks != null)
+            {
+                var slotTypes = new[] { typeof(TaskSlot1Command), typeof(TaskSlot2Command), typeof(TaskSlot3Command), typeof(TaskSlot4Command), typeof(TaskSlot5Command),
+                                        typeof(TaskSlot6Command), typeof(TaskSlot7Command), typeof(TaskSlot8Command), typeof(TaskSlot9Command), typeof(TaskSlot10Command) };
+                for (int i = 0; i < slotTypes.Length; i++)
+                {
+                    RegisterButton("VKiPT_TaskSlot" + (i + 1), slotTypes[i]);
+                    var b = myTasks.AddPushButton(new PushButtonData("VKiPT_TaskSlot" + (i + 1), i == 0 ? "Загрузка…" : "—", asm, slotTypes[i].FullName));
+                    if (b != null && i > 0) b.Enabled = false;
+                }
+            }
+            if (CanUse("Tasks")) TasksPane.Register(app);      // закрепляемая панель «Задачи ВКиПТ» (регистрация возможна только при запуске)
+            if (CanUse("VisPane")) TasksPane.RegisterVisibility(app);   // закрепляемая панель «Фильтры и видимость»
+            _tasksApp = app;
+            app.Idling += StartTasksOnce;
+            app.Idling += HotUpdateQueue.OnIdle;
+            app.Idling += PipeGapPreview.OnIdle;
+            app.ViewActivated += PipeGapPreview.ViewActivated;
+            app.ControlledApplication.DocumentChanged += PipeGapPreview.DocumentChanged;
+
+
+            // ===== Настройки: не скрывается (иначе можно спрятать и саму настройку ленты)
+            RibbonPanel st = app.CreateRibbonPanel(TabName, SettingsPanel);
+            st.AddStackedItems(
+                Button("VKiPT_RibbonSettings", "Настройка ленты", asm, typeof(RibbonSettingsCommand), "ribbon",
+                    "Какие блоки показывать на вкладке «ВКиПТ Утилиты» — например, скрыть ещё не готовые. Применяется сразу."),
+                Button("VKiPT_QatSettings", "Панель быстрого доступа", asm, typeof(QatSettingsCommand), "qat",
+                    "Выберите любые функции плагина (в том числе пункты кнопок-списков) — они появятся на панели быстрого доступа Revit."),
+                Button("VKiPT_About", "О версии", asm, typeof(AboutCommand), "about",
+                    "Активное ядро, сеансовые службы и состояние очереди горячих обновлений."));
+            // Simple public update command. Administrative access editor is retired.
+            st.AddItem(Button("VKiPT_UpdateCheck", "Обновить", asm, typeof(UpdateCheckCommand), "update",
+                "Проверить опубликованную версию для установленного канала и года Revit."));
+            st.AddItem(Button("VKiPT_Rollback", "Откат версии", asm, typeof(RollbackCommand), "rollback",
+                "Восстановить проверенную резервную копию."));
+            st.AddItem(Button("VKiPT_LogSend", "Диагностика", asm, typeof(LogSendCommand), "logs",
+                "Создать локальный отчёт без автоматической отправки."));
+
+            ApplyHiddenPanels(app);
+            AppDomain.CurrentDomain.SetData("VKiPT.ButtonAllowed", (Func<string, bool>)ButtonAllowed);
+            RecordTips(app);
+            return Result.Succeeded;
+        }
+
+        public Result OnShutdown(UIControlledApplication app)
+        {
+            app.Idling -= HotUpdateQueue.OnIdle;
+            app.Idling -= PipeGapPreview.OnIdle;
+            app.ViewActivated -= PipeGapPreview.ViewActivated;
+            app.ControlledApplication.DocumentChanged -= PipeGapPreview.DocumentChanged;
+            PipeGapPreview.Stop();
+            foreach (string key in new[] { "VKiPT.TasksApp", "VKiPT.VisApp" })
+            {
+                try { (AppDomain.CurrentDomain.GetData(key) as IDisposable)?.Dispose(); }
+                catch (Exception ex) { System.Diagnostics.Trace.WriteLine("VKiPT shutdown: " + ex); }
+                finally { AppDomain.CurrentDomain.SetData(key, null); }
+            }
+            QatTasks.Shutdown();
+            QatFunctions.Shutdown();      // убрать кнопки функций с панели быстрого доступа до сохранения настроек Revit          // убрать кнопку задач с панели быстрого доступа до сохранения настроек Revit
+            return Result.Succeeded;
+        }
+
+        public const string SettingsPanel = "Настройки";
+
+        /// <summary>Описание блоков — показывается в расширенной подсказке каждой кнопки блока (если подсказки включены).</summary>
+        static readonly System.Collections.Generic.Dictionary<string, string> BlockInfo = new System.Collections.Generic.Dictionary<string, string>
+        {
+            ["Проверки"] = "Проверки высот: высота в чистоте по помещениям и зонам (метки, выносные виды, отчёт), занижение высот под зонами из связей, " +
+                "потолки из связи АР: что не спрятать под потолком и что проходит над ним слишком близко.",
+            ["Вид"] = "Работа с видом: панель «Фильтры и видимость», подсветка элементов, разрезы (построить по двум точкам и вернуть в точку щелчка), связанные файлы.",
+            ["Сети"] = "Работа с сетями: нумерация стояков, выравнивание по связям, копирование узлов с врезкой, изоляция труб, заполнение параметров, «Наследовать отметку».",
+            ["Экспорт вида"] = "Выгрузка активного вида (или выделенных в диспетчере проекта видов) в PDF и DWG без размещения на листе; " +
+                              "перед выгрузкой — окно выбора папки назначения.",
+            ["Выравнивание"] = "Поворот плана по оси или ортогонально внутреннему началу; рамка 3D-вида по длинной стороне элемента; поворот элементов параллельно оси без смещения.",
+            ["Расстановка отверстий"] = "Боксы отверстий в местах пересечения сетей с конструкциями связей КР и АР: зазоры (в т.ч. по ЗнП), ориентация по конструкции, объединение, шахты.",
+            ["Оформление"] = "Оформление планов: марки и размеры на виде, условные обозначения систем, выравнивание марок, размещение видов на листах и переименование.",
+            ["Найти выбранное"] = "Приблизить активный вид к выделенным элементам (и элементам связей), не открывая другие виды.",
+            ["Поворот элемента по оси"] = "Поворот выбранных элементов (тройник с ответвлением, отвод, арматура) вокруг оси присоединённой трубы с учётом её уклона без разрыва соединений.",
+            ["Рыба для схем"] = "Заготовка принципиальной схемы ВК: этажи, корпуса, паркинг и выбранные помещения из связей АР на чертёжном виде.",
+            ["Фильтры видов"] = "Видимость связей и категорий, 10 быстрых кнопок с настройками вида, быстрое создание фильтров видов.",
+            ["Задачи"] = "Личные и общие задачи со сроками и напоминаниями, с привязкой к видам, листам и элементам модели.",
+            ["Настройки"] = "Настройки плагина: какие блоки показывать на ленте, подсказки при наведении курсора, сведения о версии, обновления и путь к папке обновлений."
+        };
+
+        static string UiIni => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "ui.ini");
+
+        /// <summary>Подсказки при наведении курсора включены (настройка «Настройка ленты» → ui.ini; по умолчанию — да).</summary>
+        internal static bool TipsEnabled()
+        {
+            try
+            {
+                if (File.Exists(UiIni))
+                    foreach (var l in File.ReadAllLines(UiIni, System.Text.Encoding.UTF8))
+                        if (l.StartsWith("Tooltips\t")) return !l.EndsWith("0");
+            }
+            catch { }
+            return true;
+        }
+
+        /// <summary>Запомнить подсказку кнопки (для переключения подсказок из ядра без перезапуска).</summary>
+        internal static void RememberTip(string itemName, string tip)
+        {
+            if (AppDomain.CurrentDomain.GetData("VKiPT.RibbonTips") is System.Collections.Generic.Dictionary<string, string> d) d[itemName] = tip ?? "";
+        }
+
+        /// <summary>
+        /// Добавить к каждой кнопке описание её блока, запомнить исходные подсказки (ядро переключает их на ходу)
+        /// и, если подсказки выключены, скрыть их.
+        /// </summary>
+        static void RecordTips(UIControlledApplication app)
+        {
+            var tips = new System.Collections.Generic.Dictionary<string, string>();
+            var longs = new System.Collections.Generic.Dictionary<string, string>();
+            bool on = TipsEnabled();
+            try
+            {
+                foreach (var p in app.GetRibbonPanels(TabName))
+                    foreach (var it in p.GetItems().SelectMany(x => x is PulldownButton pd ? new RibbonItem[] { x }.Concat(pd.GetItems()) : new[] { x }))
+                    {
+                        if (it.Name.StartsWith("VKiPT_MyTasks") || it.Name.StartsWith("VKiPT_TaskSlot")) continue;
+                        try
+                        {
+                            if (string.IsNullOrEmpty(it.LongDescription) && BlockInfo.TryGetValue(p.Name, out var info)) it.LongDescription = info;
+                            tips[it.Name] = it.ToolTip ?? "";
+                            longs[it.Name] = it.LongDescription ?? "";
+                            if (!on)
+                            {
+                                try { it.ToolTip = ""; } catch { try { it.ToolTip = " "; } catch { } }
+                                it.LongDescription = "";
+                            }
+                        }
+                        catch { }
+                    }
+            }
+            catch { }
+            AppDomain.CurrentDomain.SetData("VKiPT.RibbonTips", tips);
+            AppDomain.CurrentDomain.SetData("VKiPT.RibbonLong", longs);
+        }
+
+        static UIControlledApplication _tasksApp;
+        static bool _tasksStarted;
+
+        /// <summary>В первый момент простоя после запуска Revit: запуск напоминаний о задачах (по настройке).</summary>
+        static void StartTasksOnce(object sender, Autodesk.Revit.UI.Events.IdlingEventArgs e)
+        {
+            try { if (_tasksApp != null) _tasksApp.Idling -= StartTasksOnce; } catch { }
+            if (_tasksStarted || !(sender is UIApplication uiapp)) return;
+            _tasksStarted = true;
+            if (CanUse("Tasks")) QatTasks.Init();              // кнопка «Задачи» на панели быстрого доступа (данные придут от службы задач)
+            if (CanUse("PipeAlignQuick")) ModifyTabButton.Init();       // «Выровнять по связи» во вкладке «Изменить» (видна при выборе труб)
+            RibbonTune.KeepText(TabName); // Revit не должен прятать подписи кнопок плагина при нехватке ширины
+            QatFunctions.Init();          // выбранные функции плагина — на панели быстрого доступа
+            try
+            {
+                var core = CoreLoader.Get();
+                var t = core.GetType("VKiPT.Utilities.TasksHost", false);
+                t?.GetMethod("StartBackground")?.Invoke(null, new object[] { uiapp });
+            }
+            catch { /* программа задач запустится по кнопке «Задачи» */ }
+        }
+
+#if !REVIT2024
+        /// <summary>Меню правой кнопки (Revit 2025+): регистрируется в первом простое — нужен UIApplication.</summary>
+        static UIControlledApplication _ctrlApp;
+        static bool _ctxRegistered;
+
+        static void RegisterContextMenuOnce(object sender, Autodesk.Revit.UI.Events.IdlingEventArgs e)
+        {
+            try { if (_ctrlApp != null) _ctrlApp.Idling -= RegisterContextMenuOnce; } catch { }
+            if (_ctxRegistered || !(sender is UIApplication uiapp)) return;
+            _ctxRegistered = true;
+            try { uiapp.RegisterContextMenu(typeof(App).FullName, new ViewsContextMenu()); } catch { }
+        }
+#endif
+
+        /// <summary>Скрыть блоки, отключённые в «Настройке ленты» (файл пишет ядро: ribbon_hidden.txt — по имени блока в строке).</summary>
+        static void ApplyHiddenPanels(UIControlledApplication app)
+        {
+            try
+            {
+                string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "ribbon_hidden.txt");
+                if (File.Exists(path))
+                {
+                    var hidden = new System.Collections.Generic.HashSet<string>(File.ReadAllLines(path, System.Text.Encoding.UTF8));
+                    foreach (var p in app.GetRibbonPanels(TabName))
+                        if (p.Name != SettingsPanel && hidden.Contains(p.Name)) p.Visible = false;
+                }
+            }
+            catch { }
+            // отдельные функции (ribbon_hidden_items.txt — по имени кнопки в строке), в том числе внутри списков
+            try
+            {
+                string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "ribbon_hidden_items.txt");
+                if (!File.Exists(path)) return;
+                var hidden = new System.Collections.Generic.HashSet<string>(File.ReadAllLines(path, System.Text.Encoding.UTF8));
+                if (hidden.Count == 0) return;
+                foreach (var p in app.GetRibbonPanels(TabName))
+                {
+                    if (p.Name == SettingsPanel) continue;
+                    foreach (var it in p.GetItems())
+                    {
+                        if (hidden.Contains(it.Name)) try { it.Visible = false; } catch { }
+                        if (it is PulldownButton pd)
+                            foreach (var c in pd.GetItems())
+                                if (hidden.Contains(c.Name)) try { c.Visible = false; } catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>Названия быстрых кнопок «Фильтров видов» (файл пишет ядро; при сохранении ядро переименовывает кнопки сразу).</summary>
+        static string[] PresetNames()
+        {
+            var names = new string[10];
+            for (int i = 0; i < 10; i++) names[i] = "Настройка " + (i + 1);
+            try
+            {
+                string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "view_presets.ini");
+                if (File.Exists(path))
+                    foreach (var line in File.ReadAllLines(path, System.Text.Encoding.UTF8))
+                    {
+                        var p = line.Split('\t');
+                        if (p.Length >= 3 && p[0] == "Name" && int.TryParse(p[1], out int i) && i >= 1 && i <= 10 && p[2].Trim().Length > 0)
+                            names[i - 1] = p[2].Trim();
+                    }
+            }
+            catch { }
+            return names;
+        }
+
+        static PushButtonData Button(string id, string text, string asm, Type cmd, string icon, string tip)
+        {
+            IconOf[id] = icon;
+            RegisterButton(id, cmd);
+            return new PushButtonData(id, text, asm, cmd.FullName)
+            {
+                ToolTip = tip,
+                LargeImage = Icon(icon + "32.png"),
+                Image = Icon(icon + "16.png")
+            };
+        }
+
+        static readonly Dictionary<string, string> ButtonTargets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> DeniedButtons = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        static void RegisterButton(string id, Type command)
+        {
+            string target = command.Name;
+            if (typeof(ProxyCommand).IsAssignableFrom(command))
+                target = ((ProxyCommand)Activator.CreateInstance(command)).AccessTarget;
+            ButtonTargets[id] = FeatureKeys.Normalize(target);
+        }
+
+        internal static bool CanUse(string target) => true;
+        internal static bool ButtonAllowed(string id) => true;
+
+        // ------------------------------------------------------------ значки под тему Revit (светлая / тёмная)
+
+        /// <summary>Какой значок у какой кнопки — чтобы сменить значки при переключении темы Revit.</summary>
+        static readonly System.Collections.Generic.Dictionary<string, string> IconOf = new System.Collections.Generic.Dictionary<string, string>();
+        internal static bool Dark;
+
+        static bool IsDarkTheme()
+        {
+            try { return UIThemeManager.CurrentTheme == UITheme.Dark; } catch { return false; }
+        }
+
+        /// <summary>Тема Revit сменилась — перерисовать значки кнопок вкладки (контурные значки: светлые линии на тёмной ленте и наоборот).</summary>
+        static void OnThemeChanged(UIControlledApplication app)
+        {
+            try
+            {
+                Dark = IsDarkTheme();
+                foreach (var p in app.GetRibbonPanels(TabName))
+                    foreach (var it in p.GetItems())
+                    {
+                        SetIcons(it);
+                        if (it is PulldownButton pd) foreach (var c in pd.GetItems()) SetIcons(c);
+                    }
+                InheritElevation.RefreshIcons();
+                PipeGapPreview.RefreshIcons();
+                AutoInsToggle.RefreshIcons();
+                MultiToggle.RefreshIcons();
+            }
+            catch { }
+        }
+
+        static void SetIcons(RibbonItem it)
+        {
+            try
+            {
+                if (it is RibbonButton rb && IconOf.TryGetValue(it.Name, out var b))
+                {
+                    rb.LargeImage = Icon(b + "32.png");
+                    rb.Image = Icon(b + "16.png");
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>Иконка из ресурсов DLL. При ошибке — кнопка просто будет без картинки.</summary>
+        internal static ImageSource Icon(string file)
+        {
+            try
+            {
+                var modern = FluentRibbonIcons.Get(file, Dark);
+                if (modern != null) return modern;
+            }
+            catch { /* Preserve the original embedded PNG fallback. */ }
+            file = FluentRibbonIcons.LegacyFile(file);
+            if (Dark && file.EndsWith(".png"))
+            {
+                var d = LoadIcon(file.Substring(0, file.Length - 4) + "_d.png");
+                if (d != null) return d;
+            }
+            return LoadIcon(file);
+        }
+
+        static ImageSource LoadIcon(string file)
+        {
+            try
+            {
+                using (Stream st = Assembly.GetExecutingAssembly().GetManifestResourceStream("Icons." + file))
+                {
+                    if (st == null) return null;
+                    var img = new BitmapImage();
+                    img.BeginInit();
+                    img.StreamSource = st;
+                    img.CacheOption = BitmapCacheOption.OnLoad;
+                    img.EndInit();
+                    img.Freeze();
+                    return img;
+                }
+            }
+            catch { return null; }
+        }
+    }
+
+    /// <summary>Прокси: при каждом нажатии берёт актуальное ядро и вызывает нужную команду.</summary>
+    public abstract class ProxyCommand : IExternalCommand
+    {
+        protected abstract string TargetType { get; }
+        internal string AccessTarget => TargetType;
+
+        public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
+        {
+            PipeGapPreview.Invalidate();
+            using(HotUpdateQueue.EnterCommand())return ExecuteCore(data,ref message,elements);
+        }
+        Result ExecuteCore(ExternalCommandData data,ref string message,ElementSet elements)
+        {
+            IExternalCommand cmd;
+            Assembly core;
+            try
+            {
+                core = CoreLoader.ForCommand(TargetType);
+                Type t = core.GetType(TargetType, true);
+                cmd = (IExternalCommand)Activator.CreateInstance(t);
+            }
+            catch (Exception ex)
+            {
+                TaskDialog.Show(App.TabName, "Не удалось загрузить ядро плагина:\n" + ex.Message +
+                                             "\n\nПуть: " + CoreLoader.CorePath);
+                try { File.AppendAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "update.log"), DateTime.Now + " | Ошибка загрузки ядра | " + ex.Message + Environment.NewLine); } catch { }
+                return Result.Failed;
+            }
+
+            // Stable/Alpha source contents determine which commands exist.
+            try { return cmd.Execute(data, ref message, elements); }
+            catch (Exception ex)
+            {
+                try { core.GetType("VKiPT.Utilities.CrashLog")?.GetMethod("Write")?.Invoke(null, new object[] { ex, TargetType }); } catch { }
+                message = ex.Message;
+                return Result.Failed;
+            }
+        }
+
+        internal static bool Allowed(Assembly core, string type) => true;
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class CheckCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.ClearHeightCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class ClearCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.ClearMarksCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class InsulationCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.InsulationCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class RiserNumberingCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.RiserNumberingCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class HighlightCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.HighlightCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class HighlightRepeatCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.HighlightRepeatCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class FamilyParamCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.FamilyParamCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class LinkSettingsCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.LinkSettingsCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class PipeSpacingCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.PipeSpacingCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class PipeAlignCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.PipeAlignCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class SystemLegendCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.SystemLegendCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class SectionCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.SectionCommand";
+    }
+
+    [Transaction(TransactionMode.ReadOnly)]
+    public class NetworkAnalysisCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.NetworkAnalysisCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class FindSelectedCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.FindSelectedCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class RotateAxisCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.RotateAxisCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class FishCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.FishCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class LowHeightCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.LowHeightCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class AboveCeilingCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.AbCeilingCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class CopyInsertCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.CopyInsertCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class VfCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.VfCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class VfPreset1Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.VfPreset1Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class VfPreset2Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.VfPreset2Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class VfPreset3Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.VfPreset3Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class VfPreset4Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.VfPreset4Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class VfPreset5Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.VfPreset5Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class VfPreset6Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.VfPreset6Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class VfPreset7Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.VfPreset7Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class VfPreset8Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.VfPreset8Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class VfPreset9Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.VfPreset9Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class VfPreset10Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.VfPreset10Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class TaskSlot1Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.TaskSlot1Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class TaskSlot2Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.TaskSlot2Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class TaskSlot3Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.TaskSlot3Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class TaskSlot4Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.TaskSlot4Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class TaskSlot5Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.TaskSlot5Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class TaskSlot6Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.TaskSlot6Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class TaskSlot7Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.TaskSlot7Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class TaskSlot8Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.TaskSlot8Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class TaskSlot9Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.TaskSlot9Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class TaskSlot10Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.TaskSlot10Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class TasksCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.TasksCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class RibbonSettingsCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.RibbonSettingsCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class ViewsToSheetCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.ViewsToSheetCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class RenameViewsCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.RenameViewsCommand";
+    }
+
+    /// <summary>Пункты меню доступны, когда выделены виды или листы.</summary>
+    public class ViewsSelectedAvailability : IExternalCommandAvailability
+    {
+        public bool IsCommandAvailable(UIApplication app, CategorySet cats)
+        {
+            var uidoc = app.ActiveUIDocument;
+            if (uidoc == null) return false;
+            try { return uidoc.Selection.GetElementIds().Any(id => uidoc.Document.GetElement(id) is View v && !v.IsTemplate); }
+            catch { return false; }
+        }
+    }
+
+#if !REVIT2024
+    /// <summary>Пункты в меню правой кнопки (диспетчер проекта и вид) — Revit 2025+.</summary>
+    public class ViewsContextMenu : IContextMenuCreator
+    {
+        public void BuildContextMenu(ContextMenu menu)
+        {
+            string asm = typeof(App).Assembly.Location;
+            var a = new CommandMenuItem("ВКиПТ: разместить на новом листе…", typeof(ViewsToSheetCommand).FullName, asm);
+            a.SetAvailabilityClassName(typeof(ViewsSelectedAvailability).FullName);
+            a.SetToolTip("Разместить выделенные виды на новом листе (рамка, формат, параметры листа)");
+            if (App.CanUse("ViewsToSheet")) menu.AddItem(a);
+            var b = new CommandMenuItem("ВКиПТ: переименовать по маске…", typeof(RenameViewsCommand).FullName, asm);
+            b.SetAvailabilityClassName(typeof(ViewsSelectedAvailability).FullName);
+            b.SetToolTip("Пакетное переименование выделенных видов по маске");
+            if (App.CanUse("RenameViews")) menu.AddItem(b);
+        }
+    }
+#endif
+
+    [Transaction(TransactionMode.Manual)]
+    public class TagAlignStackCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.TagAlignStackCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class TagAlignRowCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.TagAlignRowCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class AutoInsulationToggleCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.AutoInsulationToggleCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class ExportFolder1Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.ExportFolder1Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class ExportFolder2Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.ExportFolder2Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class ExportFolder3Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.ExportFolder3Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class ExportFolder4Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.ExportFolder4Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class ExportFolder5Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.ExportFolder5Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class ExportFolder6Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.ExportFolder6Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class ExportFolder7Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.ExportFolder7Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class ExportFolder8Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.ExportFolder8Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class ViewPdfCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.ViewPdfCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class ViewDwgCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.ViewDwgCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class ViewExportSettingsCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.ViewExportSettingsCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class MultiBuildToggleCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.MultiBuildToggleCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class MultiBuildSettingsCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.MultiBuildSettingsCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class SectionReturn1Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.SectionReturn1Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class SectionReturn2Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.SectionReturn2Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class SectionReturn3Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.SectionReturn3Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class SectionReturn4Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.SectionReturn4Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class SectionReturnSettingsCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.SectionReturnSettingsCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class QatSettingsCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.QatSettingsCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class OffsetCopyCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.OffsetCopyCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class ModelAnglesCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.ModelAnglesCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class AlignRotationCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.AlignRotationCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class AlignPlanCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.AlignPlanCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class Align3DCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.Align3DCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class PipeAlignQuickCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.PipeAlignQuickCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class BoxCorrectCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.BoxCorrectCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class BoxCorrectSettingsCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.BoxCorrectSettingsCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class OpeningCheckCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.OpeningCheckCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class OpeningCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.OpeningCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class AutoInsulationCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.AutoInsulationCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class VisPaneCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.VisPaneCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class TagAlignTogetherCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.TagAlignTogetherCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class TagAlignUpdateCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.TagAlignUpdateCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class TagAlignSettingsCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.TagAlignSettingsCommand"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class AutoDimCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.AutoDimCommand";
+    }
+
+    [Transaction(TransactionMode.ReadOnly)]
+    public class DocumentationAuditCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.DocumentationAuditCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class AutoTagCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.AutoTagCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class PlanRegionTestCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.PlanRegionTestCommand";
+    }
+
+    [Transaction(TransactionMode.ReadOnly)]
+    public class UpdateCheckCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.UpdateCheckCommand";
+    }
+
+    [Transaction(TransactionMode.ReadOnly)]
+    public class RollbackCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.RollbackCommand"; }
+
+    [Transaction(TransactionMode.ReadOnly)]
+    public class UpdateSettingsCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.UpdateSettingsCommand";
+    }
+
+    [Transaction(TransactionMode.ReadOnly)]
+    public class GitHubSettingsCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.GitHubSettingsCommand";
+    }
+
+    [Transaction(TransactionMode.ReadOnly)]
+    public class LogSendCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.LogSendCommand";
+    }
+
+    [Transaction(TransactionMode.ReadOnly)]
+    public class FeatureAccessCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.FeatureAccessCommand";
+    }
+
+    [Transaction(TransactionMode.ReadOnly)]
+    public class AboutCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
+        {
+            var td = new TaskDialog(App.TabName)
+            {
+                MainInstruction = "Ядро: " + CoreLoader.CoreVersion(),
+                MainContent =
+                    $"Загрузчик: v{Assembly.GetExecutingAssembly().GetName().Version}\n" +
+                    $"Загрузок ядра за сеанс: {CoreLoader.LoadCount}" +
+                    (CoreLoader.ReloadedLastTime ? " (только что подхвачена новая сборка)" : "") + "\n" +
+                    $"Ядро сеансовых служб: {CoreLoader.SessionVersion}\n" +
+                    $"Файл ядра: {CoreLoader.CorePath}\n" +
+                    HotUpdateQueue.Notice + "\n\n" +
+                    "Блоки: «Проверка высоты в чистоте», «Изоляция систем», «Нумерация стояков», «Подсветка элементов», «Заполнение параметров семейств», «Настройки связанных файлов», «Выравнивание труб по связям», «Условные обозначения систем», «Построение разреза», «Отображение занижения высот», «Потолки и запотолочное пространство», «Копировать с присоединением», «Фильтры видов», «Наследовать отметку», «Задачи», «Листы и виды», «Автомаркировка».\n" +
+                    "Совместимые команды обновляются и откатываются без перезапуска. Загрузчик и сеансовые службы требуют полной установки.\n" +
+                    CoreLoader.Notice + "\n" +
+                    $"Пользователь Windows: {Environment.UserDomainName}\\{Environment.UserName}",
+                CommonButtons = TaskDialogCommonButtons.Close
+            };
+            td.Show();
+            return Result.Succeeded;
+        }
+    }
+}

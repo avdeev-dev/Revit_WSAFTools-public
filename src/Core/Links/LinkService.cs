@@ -1,0 +1,283 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.Revit.DB;
+
+namespace VKiPT.Utilities
+{
+    public class LinkInfo
+    {
+        public RevitLinkType Type;
+        public List<RevitLinkInstance> Instances = new List<RevitLinkInstance>();
+        public string TypeName, Title, Group;
+        public bool Loaded;
+        public override string ToString() => TypeName;
+    }
+
+    public class LinkCategory
+    {
+        public ElementId Id; public string Name;
+        public override string ToString() => Name;
+    }
+
+    public enum LinkOp { Hide, Show, HalftoneOn, HalftoneOff, ByHost, ByLinkView, Reset, HideInLinks }
+
+    /// <summary>Операции со связями на видах (то, что позволяет Revit API).</summary>
+    public static class LinkService
+    {
+        // ------------------------------------------------------------ чтение
+
+        public static List<LinkInfo> ReadLinks(Document doc, LinkSettings s)
+        {
+            var instances = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToList();
+            var list = new List<LinkInfo>();
+            foreach (RevitLinkType t in new FilteredElementCollector(doc).OfClass(typeof(RevitLinkType)))
+            {
+                if (t.IsNestedLink) continue;
+                var li = new LinkInfo { Type = t, TypeName = t.Name };
+                li.Instances = instances.Where(i => i.GetTypeId() == t.Id).ToList();
+                var ld = li.Instances.Select(i => i.GetLinkDocument()).FirstOrDefault(d => d != null);
+                li.Loaded = ld != null;
+                li.Title = ld?.Title ?? System.IO.Path.GetFileNameWithoutExtension(t.Name);
+                li.Group = s.GroupOf(li.TypeName, li.Title);
+                list.Add(li);
+            }
+            return list.OrderBy(l => l.TypeName, NaturalComparer.Instance).ToList();
+        }
+
+        static readonly BuiltInCategory[] Common =
+        {
+            BuiltInCategory.OST_Grids, BuiltInCategory.OST_Levels, BuiltInCategory.OST_RevisionClouds,
+            BuiltInCategory.OST_RevisionCloudTags, BuiltInCategory.OST_TextNotes, BuiltInCategory.OST_Dimensions,
+            BuiltInCategory.OST_SpotElevations, BuiltInCategory.OST_Sections, BuiltInCategory.OST_Elev,
+            BuiltInCategory.OST_Callouts, BuiltInCategory.OST_GenericAnnotation, BuiltInCategory.OST_Rooms,
+            BuiltInCategory.OST_Areas, BuiltInCategory.OST_CLines
+        };
+
+        /// <summary>Категории для переключения: оси, уровни, облака, тексты и все категории марок.</summary>
+        public static List<LinkCategory> Categories(Document doc)
+        {
+            var res = new List<LinkCategory>();
+            var seen = new HashSet<long>();
+            foreach (var bic in Common)
+            {
+                Category c = null;
+                try { c = Category.GetCategory(doc, bic); } catch { }
+                if (c != null && seen.Add(c.Id.Value)) res.Add(new LinkCategory { Id = c.Id, Name = c.Name });
+            }
+            var tags = new List<LinkCategory>();
+            foreach (Category c in doc.Settings.Categories)
+                if (c.CategoryType == CategoryType.Annotation && c.IsTagCategory && seen.Add(c.Id.Value))
+                    tags.Add(new LinkCategory { Id = c.Id, Name = c.Name });
+            res.AddRange(tags.OrderBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase));
+            return res;
+        }
+
+        // ------------------------------------------------------------ предупреждения
+
+        static string ModeName(LinkVisibility v) =>
+            v == LinkVisibility.ByLinkView ? "«По связанному виду»" : v == LinkVisibility.Custom ? "«Пользовательский»" : "«По основному виду»";
+
+        static LinkVisibility ModeOf(View v, ElementId id)
+        {
+            try { return v.GetLinkOverrides(id)?.LinkVisibilityType ?? LinkVisibility.ByHostView; }
+            catch { return LinkVisibility.ByHostView; }
+        }
+
+        /// <summary>
+        /// Предупреждения: шаблон вида, связи с собственными настройками видимости/графики,
+        /// скрытые связи; для категорий — кого ещё затронет скрытие через основной вид.
+        /// </summary>
+        public static List<string> Check(Document doc, IList<View> views, List<LinkInfo> chosen, List<LinkInfo> all, LinkOp op)
+        {
+            var w = new List<string>();
+            foreach (var v in views)
+            {
+                if (v.ViewTemplateId != ElementId.InvalidElementId)
+                    w.Add($"Вид «{v.Name}»: управляется шаблоном «{doc.GetElement(v.ViewTemplateId)?.Name}» — часть настроек может быть заблокирована.");
+
+                foreach (var li in chosen)
+                    foreach (var inst in li.Instances)
+                    {
+                        bool hidden = false;
+                        try { hidden = inst.IsHidden(v); } catch { }
+                        if (hidden && op != LinkOp.Show) w.Add($"Вид «{v.Name}»: связь «{li.TypeName}» скрыта на виде.");
+
+                        var mode = ModeOf(v, inst.Id);
+                        if (mode == LinkVisibility.ByHostView) mode = ModeOf(v, li.Type.Id);
+                        if (mode != LinkVisibility.ByHostView)
+                            w.Add($"Вид «{v.Name}»: у связи «{li.TypeName}» заданы свои параметры видимости/графики — режим {ModeName(mode)}.");
+
+                        try
+                        {
+                            var o = v.GetElementOverrides(inst.Id);
+                            if (o.Halftone && op != LinkOp.HalftoneOff && op != LinkOp.HalftoneOn && op != LinkOp.HideInLinks)
+                                w.Add($"Вид «{v.Name}»: связь «{li.TypeName}» уже показана полутоном.");
+                        }
+                        catch { }
+                    }
+
+            }
+            return w.Distinct().ToList();
+        }
+
+        // ------------------------------------------------------------ применение
+
+        public static List<string> Apply(Document doc, IList<View> views, List<LinkInfo> chosen, LinkOp op,
+                                         string linkedViewPattern)
+        {
+            var log = new List<string>();
+            int ok = 0, fail = 0;
+            using (var t = new Transaction(doc, "Настройки связанных файлов"))
+            {
+                t.Start();
+                var fo = t.GetFailureHandlingOptions();
+                fo.SetFailuresPreprocessor(new WarningSwallower());
+                t.SetFailureHandlingOptions(fo);
+
+                foreach (var v in views)
+                {
+                    foreach (var li in chosen)
+                        foreach (var inst in li.Instances)
+                        {
+                            try
+                            {
+                                switch (op)
+                                {
+                                    case LinkOp.Hide:
+                                        if (!inst.IsHidden(v) && inst.CanBeHidden(v)) v.HideElements(new List<ElementId> { inst.Id });
+                                        break;
+                                    case LinkOp.Show:
+                                        if (inst.IsHidden(v)) v.UnhideElements(new List<ElementId> { inst.Id });
+                                        break;
+                                    case LinkOp.HalftoneOn:
+                                    case LinkOp.HalftoneOff:
+                                        var o = v.GetElementOverrides(inst.Id);
+                                        o.SetHalftone(op == LinkOp.HalftoneOn);
+                                        v.SetElementOverrides(inst.Id, o);
+                                        break;
+                                    case LinkOp.ByHost:
+                                        SetByHost(v, inst, li);
+                                        break;
+                                    case LinkOp.ByLinkView:
+                                        var lv = FindLinkedView(inst.GetLinkDocument(), v, linkedViewPattern);
+                                        if (lv == null)
+                                        {
+                                            log.Add($"«{v.Name}»: в связи «{li.TypeName}» нет вида типа {v.ViewType} с «{linkedViewPattern}» в имени" +
+                                                    (inst.GetLinkDocument() == null ? " (связь выгружена)." : "."));
+                                            fail++;
+                                            continue;
+                                        }
+                                        v.SetLinkOverrides(inst.Id, new RevitLinkGraphicsSettings
+                                        {
+                                            LinkVisibilityType = LinkVisibility.ByLinkView,
+                                            LinkedViewId = lv.Id
+                                        });
+                                        log.Add($"«{v.Name}»: «{li.TypeName}» → вид связи «{lv.Name}».");
+                                        break;
+                                    case LinkOp.Reset:
+                                        try { v.RemoveLinkOverrides(inst.Id); } catch { }
+                                        v.SetElementOverrides(inst.Id, new OverrideGraphicSettings());
+                                        if (inst.IsHidden(v)) v.UnhideElements(new List<ElementId> { inst.Id });
+                                        break;
+                                }
+                                ok++;
+                            }
+                            catch (Exception ex)
+                            {
+                                fail++;
+                                string tmpl = v.ViewTemplateId != ElementId.InvalidElementId ? $" (шаблон «{doc.GetElement(v.ViewTemplateId)?.Name}»)" : "";
+                                log.Add($"«{v.Name}» / «{li.TypeName}»: {ex.Message}{tmpl}");
+                            }
+                        }
+                }
+                t.Commit();
+            }
+            log.Add($"Готово: успешно {ok}, ошибок {fail}.");
+            return log;
+        }
+
+        /// <summary>Перевести связь в «По основному виду» (с учётом переопределений на уровне типа связи).</summary>
+        static void SetByHost(View v, RevitLinkInstance inst, LinkInfo li)
+        {
+            if (ModeOf(v, inst.Id) != LinkVisibility.ByHostView || ModeOf(v, li.Type.Id) != LinkVisibility.ByHostView)
+                v.SetLinkOverrides(inst.Id, new RevitLinkGraphicsSettings { LinkVisibilityType = LinkVisibility.ByHostView });
+        }
+
+        /// <summary>Вид в связанной модели того же типа с шаблоном в имени; для планов — того же уровня.</summary>
+        static View FindLinkedView(Document linkDoc, View host, string pattern)
+        {
+            if (linkDoc == null) return null;
+            var cands = new FilteredElementCollector(linkDoc).OfClass(typeof(View)).Cast<View>()
+                .Where(v => !v.IsTemplate && v.ViewType == host.ViewType &&
+                            (string.IsNullOrEmpty(pattern) || v.Name.IndexOf(pattern, StringComparison.CurrentCultureIgnoreCase) >= 0))
+                .ToList();
+            if (cands.Count == 0) return null;
+            if (host is ViewPlan hp && hp.GenLevel != null)
+            {
+                var byName = cands.OfType<ViewPlan>().FirstOrDefault(v => v.GenLevel != null && v.GenLevel.Name == hp.GenLevel.Name);
+                if (byName != null) return byName;
+                return cands.OfType<ViewPlan>().Where(v => v.GenLevel != null)
+                    .OrderBy(v => Math.Abs(v.GenLevel.ProjectElevation - hp.GenLevel.ProjectElevation)).FirstOrDefault() ?? cands[0];
+            }
+            return cands[0];
+        }
+
+        // ------------------------------------------------------------ рабочие наборы (во всём проекте)
+
+        public class WsInfo { public string Name; public int Links; public int Open; }
+
+        /// <summary>Пользовательские рабочие наборы выбранных связей (по имени) и сколько из них сейчас открыто.</summary>
+        public static List<WsInfo> ReadWorksets(List<LinkInfo> links, List<string> log)
+        {
+            var map = new Dictionary<string, WsInfo>();
+            foreach (var li in links)
+            {
+                try
+                {
+                    ModelPath mp = li.Type.GetExternalFileReference()?.GetAbsolutePath();
+                    if (mp == null) { log.Add($"«{li.TypeName}»: не удалось определить путь к файлу."); continue; }
+                    var infos = WorksharingUtils.GetUserWorksetInfo(mp);
+                    Document ld = li.Instances.Select(i => i.GetLinkDocument()).FirstOrDefault(d => d != null);
+                    var open = new HashSet<string>();
+                    if (ld != null && ld.IsWorkshared)
+                        foreach (Workset w in new FilteredWorksetCollector(ld).OfKind(WorksetKind.UserWorkset))
+                            if (w.IsOpen) open.Add(w.Name);
+                    foreach (var wp in infos)
+                    {
+                        if (!map.TryGetValue(wp.Name, out var wi)) map[wp.Name] = wi = new WsInfo { Name = wp.Name };
+                        wi.Links++;
+                        if (open.Contains(wp.Name)) wi.Open++;
+                    }
+                }
+                catch (Exception ex) { log.Add($"«{li.TypeName}»: рабочие наборы недоступны — {ex.Message}"); }
+            }
+            return map.Values.OrderBy(w => w.Name, NaturalComparer.Instance).ToList();
+        }
+
+        /// <summary>Перезагрузить связи, открыв только отмеченные рабочие наборы (вне транзакции).</summary>
+        public static List<string> ApplyWorksets(List<LinkInfo> links, HashSet<string> openNames, IProgressSink pr)
+        {
+            var log = new List<string>();
+            pr = pr ?? NullProgress.Instance;
+            pr.Phase("Перезагрузка связей…", links.Count);
+            int n = 0;
+            foreach (var li in links)
+            {
+                pr.Report(++n);
+                try
+                {
+                    ModelPath mp = li.Type.GetExternalFileReference().GetAbsolutePath();
+                    var infos = WorksharingUtils.GetUserWorksetInfo(mp);
+                    var cfg = new WorksetConfiguration(WorksetConfigurationOption.CloseAllWorksets);
+                    var ids = infos.Where(w => openNames.Contains(w.Name)).Select(w => w.Id).ToList();
+                    if (ids.Count > 0) cfg.Open(ids);
+                    var res = li.Type.LoadFrom(mp, cfg);
+                    log.Add($"«{li.TypeName}»: открыто наборов {ids.Count} из {infos.Count} — {res.LoadResult}.");
+                }
+                catch (Exception ex) { log.Add($"«{li.TypeName}»: {ex.Message}"); }
+            }
+            return log;
+        }
+    }
+}

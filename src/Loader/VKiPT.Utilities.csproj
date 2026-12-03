@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Загрузчик «ВКиПТ Утилиты»: его Revit грузит при старте и блокирует. Здесь только лента, иконки и прокси-команды,
+    поэтому меняется он редко. Ссылки на ядро нет — ядро подгружается динамически.
+  -->
+  <PropertyGroup>
+    <AssemblyName>VKiPT.Utilities</AssemblyName>
+    <LoaderVersion>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/VERSION.txt').Trim())</LoaderVersion>
+    <Version>$(LoaderVersion)</Version>
+    <AssemblyVersion>$(LoaderVersion).0</AssemblyVersion>
+    <FileVersion>$(LoaderVersion).0</FileVersion>
+    <InformationalVersion>$(LoaderVersion)</InformationalVersion>
+    <RootNamespace>VKiPT.Utilities.Loader</RootNamespace>
+  </PropertyGroup>
+
+  <!-- WPF: иконки ленты (ImageSource) и лента Revit AdWindows (её элементы — WPF-контролы) -->
+  <PropertyGroup Condition="'$(TargetFramework)' != 'net48'">
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <Reference Include="PresentationCore" />
+    <Reference Include="PresentationFramework" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="System.Xaml" />
+  </ItemGroup>
+
+  <!-- Лента Revit (AdWindows) — для блока «Наследовать отметку»: из установленного Revit или из NuGet -->
+  <ItemGroup Condition="'$(UseLocalRevitApi)' == 'true'">
+    <Reference Include="AdWindows">
+      <HintPath>$(RevitDir)\AdWindows.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseLocalRevitApi)' != 'true'">
+    <PackageReference Include="Nice3point.Revit.Api.AdWindows" Version="$(RevitVersion).*" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+  <!-- Иконки встроены в DLL -->
+  <ItemGroup>
+    <EmbeddedResource Include="Icons\*.png" LogicalName="Icons.%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\FeatureKeys.cs" Link="Shared\FeatureKeys.cs" />
+    <Compile Include="..\Shared\PipeSpacingGeometry.cs" Link="Shared\PipeSpacingGeometry.cs" />
+    <Compile Include="..\Shared\VersionSnapshots.cs" Link="Shared\VersionSnapshots.cs" />
+    <Compile Include="..\Shared\MetadataWorkerPackage.cs" Link="Shared\MetadataWorkerPackage.cs" />
+    <Compile Include="..\Core\Update\ReleaseChannel.cs" Link="PublicUpdate\ReleaseChannel.cs" />
+    <Compile Include="..\Core\Update\SignedReleaseManifest.cs" Link="PublicUpdate\SignedReleaseManifest.cs" />
+  </ItemGroup>
+  <Import Project="..\..\tools\HotUpdateContract.targets" />
+  <Import Project="../../tools/WFAS.HotContract.props" />
+</Project>

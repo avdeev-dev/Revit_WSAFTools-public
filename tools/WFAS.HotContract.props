@@ -1,0 +1,21 @@
+<Project>
+  <!-- Import only into the actual Loader/Core projects, not all test projects. -->
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>WFASHotContractSchema</_Parameter1>
+      <_Parameter2>1</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>WFASHotContractProduct</_Parameter1>
+      <_Parameter2>$(WFASHotContractProduct)</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>WFASHotContractRevision</_Parameter1>
+      <_Parameter2>$(WFASHotContractRevision)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+  <Target Name="WFASValidateHotContract" BeforeTargets="GenerateAssemblyInfo">
+    <Error Condition="'$(WFASHotContractProduct)' != 'WFAS_Tools' And '$(WFASHotContractProduct)' != 'PBCord'" Text="Unsupported hot contract product." />
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(WFASHotContractRevision)', '^[1-9][0-9]{0,8}$'))" Text="Invalid hot contract revision." />
+  </Target>
+</Project>

@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Ядро «ВКиПТ Утилиты»: вся логика. Загружается загрузчиком из байтов — файл не блокируется Revit. -->
+  <PropertyGroup>
+    <AssemblyName>VKiPT.Utilities.Core</AssemblyName>
+    <RootNamespace>VKiPT.Utilities</RootNamespace>
+    <!-- время сборки в метаданных — по нему видно, что подхватилась новая версия -->
+    <Deterministic>false</Deterministic>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+  <!-- WPF (панель «Задачи» в Revit) и JSON-сериализация задач -->
+  <PropertyGroup Condition="'$(TargetFramework)' != 'net48'">
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <Reference Include="PresentationCore" />
+    <Reference Include="PresentationFramework" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+  </ItemGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>BuildTime</_Parameter1>
+      <_Parameter2>$([System.DateTime]::Now.ToString("dd.MM.yyyy HH:mm:ss"))</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\FeatureKeys.cs" Link="Shared\FeatureKeys.cs" />
+    <Compile Include="..\Shared\PipeSpacingGeometry.cs" Link="Shared\PipeSpacingGeometry.cs" />
+    <Compile Include="..\Shared\VersionSnapshots.cs" Link="Shared\VersionSnapshots.cs" />
+    <Compile Include="..\Shared\MetadataWorkerPackage.cs" Link="Shared\MetadataWorkerPackage.cs" />
+  </ItemGroup>
+  <Import Project="..\..\tools\HotUpdateContract.targets" />
+  <Import Project="../../tools/WFAS.HotContract.props" />
+</Project>
