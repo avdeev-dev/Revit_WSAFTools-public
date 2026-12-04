@@ -1,0 +1,18 @@
+{
+  "product": "WFAS_Tools",
+  "repository": "avdeev-dev/Revit_WSAFTools-public",
+  "commit": "6b09eeb38bba776aa3de55038ba4a4cb0a3824e5",
+  "run": 47423262272,
+  "artifact": "WFAS-Tools-Update2-Alpha-Candidate-Revit",
+  "version": "4.5.16",
+  "loaderVersion": "4.5.16",
+  "contract": 1,
+  "folder": "VKiPT_Utilities",
+  "addin": "VKiPT_Utilities.addin",
+  "addinId": "25502dea-9555-46fe-a0d2-d3c5572e01cb",
+  "bootstrap": "VKiPT.Utilities.Bootstrap",
+  "loader": "VKiPT.Utilities",
+  "core": "VKiPT.Utilities.Core",
+  "key": "VKiPT.Update2",
+  "workflowId": 441303045
+}

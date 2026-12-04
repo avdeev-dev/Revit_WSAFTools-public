@@ -1,0 +1,77 @@
+name: Update 2.0 release preparation
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Prepare assets or create a draft (never publish)'
+        type: choice
+        options: [prepare, draft]
+        default: prepare
+      channel:
+        description: 'Select matching Alpha or Stable branch'
+        type: choice
+        options: [Alpha, Stable]
+        default: Alpha
+      run_id:
+        description: 'Successful 4-year candidate CI run at exact branch commit'
+        required: true
+        type: string
+      approval:
+        description: 'Draft only: type REVIT_ACCEPTED after live acceptance'
+        required: false
+        type: string
+  push:
+    branches: ['dev/update-2.0']
+    paths: ['tools/update2/release/**', '.github/workflows/update2-release.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: update2-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.event_name == 'push' || inputs.mode == 'prepare'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          if($env:GITHUB_EVENT_NAME -eq 'push'){
+            python tools/update2/release/prepare.py --mode check --output release-work
+          } else {
+            python tools/update2/release/prepare.py --mode prepare --channel "$env:CHANNEL" --run "$env:RUN_ID" --output release-work
+          }
+          if($LASTEXITCODE -ne 0){throw 'Release preparation failed'}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Update2-release-assets-REVIEW-ONLY
+          path: release-work/assets/
+          if-no-files-found: error
+  draft:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'draft' && inputs.approval == 'REVIT_ACCEPTED'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+          RUN_ID: ${{ inputs.run_id }}
+          APPROVAL: ${{ inputs.approval }}
+        run: |
+          python tools/update2/release/prepare.py --mode draft --channel "$env:CHANNEL" --run "$env:RUN_ID" --approval "$env:APPROVAL" --output release-work
+          if($LASTEXITCODE -ne 0){throw 'Draft preparation failed'}
