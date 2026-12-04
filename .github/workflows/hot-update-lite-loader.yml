@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: avdeev-dev/Revit_WSAFCore-public
-          ref: bb4d136ffb0585a1aba854cd0c2e31da35938128
+          ref: 2f18ef8e8897465a7b4dede7c6dc37517d793531
           path: lite-evidence
           persist-credentials: false
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
@@ -31,6 +31,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Core compilation failed' }
           dotnet build src/Loader/VKiPT.Utilities.csproj -c Release -p:RevitVersion=2024 -p:DeployToRevit=false
           if ($LASTEXITCODE -ne 0) { throw 'Loader compilation failed' }
+      - name: Build newer core fixture (no release or installation)
+        shell: pwsh
+        run: |
+          dotnet build src/Core/VKiPT.Utilities.Core.csproj -c Release -p:RevitVersion=2024 -p:DeployToRevit=false -p:PluginVersion=4.5.13 -o ./lite-evidence/newer
+          if ($LASTEXITCODE -ne 0) { throw 'Newer core fixture failed' }
+          if (!(Test-Path ./lite-evidence/newer/VKiPT.Utilities.Core.dll -PathType Leaf)) { throw 'Newer core fixture missing' }
       - name: Build unchanged legacy PEReader oracle (test only)
         shell: pwsh
         run: |
@@ -45,5 +51,5 @@ jobs:
         run: |
           dotnet build lite-evidence/tools/LiteLoaderSmoke/LiteLoaderSmoke.csproj -c Release
           if ($LASTEXITCODE -ne 0) { throw 'Harness compilation failed' }
-          & ./lite-evidence/tools/LiteLoaderSmoke/bin/Release/2024/LiteLoaderSmoke.exe ./src/Loader/bin/Release/2024/VKiPT.Utilities.dll ./src/Core/bin/Release/2024/VKiPT.Utilities.Core.dll WFAS_Tools ./lite-evidence/oracle/WFAS.MetadataWorker.exe
+          & ./lite-evidence/tools/LiteLoaderSmoke/bin/Release/2024/LiteLoaderSmoke.exe ./src/Loader/bin/Release/2024/VKiPT.Utilities.dll ./src/Core/bin/Release/2024/VKiPT.Utilities.Core.dll WFAS_Tools ./lite-evidence/oracle/WFAS.MetadataWorker.exe ./lite-evidence/newer/VKiPT.Utilities.Core.dll
           if ($LASTEXITCODE -ne 0) { throw 'Loader gate evidence failed' }
