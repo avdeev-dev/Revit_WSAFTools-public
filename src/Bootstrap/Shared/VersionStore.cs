@@ -65,6 +65,17 @@ namespace WFAS.Update
     // (not an adversarial same-user writer or network filesystem).
     // Every participating host must acquire and keep its version pin
     // before loading code, until process shutdown. Root mutation is serialized.
+    // Logical bytes under the product/year root, including retained unknown
+    // files and staging leftovers. Incomplete inventory is never compliant.
+    public sealed class StorageUsage
+    {
+        public long MeasuredBytes { get; }
+        public bool Complete { get; }
+        public bool OverSoftLimit=>MeasuredBytes>CleanupPlan.SoftLimitBytes;
+        public bool WithinSoftLimit=>Complete&&!OverSoftLimit;
+        internal StorageUsage(long bytes,bool complete){MeasuredBytes=bytes;Complete=complete;}
+    }
+
     public sealed class VersionStore
     {
         readonly string root,versions,locks,statePath;
@@ -301,6 +312,35 @@ namespace WFAS.Update
             {
                 Check();if(!s.layout.Files.Contains(relative,StringComparer.Ordinal))throw new ArgumentException("Unknown file");
                 s.VerifyDirectory(s.DirectoryFor(id.Key),id);return s.FileFor(s.DirectoryFor(id.Key),relative);
+            }
+            public StorageUsage MeasureStorage()
+            {
+                Check();
+                long bytes=0;bool complete=true;int visited=0;
+                var pending=new Stack<KeyValuePair<string,int>>();
+                pending.Push(new KeyValuePair<string,int>(s.root,0));
+                while(pending.Count!=0){
+                    var item=pending.Pop();
+                    if(++visited>100000){complete=false;break;}
+                    try{
+                        Ordinary(item.Key);
+                        var attributes=File.GetAttributes(item.Key);
+                        if((attributes&FileAttributes.Directory)!=0){
+                            if(item.Value>=64){complete=false;continue;}
+                            foreach(var entry in Directory.EnumerateFileSystemEntries(item.Key)){
+                                if(visited+pending.Count>=100000){complete=false;break;}
+                                pending.Push(new KeyValuePair<string,int>(entry,item.Value+1));
+                            }
+                        }else{
+                            bytes=checked(bytes+new FileInfo(item.Key).Length);
+                        }
+                    }catch(InvalidDataException){complete=false;}
+                    catch(IOException){complete=false;}
+                    catch(UnauthorizedAccessException){complete=false;}
+                    catch(ArgumentException){complete=false;}
+                    catch(OverflowException){bytes=long.MaxValue;complete=false;break;}
+                }
+                return new StorageUsage(bytes,complete);
             }
             public IReadOnlyList<string> Cleanup()
             {
