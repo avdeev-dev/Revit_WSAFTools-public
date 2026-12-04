@@ -233,7 +233,7 @@ namespace VKiPT.Utilities.Bootstrap
         }
         bool CanHot(ReleaseIdentity baseline,ReleaseIdentity target,byte[] bytes,bool rollback)
         {
-            if(year==2024||canHot==null||activate==null||!baseline.Equals(runtimeIdentity)||
+            if(canHot==null||activate==null||!baseline.Equals(runtimeIdentity)||
                 baseline.LoaderHash!=target.LoaderHash||baseline.DependencyHash!=target.DependencyHash||
                 baseline.BootstrapHash!=target.BootstrapHash||baseline.Contract!=target.Contract||
                 baseline.Channel!=target.Channel||baseline.CoreHash==target.CoreHash||
