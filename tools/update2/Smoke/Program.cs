@@ -50,6 +50,10 @@ static class Program
       using(var tx=store.Open()){
         Check(tx.ReadState().Active.Equals(b.Identity)&&tx.ReadState().Previous.Equals(a.Identity),"promotion and previous retained");
         Check(tx.Cleanup().Count==0,"cleanup preserves two accepted versions");
+        var usage=tx.MeasureStorage();
+        long bytes=Directory.GetFiles(root,"*",SearchOption.AllDirectories).Sum(p=>new FileInfo(p).Length);
+        Check(usage.Complete&&usage.MeasuredBytes==bytes,"actual package storage includes both versions, state and locks");
+        Check(usage.WithinSoftLimit==(bytes<=CleanupPlan.SoftLimitBytes),"actual package storage reports correct quota status");
         tx.Rollback(a.Identity,true,true,false);
         Check(tx.ReadState().Active.Equals(a.Identity),"local rollback state");
       }
