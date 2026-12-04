@@ -49,4 +49,12 @@
   </ItemGroup>
   <Import Project="..\..\tools\HotUpdateContract.targets" />
   <Import Project="../../tools/WFAS.HotContract.props" />
+  <!-- Update 2 candidate builds embed the pinned private net48 closure; legacy builds stay unchanged. -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48' And '$(WFASUpdate2Metadata48)' == 'true'">
+    <_Metadata48 Include="$(MSBuildThisFileDirectory)../../tools/update2/Metadata48/bin/Release/net48/WFAS.Tools.Metadata48.dll;$(MSBuildThisFileDirectory)../../tools/update2/Metadata48/bin/Release/net48/System.Reflection.Metadata.dll;$(MSBuildThisFileDirectory)../../tools/update2/Metadata48/bin/Release/net48/System.Collections.Immutable.dll;$(MSBuildThisFileDirectory)../../tools/update2/Metadata48/bin/Release/net48/System.Memory.dll;$(MSBuildThisFileDirectory)../../tools/update2/Metadata48/bin/Release/net48/System.Buffers.dll;$(MSBuildThisFileDirectory)../../tools/update2/Metadata48/bin/Release/net48/System.Numerics.Vectors.dll;$(MSBuildThisFileDirectory)../../tools/update2/Metadata48/bin/Release/net48/System.Runtime.CompilerServices.Unsafe.dll"/>
+    <EmbeddedResource Include="@(_Metadata48)" LogicalName="WFAS.Metadata48.%(Filename)%(Extension)"/>
+  </ItemGroup>
+  <Target Name="RequireMetadata48Closure" BeforeTargets="PrepareForBuild" Condition="'$(TargetFramework)' == 'net48' And '$(WFASUpdate2Metadata48)' == 'true'">
+    <Error Condition="!Exists('%(_Metadata48.Identity)')" Text="Missing isolated metadata dependency: %(_Metadata48.Identity)"/>
+  </Target>
 </Project>
