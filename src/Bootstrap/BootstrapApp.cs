@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Autodesk.Revit.UI;
 using WFAS.Update;
+using WFAS.Update.Wpf;
 #if !REVIT2024
 using System.Runtime.Loader;
 #endif
@@ -27,7 +28,7 @@ namespace VKiPT.Utilities.Bootstrap
         Func<byte[],string,string,bool,bool> canHot;
         Func<byte[],string,string,bool,Action,bool> activate;
         int rollbackRequested;
-        string idleNotice="";
+        volatile string idleNotice="";
         IExternalApplication loader;
         bool started;
         int year;
@@ -35,7 +36,11 @@ namespace VKiPT.Utilities.Bootstrap
         VersionStore store;
         readonly CancellationTokenSource stop=new CancellationTokenSource();
         readonly object gate=new object();
-        Task<string> update;
+        Timer releaseTimer;
+        UpdateWindow window;
+        bool busy,canRollback;
+        ReleaseIdentity offered;
+        string updateStatus="Проверка релизов выполняется автоматически.",storageStatus="Хранилище: измерение ещё не выполнено.",lastChecked="Последняя проверка: —";
         static void Ordinary(string path)
         {
             for(string p=Path.GetFullPath(path);!string.IsNullOrEmpty(p);p=Path.GetDirectoryName(p))
@@ -159,13 +164,15 @@ namespace VKiPT.Utilities.Bootstrap
                 activate=AppDomain.CurrentDomain.GetData("VKiPT.Update2.Activate") as Func<byte[],string,string,bool,Action,bool>;
                 AppDomain.CurrentDomain.SetData("VKiPT.Update2.Idle",(Action)OnSafeIdle);
                 AppDomain.CurrentDomain.SetData("VKiPT.Update2.Rollback",(Func<string>)RequestRollback);
-                AppDomain.CurrentDomain.SetData(CheckKey,(Func<string>)CheckOrStatus);
+                AppDomain.CurrentDomain.SetData(CheckKey,(Action)ShowUpdateWindow);
                 if(canHot==null||activate==null)throw new InvalidOperationException("Не зарегистрирован контракт обновления загрузчика.");
                 session.ConfirmInitialized(session.Selected);
                 try{using(var tx=store.Open())Trace.WriteLine(CleanupAndStatus(tx));}catch(Exception ex){Trace.WriteLine("WFAS cleanup: "+ex.Message);}
+                releaseTimer=new Timer(_=>StartCheck(false),null,TimeSpan.FromSeconds(30),TimeSpan.FromHours(6));
                 return Result.Succeeded;
             }catch(Exception ex){
                 try{if(session!=null&&!session.Confirmed&&!session.Failed)session.ReportFailure();}catch{}
+                releaseTimer?.Dispose();stop.Cancel();
                 AppDomain.CurrentDomain.SetData(CheckKey,null);
                 AppDomain.CurrentDomain.SetData("VKiPT.Update2.Idle",null);
                 AppDomain.CurrentDomain.SetData("VKiPT.Update2.Rollback",null);
@@ -179,28 +186,52 @@ namespace VKiPT.Utilities.Bootstrap
             try{tx.Cleanup();}catch(Exception ex){Trace.WriteLine("WFAS cleanup: "+ex.Message);}
             var usage=tx.MeasureStorage();
             string measured=(usage.MeasuredBytes/1048576.0).ToString("F2",CultureInfo.InvariantCulture)+" / 50 МиБ";
-            if(!usage.Complete)return "Хранилище: измерено не менее "+measured+"; размер полностью не подтверждён.";
-            return "Хранилище: "+measured+(usage.OverSoftLimit?"; лимит превышен, защищённые файлы сохранены.":".");
+            string result=!usage.Complete?"Хранилище: измерено не менее "+measured+"; размер полностью не подтверждён.":
+                "Хранилище: "+measured+(usage.OverSoftLimit?"; лимит превышен, защищённые файлы сохранены.":".");
+            lock(gate){storageStatus=result;var state=tx.ReadState();canRollback=state.Previous!=null&&state.Pending==null&&state.Trial==null&&state.Active.Equals(runtimeIdentity);}
+            return result;
         }
-        string CheckOrStatus()
+        UpdateViewState Snapshot()
         {
             lock(gate){
-                if(stop.IsCancellationRequested)return "Revit завершает работу.";
-                if(update!=null){
-                    if(!update.IsCompleted)return "Проверка и скачивание выполняются. Повторное нажатие покажет состояние.";
-                    string result=update.GetAwaiter().GetResult();update=null;return result;
-                }
-                if(!string.IsNullOrEmpty(idleNotice)){var notice=idleNotice;idleNotice="";return notice;}
-                update=Task.Run(()=>CheckAndStage(stop.Token));
-                return "Проверка Alpha начата. Повторное нажатие покажет результат.";
+                return new UpdateViewState(Product,runtimeIdentity?.Version.ToString(3)??"—",Allowed.ToString(),
+                    offered?.Version.ToString(3)??"—",string.IsNullOrEmpty(idleNotice)?updateStatus:idleNotice,
+                    storageStatus,lastChecked,busy,!busy&&offered!=null,!busy&&canRollback);
             }
         }
-        async Task<string> CheckAndStage(CancellationToken token)
+        void ShowUpdateWindow()
+        {
+            if(stop.IsCancellationRequested)return;
+            if(window!=null){window.Activate();return;}
+            window=new UpdateWindow(Process.GetCurrentProcess().MainWindowHandle,Snapshot,()=>StartCheck(false),()=>StartCheck(true),()=>{
+                lock(gate){if(!canRollback||busy)return;canRollback=false;offered=null;idleNotice="";updateStatus=RequestRollback();}
+            });
+            window.Closed+=(s,e)=>window=null;
+            window.Show();
+        }
+        void StartCheck(bool install)
+        {
+            ReleaseIdentity selected;
+            lock(gate){
+                if(stop.IsCancellationRequested||busy)return;
+                selected=install?offered:null;if(install&&selected==null)return;
+                busy=true;offered=null;idleNotice="";
+                updateStatus=install?"Проверка и загрузка выбранной версии...":"Проверка релизов GitHub...";
+            }
+            _=Task.Run(async ()=>{
+                string message;
+                try{message=await CheckAndStage(selected,stop.Token).ConfigureAwait(false);}
+                catch(Exception ex){Trace.WriteLine(ex);message="Проверка не завершена.";}
+                lock(gate){updateStatus=message;busy=false;lastChecked="Последняя проверка: "+DateTime.Now.ToString("dd.MM.yyyy HH:mm",CultureInfo.InvariantCulture);}
+            });
+        }
+        async Task<string> CheckAndStage(ReleaseIdentity selected,CancellationToken token)
         {
             try{
                 ReleaseIdentity baseline;
                 using(var tx=store.Open()){
                     var s=tx.ReadState();
+                    lock(gate)canRollback=s.Previous!=null&&s.Pending==null&&s.Trial==null&&s.Active.Equals(runtimeIdentity);
                     if(s.Trial!=null||!s.Active.Equals(runtimeIdentity))return "Дождитесь следующего запуска Revit.";
                     if(s.Pending!=null)return "Версия "+s.Pending.Version+(s.PendingKind==UpdateKind.Hot?" ожидает безопасной активации.":" подготовлена к следующему запуску.");
                     baseline=s.Active;
@@ -215,6 +246,8 @@ namespace VKiPT.Utilities.Bootstrap
                         if(s.Previous!=null&&s.Previous.Version==id.Version)return "Эта версия уже была установлена и сохранена для ручного возврата. Автоматически повторно не устанавливается.";
                         if(s.BlockedKeys.Contains(id.Key,StringComparer.Ordinal))return "Эта сборка ранее отклонена. Ожидается исправленная версия.";
                     }
+                    if(selected==null){lock(gate)offered=id;return "Доступна версия "+id.Version+". Для загрузки нажмите «Установить».";}
+                    if(!id.Equals(selected)){lock(gate)offered=id;return "Доступный релиз изменился. Проверьте версию и подтвердите загрузку снова.";}
                     var package=await client.DownloadAsync(offer,Layout,token).ConfigureAwait(false);
                     RequireManifest(package.CopyFile(Layout.AddinPath));token.ThrowIfCancellationRequested();
                     UpdateKind stagedKind; string storageNotice;
@@ -301,7 +334,7 @@ namespace VKiPT.Utilities.Bootstrap
         }
         public Result OnShutdown(UIControlledApplication app)
         {
-            stop.Cancel();AppDomain.CurrentDomain.SetData(CheckKey,null);
+            stop.Cancel();releaseTimer?.Dispose();if(window!=null)window.Close();AppDomain.CurrentDomain.SetData(CheckKey,null);
             AppDomain.CurrentDomain.SetData("VKiPT.Update2.Idle",null);
             AppDomain.CurrentDomain.SetData("VKiPT.Update2.Rollback",null);
             return started&&loader!=null?loader.OnShutdown(app):Result.Succeeded;
