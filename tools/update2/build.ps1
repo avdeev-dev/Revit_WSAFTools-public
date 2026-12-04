@@ -43,7 +43,10 @@ function Pack([string]$Version,[string]$LoaderVersion,[string]$Destination,[stri
   if($LASTEXITCODE -ne 0){throw 'Package creation failed'}
 }
 Pack $v $lv $out 'initial'
-Pack $v $lv "$out/STABLE_CANDIDATE" 'stable' 'Stable'
+# Promote the exact same bytes in this fixture, not a second compilation.
+$stableStage=Join-Path $root "initial-$RevitVersion"
+python tools/update2/update2_package.py --stage $stableStage --out "$out/STABLE_CANDIDATE" --product WFAS_Tools --year $RevitVersion --version $v --channel Stable --commit $env:GITHUB_SHA --contract 1 --bootstrap bootstrap/VKiPT.Utilities.Bootstrap.dll --loader version/VKiPT.Utilities.dll --core version/VKiPT.Utilities.Core.dll --addin VKiPT_Utilities.addin
+if($LASTEXITCODE -ne 0){throw 'Stable fixture creation failed'}
 Build-Project $bootProject $next $next
 if((Get-FileHash $bootDll -Algorithm SHA256).Hash -ne $bootHash){throw 'Bootstrap changed for product-version-only build'}
 Pack $next $next "$out/TEST_PAIR_ONLY" 'next'
@@ -74,6 +77,6 @@ function Migration([string]$Channel,[string]$PackageDir,[string]$StageName,[stri
   Copy-Item "$PackageDir/$stem-release.txt" "$Destination/VKiPT_Utilities/seed-release.txt"
   if($Channel -eq 'Alpha'){"Alpha" | Set-Content "$Destination/VKiPT_Utilities/seed-alpha.opt-in" -Encoding ascii}
 }
-Migration 'Stable' "$out/STABLE_CANDIDATE" 'stable' "$out/MIGRATION_STABLE_DEFAULT"
+Migration 'Stable' "$out/STABLE_CANDIDATE" 'initial' "$out/MIGRATION_STABLE_DEFAULT"
 Migration 'Alpha' $out 'initial' "$out/MIGRATION_ALPHA_OPT_IN"
 @("Version=$v; Loader=$lv; Revit=$RevitVersion; Commit=$env:GITHUB_SHA","CoreSource=7af4dc78a898dc0bcbaed5258b6197fb41cdc1da","DefaultChannel=Stable","PublicReleaseApproved=false","All packages are acceptance candidates, not releases. Pairs 4.5.17–4.5.19 are TEST ONLY.","Revit startup and hot activation not tested.") | Set-Content "$out/BUILD_REPORT.txt" -Encoding ascii
