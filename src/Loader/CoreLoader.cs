@@ -99,6 +99,11 @@ namespace VKiPT.Utilities.Loader
                 if (_initialLoadFailed || !MatchesUnified(typeof(CoreLoader).Assembly))
                     throw new InvalidOperationException("Несовместимый контракт загрузчика. Требуется полная установка.");
                 var bytes = ReadWithRetry(CorePath);
+                if(Update2Boundary.Active){
+                    var expected=AppDomain.CurrentDomain.GetData("VKiPT.Update2.ExpectedCoreHash") as string;
+                    if(string.IsNullOrEmpty(expected)||!string.Equals(Hash(bytes),expected,StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Update 2.0: ядро изменилось после проверки пакета.");
+                }
                 Assembly initial;
                 try
                 {
@@ -295,6 +300,9 @@ namespace VKiPT.Utilities.Loader
                     !string.Equals(_hash,activeHash,StringComparison.OrdinalIgnoreCase)||!SessionCompatible())
                     return false;
                 try{
+                    string hash=Hash(bytes);
+                    if(RejectedHashes.Contains(hash)||(!CompatibleByHash.ContainsKey(hash)&&_candidateAttempts>=MaxCandidateLoads))
+                        return false;
                     var v=Version.Parse(targetVersion+".0");
                     if(rollback?v>=_latest.GetName().Version:v<=_latest.GetName().Version)return false;
                     var baseline=HotContractPeGate.InspectCore(_sessionBytes,"WFAS_Tools",LoaderYear,Contract(typeof(CoreLoader).Assembly),null,null);

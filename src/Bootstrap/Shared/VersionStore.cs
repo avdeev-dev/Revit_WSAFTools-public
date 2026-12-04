@@ -231,6 +231,10 @@ namespace WFAS.Update
             {
                 var next=ReadState().DeferHot(exact);Save(next,false);return next;
             }
+            public VersionState RejectPending(ReleaseIdentity exact)
+            {
+                var next=ReadState().RejectPending(exact);Save(next,false);return next;
+            }
             public VersionState DiscardPending()
             {
                 var next=ReadState().DiscardPending();Save(next,false);return next;

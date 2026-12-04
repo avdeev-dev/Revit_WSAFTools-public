@@ -7,6 +7,7 @@ namespace VKiPT.Utilities.Loader
     {
         internal static bool Active=>AppDomain.CurrentDomain.GetData("VKiPT.Update2.Versioned") is bool value&&value;
         static DateTime next;
+        static bool polling;
         internal static void Register()
         {
             AppDomain.CurrentDomain.SetData("VKiPT.Update2.CanHot",(Func<byte[],string,string,bool,bool>)CoreLoader.VersionedCanHot);
@@ -19,12 +20,13 @@ namespace VKiPT.Utilities.Loader
         }
         internal static void OnIdle(object sender,IdlingEventArgs e)
         {
-            if(!(sender is UIApplication ui)||DateTime.UtcNow<next)return;
-            next=DateTime.UtcNow.AddSeconds(3);
+            if(!(sender is UIApplication ui)||polling||DateTime.UtcNow<next)return;
+            next=DateTime.UtcNow.AddSeconds(3);polling=true;
             try{
                 if(HotUpdateQueue.SafeVersionedIdle(ui))
                     (AppDomain.CurrentDomain.GetData("VKiPT.Update2.Idle") as Action)?.Invoke();
             }catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex);}
+            finally{polling=false;}
         }
         internal static bool Intercept(string target,out Result result)
         {

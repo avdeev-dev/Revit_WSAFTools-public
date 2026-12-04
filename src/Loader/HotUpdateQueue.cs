@@ -37,7 +37,24 @@ namespace VKiPT.Utilities.Loader
         {
             if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("Недопустимая ссылка в очереди обновлений.");
         }
-        internal static bool SafeVersionedIdle(UIApplication ui)=>Volatile.Read(ref _commands)==0&&SingleRevit()&&!ui.Application.Documents.Cast<Document>().Any(d=>d.IsModifiable);
+        static bool OwnUi(Type type)
+        {
+            string name=type.Assembly.GetName().Name;
+            return name=="VKiPT.Utilities"||name=="VKiPT.Utilities.Core"||name=="VKiPT.Utilities.Bootstrap";
+        }
+        internal static bool SafeVersionedIdle(UIApplication ui)
+        {
+            if(Volatile.Read(ref _commands)!=0||!SingleRevit()||ui.Application.Documents.Cast<Document>().Any(d=>d.IsModifiable))return false;
+            foreach(WF.Form f in WF.Application.OpenForms)
+                if(f.Visible&&OwnUi(f.GetType()))return false;
+            var wpf=System.Windows.Application.Current;
+            if(wpf!=null){
+                if(!wpf.Dispatcher.CheckAccess())return false;
+                foreach(System.Windows.Window w in wpf.Windows)
+                    if(w.IsVisible&&OwnUi(w.GetType()))return false;
+            }
+            return true;
+        }
         static bool SingleRevit()
         {
             var processes=Process.GetProcessesByName("Revit");

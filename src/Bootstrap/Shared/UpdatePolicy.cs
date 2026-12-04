@@ -53,7 +53,7 @@ namespace WFAS.Update
             bool verified, bool hotMetadataCompatible)
         {
             if(active==null||candidate==null||!active.SameProduct(candidate)||!verified||
-                !Enum.IsDefined(typeof(Channel),allowedChannel)||candidate.Channel!=allowedChannel)return UpdateKind.Reject;
+                !Enum.IsDefined(typeof(Channel),allowedChannel)||candidate.Channel!=allowedChannel||active.Channel!=allowedChannel)return UpdateKind.Reject;
             if(candidate.Version==active.Version)return candidate.Equals(active)?UpdateKind.None:UpdateKind.Reject;
             if(candidate.Version<active.Version)return UpdateKind.Reject;
             if(candidate.BootstrapHash!=active.BootstrapHash)return UpdateKind.MigrationRequired;
@@ -79,7 +79,7 @@ namespace WFAS.Update
         {
             Active=active??throw new ArgumentNullException(nameof(active));
             var all=new[]{previous,pending,trial}.Where(x=>x!=null).ToArray();
-            if(all.Any(x=>!active.SameProduct(x)||x.BootstrapHash!=active.BootstrapHash))throw new ArgumentException("Cross-product or bootstrap state");
+            if(all.Any(x=>!active.SameProduct(x)||x.BootstrapHash!=active.BootstrapHash||x.Channel!=active.Channel))throw new ArgumentException("Cross-product, channel or bootstrap state");
             if(pending!=null&&trial!=null)throw new ArgumentException("Only one pending or trial");
             if((pending==null)==(pendingKind!=UpdateKind.None)||
                 (pending!=null&&pendingKind!=UpdateKind.Hot&&pendingKind!=UpdateKind.NextStart))
@@ -101,6 +101,7 @@ namespace WFAS.Update
             if(Trial!=null)throw new InvalidOperationException("Trial in progress");
             var kind=UpdatePolicy.Evaluate(Active,candidate,channel,verified,hotMetadataCompatible);
             if(kind!=UpdateKind.Hot&&kind!=UpdateKind.NextStart)throw new InvalidOperationException("Candidate not eligible");
+            if(Previous!=null&&candidate.Version==Previous.Version)throw new InvalidOperationException("Previously accepted version: use explicit rollback, not update");
             if(BlockedKeys.Contains(candidate.Key,StringComparer.Ordinal))throw new InvalidOperationException("Blocked candidate");
             if(Pending!=null){if(Pending.Equals(candidate)&&PendingKind==kind)return this;throw new InvalidOperationException("Pending already staged");}
             return new VersionState(Active,Previous,candidate,null,kind,BlockedKeys);
@@ -112,6 +113,11 @@ namespace WFAS.Update
             if(Trial!=null||Pending==null||!Pending.Equals(exact)||PendingKind!=UpdateKind.Hot)
                 throw new InvalidOperationException("No exact hot pending package");
             return new VersionState(Active,Previous,Pending,null,UpdateKind.NextStart,BlockedKeys);
+        }
+        public VersionState RejectPending(ReleaseIdentity exact)
+        {
+            if(Trial!=null||Pending==null||!Pending.Equals(exact))throw new InvalidOperationException("No exact pending package");
+            return new VersionState(Active,Previous,blockedKeys:BlockedKeys.Concat(new[]{Pending.Key}));
         }
         public VersionState DiscardPending()
         {

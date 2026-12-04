@@ -51,7 +51,12 @@ namespace WFAS.Update
                     try{
                         loader=tx.VerifiedLoader(pending);
                         permitted=Approved(pending,loader);
-                    }catch(InvalidDataException){}catch(IOException){}catch(UnauthorizedAccessException){}
+                    }catch(InvalidDataException){
+                        // A definite integrity failure must not wedge future updates.
+                        // Save validates the accepted/previous directories, not the rejected bytes.
+                        tx.RejectPending(pending);
+                    }catch(BadImageFormatException){tx.RejectPending(pending);}
+                    catch(IOException){}catch(UnauthorizedAccessException){}
                     if(permitted){
                         // On a fresh process a staged core-only package can
                         // also start normally; no old code is loaded yet.

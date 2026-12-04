@@ -136,7 +136,10 @@ namespace VKiPT.Utilities.Bootstrap
                 approvals=Path.Combine(productRoot,"Approved");statePath=Path.Combine(productRoot,"state.txt");
                 Initialize();
                 session=new BootstrapCoordinator(store,Allowed,bootstrapHash,Approved).Prepare();
+                AppDomain.CurrentDomain.SetData("VKiPT.Update2.ExpectedCoreHash",session.Selected.CoreHash);
                 AppDomain.CurrentDomain.SetData(ModeKey,true);
+                if(PackageVerifier.Sha256(Read(session.LoaderPath,PackageVerifier.MaxEntryBytes))!=session.Selected.LoaderHash)
+                    throw new InvalidDataException("Загрузчик изменился после проверки пакета.");
                 var assembly=LoadExact(session.LoaderPath);
                 var type=assembly.GetType("VKiPT.Utilities.Loader.App",true);
                 if(!typeof(IExternalApplication).IsAssignableFrom(type))throw new InvalidDataException("Контекст Revit API.");
@@ -147,18 +150,24 @@ namespace VKiPT.Utilities.Bootstrap
                 if(active==null||active.GetName().Name!="VKiPT.Utilities.Core"||active.GetName().Version!=new Version(v.Major,v.Minor,v.Build,0))
                     throw new InvalidDataException("Не подтверждено выбранное ядро.");
                 if(loader.OnStartup(app)!=Result.Succeeded)throw new InvalidOperationException("Ошибка инициализации загрузчика.");
-                started=true;session.ConfirmInitialized(session.Selected);
+                started=true;
                 runtimeIdentity=session.Selected;
                 canHot=AppDomain.CurrentDomain.GetData("VKiPT.Update2.CanHot") as Func<byte[],string,string,bool,bool>;
                 activate=AppDomain.CurrentDomain.GetData("VKiPT.Update2.Activate") as Func<byte[],string,string,bool,Action,bool>;
                 AppDomain.CurrentDomain.SetData("VKiPT.Update2.Idle",(Action)OnSafeIdle);
                 AppDomain.CurrentDomain.SetData("VKiPT.Update2.Rollback",(Func<string>)RequestRollback);
                 AppDomain.CurrentDomain.SetData(CheckKey,(Func<string>)CheckOrStatus);
+                if(canHot==null||activate==null)throw new InvalidOperationException("Не зарегистрирован контракт обновления загрузчика.");
+                session.ConfirmInitialized(session.Selected);
                 try{using(var tx=store.Open())tx.Cleanup();}catch(Exception ex){Trace.WriteLine("WFAS cleanup: "+ex.Message);}
                 return Result.Succeeded;
             }catch(Exception ex){
                 try{if(session!=null&&!session.Confirmed&&!session.Failed)session.ReportFailure();}catch{}
-                AppDomain.CurrentDomain.SetData(CheckKey,null);Trace.WriteLine("WFAS startup failed: "+ex);
+                AppDomain.CurrentDomain.SetData(CheckKey,null);
+                AppDomain.CurrentDomain.SetData("VKiPT.Update2.Idle",null);
+                AppDomain.CurrentDomain.SetData("VKiPT.Update2.Rollback",null);
+                if(started&&loader!=null){try{loader.OnShutdown(app);}catch(Exception shutdown){Trace.WriteLine(shutdown);}started=false;}
+                Trace.WriteLine("WFAS startup failed: "+ex);
                 return Result.Failed;
             }
         }
@@ -189,20 +198,24 @@ namespace VKiPT.Utilities.Bootstrap
                     var offer=await client.CheckAsync(baseline,token).ConfigureAwait(false);
                     if(offer==null)return "Новых Alpha версий нет.";
                     var id=offer.Descriptor.Identity;RequireTarget(id);
+                    using(var tx=store.Open()){
+                        var s=tx.ReadState();
+                        if(!s.Active.Equals(baseline)||s.Pending!=null||s.Trial!=null)return "Состояние изменилось. Повторите проверку.";
+                        if(s.Previous!=null&&s.Previous.Version==id.Version)return "Эта версия уже была установлена и сохранена для ручного возврата. Автоматически повторно не устанавливается.";
+                        if(s.BlockedKeys.Contains(id.Key,StringComparer.Ordinal))return "Эта сборка ранее отклонена. Ожидается исправленная версия.";
+                    }
                     var package=await client.DownloadAsync(offer,Layout,token).ConfigureAwait(false);
                     RequireManifest(package.CopyFile(Layout.AddinPath));token.ThrowIfCancellationRequested();
+                    UpdateKind stagedKind;
                     using(var tx=store.Open()){
                         var s=tx.ReadState();
                         if(!s.Active.Equals(baseline)||s.Pending!=null||s.Trial!=null)return "Состояние изменилось. Повторите проверку.";
                         bool hot=CanHot(baseline,id,package.CopyFile(Layout.CorePath),false);
-                        Record(offer.Descriptor);tx.Stage(package,Allowed,true,hot);
+                        token.ThrowIfCancellationRequested();
+                        Record(offer.Descriptor);stagedKind=tx.Stage(package,Allowed,true,hot).PendingKind;
                         try{tx.Cleanup();}catch(Exception ex){Trace.WriteLine("WFAS cleanup: "+ex.Message);}
                     }
-                    using(var tx=store.Open()){
-                        var s=tx.ReadState();
-                        if(s.Active.Equals(id))return "Версия "+id.Version+" активирована.";
-                        return "Версия "+id.Version+" скачана и проверена. "+(s.PendingKind==UpdateKind.Hot?"Ожидает безопасной активации.":"Активируется при следующем запуске Revit.");
-                    }
+                    return "Версия "+id.Version+" подготовлена. "+(stagedKind==UpdateKind.Hot?"Ожидает безопасного момента.":"Статус активации — при следующей проверке.");
                 }
             }catch(OperationCanceledException){return "Проверка отменена.";}
             catch(Exception ex){Trace.WriteLine("WFAS Update2: "+ex);return "Обновление не подготовлено: "+ex.Message;}
@@ -236,8 +249,14 @@ namespace VKiPT.Utilities.Bootstrap
                         if(s.Pending!=null||s.Previous==null){idleNotice="Откат недоступен: есть ожидающее обновление или нет резервной версии.";return;}
                     }else if(s.Pending==null||s.PendingKind!=UpdateKind.Hot)return;
                     var target=rollback?s.Previous:s.Pending;
-                    if(!Approved(target,tx.VerifiedLoader(target)))throw new InvalidDataException("Версия не подтверждена.");
-                    byte[] bytes=Read(tx.VerifiedFile(target,Layout.CorePath),PackageVerifier.MaxEntryBytes);
+                    byte[] bytes;
+                    try{
+                        if(!Approved(target,tx.VerifiedLoader(target)))throw new InvalidDataException("Версия не подтверждена.");
+                        bytes=Read(tx.VerifiedFile(target,Layout.CorePath),PackageVerifier.MaxEntryBytes);
+                    }catch(InvalidDataException){
+                        if(!rollback)tx.RejectPending(target);
+                        idleNotice="Проверка пакета не пройдена. Текущая версия сохранена.";return;
+                    }
                     if(!CanHot(s.Active,target,bytes,rollback)){
                         if(rollback){
                             // Select an already accepted previous version for the

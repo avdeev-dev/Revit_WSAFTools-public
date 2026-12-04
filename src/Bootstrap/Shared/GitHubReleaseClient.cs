@@ -208,7 +208,7 @@ namespace WFAS.Update
         // A bounded listing that cannot be exhausted fails closed.
         public async Task<ReleaseOffer> CheckAsync(ReleaseIdentity active,CancellationToken token)
         {
-            if(active==null||active.Product!=product||active.RevitYear!=year)throw new ArgumentException("Active target");
+            if(active==null||active.Product!=product||active.RevitYear!=year||active.Channel!=channel)throw new ArgumentException("Active target or channel");
             var matches=new List<KeyValuePair<Version,ReleaseRow>>();
             bool ended=false;
             for(int page=1;page<=MaxPages;page++){
@@ -246,7 +246,10 @@ namespace WFAS.Update
                 throw new InvalidDataException("Wrong offer target");
             await RequireTagCommit(offer.Descriptor,token).ConfigureAwait(false);
             var bytes=await Read(AssetUri(offer.Descriptor.Tag,offer.ZipName),PackageVerifier.MaxArchiveBytes,offer.ZipSize,true,token).ConfigureAwait(false);
-            return PackageVerifier.Verify(bytes,id,layout);
+            var verified=PackageVerifier.Verify(bytes,id,layout);
+            // Detect a tag moved during the transfer, not just before it.
+            await RequireTagCommit(offer.Descriptor,token).ConfigureAwait(false);
+            return verified;
         }
     }
 }

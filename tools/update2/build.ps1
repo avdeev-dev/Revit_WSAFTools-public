@@ -59,4 +59,4 @@ Copy-Item "$stage/bootstrap/VKiPT.Utilities.Bootstrap.dll" "$m/VKiPT_Utilities/"
 $stem="WFAS_Tools-v$v-Revit$RevitVersion"
 Copy-Item "$out/$stem.zip" "$m/VKiPT_Utilities/seed.zip"
 Copy-Item "$out/$stem-release.txt" "$m/VKiPT_Utilities/seed-release.txt"
-@("Version=$v; Loader=$lv; Revit=$RevitVersion; Commit=$env:GITHUB_SHA","CoreSource=364cdf2bb700244300c6a3a9c20a66f60c2fa089","AlphaOnly=true","PublicReleaseApproved=false","Pairs 4.5.17–4.5.19 are TEST ONLY, not releases.","Revit startup and hot activation not tested.") | Set-Content "$out/BUILD_REPORT.txt" -Encoding ascii
+@("Version=$v; Loader=$lv; Revit=$RevitVersion; Commit=$env:GITHUB_SHA","CoreSource=9fb61f148a49f03e88d394236dedad456dae08cb","AlphaOnly=true","PublicReleaseApproved=false","Pairs 4.5.17–4.5.19 are TEST ONLY, not releases.","Revit startup and hot activation not tested.") | Set-Content "$out/BUILD_REPORT.txt" -Encoding ascii
