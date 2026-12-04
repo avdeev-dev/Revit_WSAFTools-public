@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: avdeev-dev/Revit_WSAFCore-public
-          ref: bcef69f4ba31bf032a76f923e0d7abf31ccd7962
+          ref: bb4d136ffb0585a1aba854cd0c2e31da35938128
           path: lite-evidence
           persist-credentials: false
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
@@ -31,10 +31,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Core compilation failed' }
           dotnet build src/Loader/VKiPT.Utilities.csproj -c Release -p:RevitVersion=2024 -p:DeployToRevit=false
           if ($LASTEXITCODE -ne 0) { throw 'Loader compilation failed' }
+      - name: Build unchanged legacy PEReader oracle (test only)
+        shell: pwsh
+        run: |
+          dotnet restore lite-evidence/tools/MetadataWorker/MetadataWorker.csproj --locked-mode -p:ImportDirectoryBuildProps=false -p:ImportDirectoryBuildTargets=false
+          if ($LASTEXITCODE -ne 0) { throw 'Legacy oracle locked restore failed' }
+          dotnet build lite-evidence/tools/MetadataWorker/MetadataWorker.csproj -c Release --no-restore -p:ImportDirectoryBuildProps=false -p:ImportDirectoryBuildTargets=false -o ./lite-evidence/oracle
+          if ($LASTEXITCODE -ne 0) { throw 'Legacy oracle compilation failed' }
+          & ./lite-evidence/oracle/WFAS.MetadataWorker.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Legacy oracle self-test failed' }
       - name: Test real loader-hosted gate
         shell: pwsh
         run: |
           dotnet build lite-evidence/tools/LiteLoaderSmoke/LiteLoaderSmoke.csproj -c Release
           if ($LASTEXITCODE -ne 0) { throw 'Harness compilation failed' }
-          & ./lite-evidence/tools/LiteLoaderSmoke/bin/Release/2024/LiteLoaderSmoke.exe ./src/Loader/bin/Release/2024/VKiPT.Utilities.dll ./src/Core/bin/Release/2024/VKiPT.Utilities.Core.dll WFAS_Tools
+          & ./lite-evidence/tools/LiteLoaderSmoke/bin/Release/2024/LiteLoaderSmoke.exe ./src/Loader/bin/Release/2024/VKiPT.Utilities.dll ./src/Core/bin/Release/2024/VKiPT.Utilities.Core.dll WFAS_Tools ./lite-evidence/oracle/WFAS.MetadataWorker.exe
           if ($LASTEXITCODE -ne 0) { throw 'Loader gate evidence failed' }
