@@ -8,12 +8,12 @@ static class Program
  static int count;
  static void Check(bool ok,string name){if(!ok)throw new Exception(name);count++;Console.WriteLine("PASS "+name);}
  static readonly PackageLayout Layout=new PackageLayout("bootstrap/VKiPT.Utilities.Bootstrap.dll","version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","VKiPT_Utilities.addin");
- static VerifiedPackage Read(string folder,int year,Version v)
+ static VerifiedPackage Read(string folder,int year,Version v,Channel channel=Channel.Alpha)
  {
     string stem=ReleaseDescriptor.AssetStem("WFAS_Tools",year,v);
     var descriptor=ReleaseDescriptor.Decode(File.ReadAllBytes(Path.Combine(folder,stem+"-release.txt")));
     var id=descriptor.Identity;
-    Check(id.Product=="WFAS_Tools"&&id.RevitYear==year&&id.Channel==Channel.Alpha&&id.Version==v,"descriptor target "+v);
+    Check(id.Product=="WFAS_Tools"&&id.RevitYear==year&&id.Channel==channel&&id.Version==v,"descriptor target "+v);
     var package=PackageVerifier.Verify(File.ReadAllBytes(Path.Combine(folder,stem+".zip")),id,Layout);
     Check(package.Paths.Count==4,"EXE-free allowlist "+v);
     return package;
@@ -70,6 +70,27 @@ static class Program
         var state=tx.ReadState();
         Check(state.Active.Equals(b.Identity)&&state.Previous==null&&state.BlockedKeys.Contains(a.Identity.Key),"corrupt real version quarantined");
       }
+      var stable=Read(Path.Combine(args[0],"STABLE_CANDIDATE"),year,v,Channel.Stable);
+      Check(stable.Identity.ArchiveHash==a.Identity.ArchiveHash&&stable.Identity.Key!=a.Identity.Key,"same ZIP identity separated by channel");
+      var switches=new VersionStore(Path.Combine(root,"switches"),a.Identity.Product,year,Layout);
+      using(var tx=switches.Open()){
+        tx.Initialize(stable,true);
+        tx.StageChannelSwitch(a,true,true);
+        Check(tx.ReadState().PendingKind==UpdateKind.ChannelSwitch,"stable seed can explicitly stage alpha");
+      }
+      using(var trial=new BootstrapCoordinator(switches,Channel.Stable,a.Identity.BootstrapHash,(i,p)=>true,true).Prepare()){
+        Check(trial.Mode==StartupMode.Trial&&trial.Selected.Equals(a.Identity),"alpha selected on next startup");
+        trial.ConfirmInitialized(a.Identity);
+      }
+      using(var tx=switches.Open()){
+        Check(tx.ReadState().Previous.Equals(stable.Identity),"stable retained for recovery");
+        tx.StageChannelSwitch(stable,true,true);
+      }
+      using(var trial=new BootstrapCoordinator(switches,Channel.Alpha,a.Identity.BootstrapHash,(i,p)=>true,true).Prepare()){
+        Check(trial.Selected.Equals(stable.Identity),"return to stable same release number");
+        trial.ConfirmInitialized(stable.Identity);
+      }
+      using(var tx=switches.Open())Check(tx.ReadState().Active.Equals(stable.Identity)&&tx.ReadState().Previous.Equals(a.Identity),"stable accepted and alpha retained");
       Check(!Directory.GetFiles(root,"*.zip",SearchOption.AllDirectories).Any(),"no archive retained");
       Console.WriteLine("PASS "+count+" actual product package/storage/selection assertions; no Revit assembly execution.");
       return 0;
