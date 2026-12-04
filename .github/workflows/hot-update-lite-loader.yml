@@ -1,7 +1,7 @@
 name: Hot Update Lite - loader evidence
 on:
   push:
-    branches: ['dev/hot-update-lite']
+    branches: ['dev/hot-update-lite','dev/hot-update-simple-candidate']
   workflow_dispatch:
 permissions:
   contents: read

@@ -86,10 +86,13 @@ namespace VKiPT.Utilities.Loader
                 {
                     string package=request.Package(root);
                     Ordinary(Path.GetDirectoryName(package));Ordinary(package);
-                    var method=CoreLoader.Get().GetType("VKiPT.Utilities.PackageSafety",true)
-                        .GetMethod("ProcessQueuedPackage",BindingFlags.Public|BindingFlags.Static);
+                    var type=CoreLoader.Get().GetType("VKiPT.Utilities.PackageSafety",true);
+                    var parameterTypes=request.Channel==null
+                        ?new[]{typeof(string),typeof(string),typeof(string)}
+                        :new[]{typeof(string),typeof(string),typeof(string),typeof(string),typeof(string)};
+                    var method=type.GetMethod("ProcessQueuedPackage",BindingFlags.Public|BindingFlags.Static,null,parameterTypes,null);
                     if(method==null)throw new InvalidOperationException("Сеансовое ядро не поддерживает очередь обновлений.");
-                    var args=request.Channel==null?new object[]{package,request.Hash,request.Version.ToString(3)}:
+                    object[] args=request.Channel==null?new object[]{package,request.Hash,request.Version.ToString(3)}:
                         new object[]{package,request.Hash,request.Version.ToString(3),request.Id,request.Channel};
                     var response=method.Invoke(null,args) as string[];
                     if(response==null||response.Length!=2||(response[0]!="activated"&&response[0]!="restart_required"))

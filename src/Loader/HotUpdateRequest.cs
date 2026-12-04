@@ -28,7 +28,7 @@ namespace VKiPT.Utilities.Loader
             return true;
         }
 
-        internal string Text=>Id+"\n"+Hash+"\n"+Version.ToString(3)+"\n"+(Channel==null?"":""+Channel+"\n");
+        internal string Text=>Channel==null?Id+"\n"+Hash+"\n"+Version.ToString(3)+"\n":Id+"\n"+Hash+"\n"+Version.ToString(3)+"\n"+Channel+"\n";
         internal string Key=>Id+":"+Hash+":"+Version.ToString(3)+":"+(Channel??"legacy");
         internal string Package(string root)=>Path.Combine(root,Id,"package.zip");
         internal string Status(string root)=>Path.Combine(root,"status_"+Id+".txt");
