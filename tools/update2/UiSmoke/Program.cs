@@ -17,13 +17,19 @@ static class Program
     [STAThread]
     static int Main()
     {
-        int checkedCount=0,installed=0;
-        var state=new UpdateViewState("WFAS_Tools","4.5.16","Alpha","4.5.17","Доступно","12 / 50 МиБ","Сегодня",false,true,true);
+        int checkedCount=0,installed=0,changed=0;
+        var state=new UpdateViewState("WFAS_Tools","4.5.16","Stable","4.5.17","Доступно","12 / 50 МиБ","Сегодня",false,true,true);
         var window=new UpdateWindow(IntPtr.Zero,()=>state,()=>{
-            checkedCount++;state=new UpdateViewState("WFAS_Tools","4.5.16","Alpha","—","Проверка","12 / 50 МиБ","Сегодня",true,false,false);
-        },()=>installed++,()=>{});
+            checkedCount++;state=new UpdateViewState("WFAS_Tools","4.5.16","Stable","—","Проверка","12 / 50 МиБ","Сегодня",true,false,false);
+        },()=>installed++,()=>{},channel=>{changed++;state=new UpdateViewState("WFAS_Tools","4.5.16",channel,"4.5.17","Доступно","12 / 50 МиБ","Сегодня",false,true,true,"Stable");});
         try{
             var buttons=Walk<Button>(window).ToDictionary(b=>b.Content.ToString());
+            var selector=Walk<ComboBox>(window).Single();
+            Assert(selector.IsEnabled&&(string)selector.SelectedItem=="Stable","stable channel selected by default");
+            selector.SelectedItem="Alpha";
+            Assert(changed==1&&(string)selector.SelectedItem=="Alpha","explicit alpha selection");
+            selector.SelectedItem="Stable";
+            Assert(changed==2,"return to stable selection");
             Assert(buttons["Проверить"].IsEnabled&&buttons["Установить"].IsEnabled,"available update buttons");
             Assert(buttons["Вернуться к предыдущей версии"].IsEnabled,"rollback enabled");
             Assert(Walk<TextBlock>(window).Any(t=>t.Text=="4.5.17"),"available version displayed");
@@ -31,6 +37,7 @@ static class Program
             Assert(installed==1,"explicit install callback");
             buttons["Проверить"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert(checkedCount==1&&!buttons["Проверить"].IsEnabled&&!buttons["Установить"].IsEnabled&&!buttons["Вернуться к предыдущей версии"].IsEnabled,"busy disables all actions");
+            Assert(!selector.IsEnabled,"busy locks channel selector");
             Assert(Walk<ProgressBar>(window).Single().Visibility==Visibility.Visible,"busy indicator");
         }finally{window.Close();}
         Console.WriteLine("PASS "+checks+" WPF UI state assertions; no live Revit or network.");
