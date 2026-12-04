@@ -24,7 +24,7 @@ namespace VKiPT.Utilities.Bootstrap
             "version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","VKiPT_Utilities.addin");
         static BootstrapSession session; // keep pin through process exit, even after failure
         static readonly List<IDisposable> hotPins=new List<IDisposable>();
-        ReleaseIdentity runtimeIdentity;
+        volatile ReleaseIdentity runtimeIdentity;
         Func<byte[],string,string,bool,bool> canHot;
         Func<byte[],string,string,bool,Action,bool> activate;
         int rollbackRequested;
@@ -305,7 +305,7 @@ namespace VKiPT.Utilities.Bootstrap
                         Record(offer.Descriptor);stagedKind=(switching?tx.StageChannelSwitch(package,true,true):tx.Stage(package,channel,true,hot)).PendingKind;
                         storageNotice=CleanupAndStatus(tx);
                     }
-                    return "Версия "+id.Version+" подготовлена. "+(stagedKind==UpdateKind.Hot?"Ожидает безопасного момента.":"Статус активации — при следующей проверке.")+" "+storageNotice;
+                    return "Версия "+id.Version+" подготовлена. "+(stagedKind==UpdateKind.Hot?"Ожидает безопасного момента.":"Будет применена при следующем запуске Revit.")+" "+storageNotice;
                 }
             }catch(OperationCanceledException){return "Проверка отменена.";}
             catch(Exception ex){Trace.WriteLine("WFAS Update2: "+ex);return "Обновление не подготовлено: "+ex.Message;}
