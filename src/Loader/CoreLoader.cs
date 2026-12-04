@@ -292,10 +292,6 @@ namespace VKiPT.Utilities.Loader
         internal static bool VersionedCanHot(byte[] bytes,string activeHash,string targetVersion,bool rollback)
         {
             lock(Gate){
-#if REVIT2024
-                // Do not use the old Worker or unisolated PE dependencies.
-                return false;
-#else
                 if(!Update2Boundary.Active||_latest==null||_sessionBytes==null||
                     !string.Equals(_hash,activeHash,StringComparison.OrdinalIgnoreCase)||!SessionCompatible())
                     return false;
@@ -305,13 +301,17 @@ namespace VKiPT.Utilities.Loader
                         return false;
                     var v=Version.Parse(targetVersion+".0");
                     if(rollback?v>=_latest.GetName().Version:v<=_latest.GetName().Version)return false;
+#if REVIT2024
+                    return VersionedMetadata48.Verify(_sessionBytes,bytes,Contract(typeof(CoreLoader).Assembly),_hash,
+                        _latest.GetName().Version.ToString(),v.ToString(),rollback);
+#else
                     var baseline=HotContractPeGate.InspectCore(_sessionBytes,"WFAS_Tools",LoaderYear,Contract(typeof(CoreLoader).Assembly),null,null);
                     if(baseline.Version!=_latest.GetName().Version||
                         !string.Equals(baseline.Digest,_hash,StringComparison.OrdinalIgnoreCase))return false;
                     var candidate=HotContractPeGate.InspectCore(bytes,"WFAS_Tools",LoaderYear,Contract(typeof(CoreLoader).Assembly),baseline,rollback?null:baseline.Version);
                     return candidate.Version==v;
-                }catch(Exception ex){_notice="Update 2.0: "+ex.Message;return false;}
 #endif
+                }catch(Exception ex){_notice="Update 2.0: "+ex.Message;return false;}
             }
         }
         // Persist acceptance before publishing the prepared command assembly.
