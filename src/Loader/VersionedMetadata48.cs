@@ -10,12 +10,11 @@ namespace VKiPT.Utilities.Loader
     // Only this BCL-only bridge crosses the AppDomain boundary. The private
     // PEReader and its dependencies are embedded in the verified Loader and
     // loaded exclusively in a short-lived secondary AppDomain.
-    public sealed class VersionedMetadata48 : MarshalByRefObject
+    public static class VersionedMetadata48
     {
         static readonly string[] Names={
             "System.Buffers","System.Numerics.Vectors","System.Runtime.CompilerServices.Unsafe",
             "System.Memory","System.Collections.Immutable","System.Reflection.Metadata","WFAS.Tools.Metadata48"};
-        public override object InitializeLifetimeService()=>null;
         public static bool Verify(byte[] active,byte[] candidate,string fingerprint,string hash,
             string activeVersion,string targetVersion,bool rollback)
         {
@@ -30,11 +29,20 @@ namespace VKiPT.Utilities.Loader
             };
             var domain=AppDomain.CreateDomain("WFAS.Tools.Metadata48-"+Guid.NewGuid().ToString("N"),null,setup);
             try{
-                var bridge=(VersionedMetadata48)domain.CreateInstanceFromAndUnwrap(own.Location,typeof(VersionedMetadata48).FullName);
-                return bridge.VerifyIsolated(AppDomain.CurrentDomain.Id,active,candidate,fingerprint,hash,activeVersion,targetVersion,rollback);
-            }finally{AppDomain.Unload(domain);}
+                domain.SetData("WFAS.Metadata48.Input",new object[]{AppDomain.CurrentDomain.Id,active,candidate,fingerprint,hash,activeVersion,targetVersion,rollback});
+                domain.DoCallBack(VerifyCallback);
+                return domain.GetData("WFAS.Metadata48.Result") is bool ok&&ok;
+            }catch(Exception){return false;}
+            finally{AppDomain.Unload(domain);}
         }
-        public bool VerifyIsolated(int callerDomain,byte[] active,byte[] candidate,string fingerprint,string hash,
+        static void VerifyCallback()
+        {
+            var domain=AppDomain.CurrentDomain;
+            var args=(object[])domain.GetData("WFAS.Metadata48.Input");
+            domain.SetData("WFAS.Metadata48.Result",VerifyIsolated((int)args[0],(byte[])args[1],(byte[])args[2],
+                (string)args[3],(string)args[4],(string)args[5],(string)args[6],(bool)args[7]));
+        }
+        static bool VerifyIsolated(int callerDomain,byte[] active,byte[] candidate,string fingerprint,string hash,
             string activeVersion,string targetVersion,bool rollback)
         {
             if(AppDomain.CurrentDomain.Id==callerDomain)return false;
