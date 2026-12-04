@@ -40,7 +40,7 @@ namespace VKiPT.Utilities.Bootstrap
         UpdateWindow window;
         bool busy,canRollback;
         ReleaseIdentity offered;
-        string updateStatus="Проверка релизов выполняется автоматически.",storageStatus="Хранилище: измерение ещё не выполнено.",lastChecked="Последняя проверка: —";
+        string updateStatus="Проверка релизов выполняется автоматически.",storageStatus="Хранилище: измерение ещё не выполнено.",lastChecked="Последняя попытка: —";
         static void Ordinary(string path)
         {
             for(string p=Path.GetFullPath(path);!string.IsNullOrEmpty(p);p=Path.GetDirectoryName(p))
@@ -196,7 +196,7 @@ namespace VKiPT.Utilities.Bootstrap
             lock(gate){
                 return new UpdateViewState(Product,runtimeIdentity?.Version.ToString(3)??"—",Allowed.ToString(),
                     offered?.Version.ToString(3)??"—",string.IsNullOrEmpty(idleNotice)?updateStatus:idleNotice,
-                    storageStatus,lastChecked,busy,!busy&&offered!=null,!busy&&canRollback);
+                    storageStatus,lastChecked,busy,!busy&&offered!=null&&Volatile.Read(ref rollbackRequested)==0,!busy&&canRollback&&Volatile.Read(ref rollbackRequested)==0);
             }
         }
         void ShowUpdateWindow()
@@ -204,7 +204,7 @@ namespace VKiPT.Utilities.Bootstrap
             if(stop.IsCancellationRequested)return;
             if(window!=null){window.Activate();return;}
             window=new UpdateWindow(Process.GetCurrentProcess().MainWindowHandle,Snapshot,()=>StartCheck(false),()=>StartCheck(true),()=>{
-                lock(gate){if(!canRollback||busy)return;canRollback=false;offered=null;idleNotice="";updateStatus=RequestRollback();}
+                lock(gate){if(!canRollback||busy||Volatile.Read(ref rollbackRequested)!=0)return;canRollback=false;offered=null;idleNotice="";updateStatus=RequestRollback();}
             });
             window.Closed+=(s,e)=>window=null;
             window.Show();
@@ -213,7 +213,7 @@ namespace VKiPT.Utilities.Bootstrap
         {
             ReleaseIdentity selected;
             lock(gate){
-                if(stop.IsCancellationRequested||busy)return;
+                if(stop.IsCancellationRequested||busy||Volatile.Read(ref rollbackRequested)!=0)return;
                 selected=install?offered:null;if(install&&selected==null)return;
                 busy=true;offered=null;idleNotice="";
                 updateStatus=install?"Проверка и загрузка выбранной версии...":"Проверка релизов GitHub...";
@@ -222,7 +222,7 @@ namespace VKiPT.Utilities.Bootstrap
                 string message;
                 try{message=await CheckAndStage(selected,stop.Token).ConfigureAwait(false);}
                 catch(Exception ex){Trace.WriteLine(ex);message="Проверка не завершена.";}
-                lock(gate){updateStatus=message;busy=false;lastChecked="Последняя проверка: "+DateTime.Now.ToString("dd.MM.yyyy HH:mm",CultureInfo.InvariantCulture);}
+                lock(gate){updateStatus=message;busy=false;lastChecked="Последняя попытка: "+DateTime.Now.ToString("dd.MM.yyyy HH:mm",CultureInfo.InvariantCulture);}
             });
         }
         async Task<string> CheckAndStage(ReleaseIdentity selected,CancellationToken token)
@@ -282,7 +282,7 @@ namespace VKiPT.Utilities.Bootstrap
         }
         void OnSafeIdle()
         {
-            if(stop.IsCancellationRequested)return;
+            if(stop.IsCancellationRequested||(window!=null&&window.IsVisible))return;
             try{
                 using(var tx=store.Open()){
                     var s=tx.ReadState();
@@ -334,7 +334,9 @@ namespace VKiPT.Utilities.Bootstrap
         }
         public Result OnShutdown(UIControlledApplication app)
         {
-            stop.Cancel();releaseTimer?.Dispose();if(window!=null)window.Close();AppDomain.CurrentDomain.SetData(CheckKey,null);
+            stop.Cancel();releaseTimer?.Dispose();
+            try{if(window!=null)window.Close();}catch(Exception ex){Trace.WriteLine(ex);}
+            AppDomain.CurrentDomain.SetData(CheckKey,null);
             AppDomain.CurrentDomain.SetData("VKiPT.Update2.Idle",null);
             AppDomain.CurrentDomain.SetData("VKiPT.Update2.Rollback",null);
             return started&&loader!=null?loader.OnShutdown(app):Result.Succeeded;
