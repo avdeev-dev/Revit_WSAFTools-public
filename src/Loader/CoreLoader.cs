@@ -402,7 +402,8 @@ namespace VKiPT.Utilities.Loader
                     string hash = Hash(bytes);
                     if (hash != manifest[VersionSnapshots.Core]) throw new IOException("Контрольная сумма ядра изменилась.");
                     if (hash == _hash) return "Эта сборка уже активна.";
-                    var candidate = Candidate(bytes, hash);
+                    // Snapshot is locally created and fully hash-verified above; it must not require MetadataWorker on Revit 2024.
+                    var candidate = Candidate(bytes, hash, null, true);
                     if (candidate == null) return null;
                     return SwitchCore(candidate, bytes, hash, year, true);
                 }
