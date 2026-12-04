@@ -206,9 +206,11 @@ namespace WFAS.Update
         // Select highest numeric version in the requested channel, never
         // fall back silently to a lower version with an incomplete asset set.
         // A bounded listing that cannot be exhausted fails closed.
-        public async Task<ReleaseOffer> CheckAsync(ReleaseIdentity active,CancellationToken token)
+        public Task<ReleaseOffer> CheckAsync(ReleaseIdentity active,CancellationToken token)=>CheckInternal(active,false,token);
+        public Task<ReleaseOffer> CheckChannelSwitchAsync(ReleaseIdentity active,CancellationToken token)=>CheckInternal(active,true,token);
+        async Task<ReleaseOffer> CheckInternal(ReleaseIdentity active,bool switchChannel,CancellationToken token)
         {
-            if(active==null||active.Product!=product||active.RevitYear!=year||active.Channel!=channel)throw new ArgumentException("Active target or channel");
+            if(active==null||active.Product!=product||active.RevitYear!=year||(active.Channel!=channel)!=switchChannel)throw new ArgumentException("Active target or channel");
             var matches=new List<KeyValuePair<Version,ReleaseRow>>();
             bool ended=false;
             for(int page=1;page<=MaxPages;page++){
@@ -219,7 +221,7 @@ namespace WFAS.Update
             if(!ended)throw new InvalidDataException("Release listing exceeds bounded scan");
             if(matches.GroupBy(x=>x.Key).Any(g=>g.Count()!=1))throw new InvalidDataException("Duplicate release version");
             var newest=matches.OrderByDescending(x=>x.Key).FirstOrDefault();
-            if(newest.Key==null||newest.Key<=active.Version)return null;
+            if(newest.Key==null||(!switchChannel&&newest.Key<=active.Version))return null;
             string stem=ReleaseDescriptor.AssetStem(product,year,newest.Key);
             var rowNew=newest.Value;
             var descriptorAsset=Asset(rowNew,stem+"-release.txt",4096);
