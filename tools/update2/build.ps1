@@ -11,8 +11,12 @@ $root=Join-Path (Get-Location) 'update2-output'
 $out=Join-Path $root "Revit$RevitVersion"
 if(Test-Path $out){throw 'Fresh output required'}
 New-Item -ItemType Directory -Force $out | Out-Null
+if($RevitVersion -eq '2024'){
+  dotnet build tools/update2/Metadata48/Metadata48.csproj -c Release --no-incremental
+  if($LASTEXITCODE -ne 0){throw 'Isolated metadata DLL build failed'}
+}
 function Build-Project([string]$Project,[string]$ProductVersion,[string]$LoaderVersion) {
-  dotnet build $Project -c Release "-p:RevitVersion=$RevitVersion" '-p:DeployToRevit=false' "-p:PluginVersion=$ProductVersion" "-p:LoaderVersion=$LoaderVersion" --no-incremental
+  dotnet build $Project -c Release "-p:RevitVersion=$RevitVersion" '-p:DeployToRevit=false' "-p:PluginVersion=$ProductVersion" "-p:LoaderVersion=$LoaderVersion" "-p:WFASUpdate2Metadata48=$($RevitVersion -eq '2024')" --no-incremental
   if($LASTEXITCODE -ne 0){throw "Build failed: $Project"}
 }
 $bootProject='src/Bootstrap/VKiPT.Utilities.Bootstrap.csproj'
@@ -59,4 +63,4 @@ Copy-Item "$stage/bootstrap/VKiPT.Utilities.Bootstrap.dll" "$m/VKiPT_Utilities/"
 $stem="WFAS_Tools-v$v-Revit$RevitVersion"
 Copy-Item "$out/$stem.zip" "$m/VKiPT_Utilities/seed.zip"
 Copy-Item "$out/$stem-release.txt" "$m/VKiPT_Utilities/seed-release.txt"
-@("Version=$v; Loader=$lv; Revit=$RevitVersion; Commit=$env:GITHUB_SHA","CoreSource=2d1ac4eefa2d4c1be054487ed87bfadb759c83c0","AlphaOnly=true","PublicReleaseApproved=false","Pairs 4.5.17–4.5.19 are TEST ONLY, not releases.","Revit startup and hot activation not tested.") | Set-Content "$out/BUILD_REPORT.txt" -Encoding ascii
+@("Version=$v; Loader=$lv; Revit=$RevitVersion; Commit=$env:GITHUB_SHA","CoreSource=edae04d3b8d60a676a792477e626f1316fcffe49","AlphaOnly=true","PublicReleaseApproved=false","Pairs 4.5.17–4.5.19 are TEST ONLY, not releases.","Revit startup and hot activation not tested.") | Set-Content "$out/BUILD_REPORT.txt" -Encoding ascii
