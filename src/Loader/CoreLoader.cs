@@ -224,7 +224,14 @@ namespace VKiPT.Utilities.Loader
                 _notice = "Несовместимый контракт текущего сеанса. Требуется полная установка.";
                 return null;
             }
-if(!simpleApproved)
+            if (CompatibleByHash.TryGetValue(hash, out var known))
+            {
+                // Even the initial session assembly must satisfy the same contract on rollback.
+                if (Compatible(known) && (minimumExclusive == null || known.GetName().Version > minimumExclusive)) return known;
+                _notice = "Несовместимая сборка. Требуется полная установка и перезапуск Revit.";
+                return null;
+            }
+            if(!simpleApproved)
             {
 #if REVIT2024
             try
@@ -247,13 +254,6 @@ if(!simpleApproved)
                 return null;
             }
 #endif
-            }
-            if (CompatibleByHash.TryGetValue(hash, out var known))
-            {
-                // Even the initial session assembly must satisfy the same contract on rollback.
-                if (Compatible(known) && (minimumExclusive == null || known.GetName().Version > minimumExclusive)) return known;
-                _notice = "Несовместимая сборка. Требуется полная установка и перезапуск Revit.";
-                return null;
             }
             if (RejectedHashes.Contains(hash))
             {
