@@ -33,7 +33,7 @@ namespace WFAS.Update
         public static byte[] Encode(VersionState state)
         {
             if(state==null)throw new ArgumentNullException(nameof(state));
-            var rows=new[]{"WFAS-UPDATE-2-STATE-1",Identity(state.Active),Identity(state.Previous),Identity(state.Pending),
+            var rows=new[]{state.MixedChannels?"WFAS-UPDATE-2-STATE-2":"WFAS-UPDATE-2-STATE-1",Identity(state.Active),Identity(state.Previous),Identity(state.Pending),
                 Identity(state.Trial),state.PendingKind.ToString()}.Concat(state.BlockedKeys.OrderBy(x=>x,StringComparer.Ordinal));
             var bytes=Encoding.ASCII.GetBytes(string.Join("\n",rows)+"\n");
             if(bytes.Length>MaxBytes)throw new InvalidDataException("State size");
@@ -51,10 +51,10 @@ namespace WFAS.Update
         {
             var rows=Text(bytes,MaxBytes).Split('\n');
             UpdateKind mode;
-            if(rows.Length<7||rows[0]!="WFAS-UPDATE-2-STATE-1"||!Enum.TryParse(rows[5],false,out mode))
+            if(rows.Length<7||(rows[0]!="WFAS-UPDATE-2-STATE-1"&&rows[0]!="WFAS-UPDATE-2-STATE-2")||!Enum.TryParse(rows[5],false,out mode))
                 throw new InvalidDataException("State schema");
             var state=new VersionState(ParseIdentity(rows[1]),ParseIdentity(rows[2]),ParseIdentity(rows[3]),
-                ParseIdentity(rows[4]),mode,rows.Skip(6).Take(rows.Length-7));
+                ParseIdentity(rows[4]),mode,rows.Skip(6).Take(rows.Length-7),rows[0]=="WFAS-UPDATE-2-STATE-2");
             if(!Encode(state).SequenceEqual(bytes))throw new InvalidDataException("Noncanonical state");
             return state;
         }
@@ -236,6 +236,11 @@ namespace WFAS.Update
             public VersionState Stage(VerifiedPackage package,Channel channel,bool approved,bool compatible)
             {
                 var next=ReadState().Stage(package.Identity,channel,approved,compatible);
+                StageFiles(package);Save(next,false);return next;
+            }
+            public VersionState StageChannelSwitch(VerifiedPackage package,bool verified,bool explicitlyApproved)
+            {
+                var next=ReadState().StageChannelSwitch(package.Identity,verified,explicitlyApproved);
                 StageFiles(package);Save(next,false);return next;
             }
             public VersionState DeferHot(ReleaseIdentity exact)
