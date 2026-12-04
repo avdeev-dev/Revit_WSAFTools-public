@@ -105,6 +105,14 @@ namespace WFAS.Update
             if(Pending!=null){if(Pending.Equals(candidate)&&PendingKind==kind)return this;throw new InvalidOperationException("Pending already staged");}
             return new VersionState(Active,Previous,candidate,null,kind,BlockedKeys);
         }
+        // A hot revalidation failure must not retry on every Idling event.
+        // The exact already staged package remains eligible for next startup.
+        public VersionState DeferHot(ReleaseIdentity exact)
+        {
+            if(Trial!=null||Pending==null||!Pending.Equals(exact)||PendingKind!=UpdateKind.Hot)
+                throw new InvalidOperationException("No exact hot pending package");
+            return new VersionState(Active,Previous,Pending,null,UpdateKind.NextStart,BlockedKeys);
+        }
         public VersionState DiscardPending()
         {
             if(Trial!=null)throw new InvalidOperationException("Trial in progress");

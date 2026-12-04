@@ -227,6 +227,10 @@ namespace WFAS.Update
                 var next=ReadState().Stage(package.Identity,channel,approved,compatible);
                 StageFiles(package);Save(next,false);return next;
             }
+            public VersionState DeferHot(ReleaseIdentity exact)
+            {
+                var next=ReadState().DeferHot(exact);Save(next,false);return next;
+            }
             public VersionState DiscardPending()
             {
                 var next=ReadState().DiscardPending();Save(next,false);return next;

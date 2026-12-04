@@ -4,7 +4,9 @@ Set-Location (Join-Path $PSScriptRoot '../..')
 $v=(Get-Content VERSION.txt -Raw).Trim()
 $lv=(Get-Content src/Loader/VERSION.txt -Raw).Trim()
 if($v -ne '4.5.16' -or $lv -ne $v){throw 'This acceptance fixture is pinned to 4.5.16'}
-$next='4.5.17'
+$hot1='4.5.17'
+$hot2='4.5.18'
+$next='4.5.19'
 $root=Join-Path (Get-Location) 'update2-output'
 $out=Join-Path $root "Revit$RevitVersion"
 if(Test-Path $out){throw 'Fresh output required'}
@@ -40,12 +42,14 @@ Pack $v $lv $out 'initial'
 Build-Project $bootProject $next $next
 if((Get-FileHash $bootDll -Algorithm SHA256).Hash -ne $bootHash){throw 'Bootstrap changed for product-version-only build'}
 Pack $next $next "$out/TEST_PAIR_ONLY" 'next'
+Pack $hot1 $lv "$out/TEST_HOT_ONLY" 'hot1'
+Pack $hot2 $lv "$out/TEST_HOT_ONLY" 'hot2'
 $tf=switch($RevitVersion){'2024'{'net48'} '2027'{'net10.0'} default{'net8.0'}}
 dotnet build tools/update2/Smoke/Smoke.csproj -c Release -f $tf
 if($LASTEXITCODE -ne 0){throw 'Smoke build failed'}
 $smoke="tools/update2/Smoke/bin/Release/$tf"
-if($tf -eq 'net48'){& "$smoke/Smoke.exe" $out $RevitVersion $v $next | Tee-Object -FilePath "$out/SMOKE.txt"}
-else{dotnet "$smoke/Smoke.dll" $out $RevitVersion $v $next | Tee-Object -FilePath "$out/SMOKE.txt"}
+if($tf -eq 'net48'){& "$smoke/Smoke.exe" $out $RevitVersion $v $next $hot1 $hot2 | Tee-Object -FilePath "$out/SMOKE.txt"}
+else{dotnet "$smoke/Smoke.dll" $out $RevitVersion $v $next $hot1 $hot2 | Tee-Object -FilePath "$out/SMOKE.txt"}
 if($LASTEXITCODE -ne 0){throw 'Real package smoke failed'}
 $stage=Join-Path $root "initial-$RevitVersion"
 $m="$out/MIGRATION_ALPHA_ONLY"
@@ -55,4 +59,4 @@ Copy-Item "$stage/bootstrap/VKiPT.Utilities.Bootstrap.dll" "$m/VKiPT_Utilities/"
 $stem="WFAS_Tools-v$v-Revit$RevitVersion"
 Copy-Item "$out/$stem.zip" "$m/VKiPT_Utilities/seed.zip"
 Copy-Item "$out/$stem-release.txt" "$m/VKiPT_Utilities/seed-release.txt"
-@("Version=$v; Loader=$lv; Revit=$RevitVersion; Commit=$env:GITHUB_SHA","CoreSource=edfa653a1e2eee9232b08209a52caf6188aa581b","AlphaOnly=true","PublicReleaseApproved=false","Pair 4.5.17 is TEST ONLY, not a release.","Revit startup and hot activation not tested.") | Set-Content "$out/BUILD_REPORT.txt" -Encoding ascii
+@("Version=$v; Loader=$lv; Revit=$RevitVersion; Commit=$env:GITHUB_SHA","CoreSource=364cdf2bb700244300c6a3a9c20a66f60c2fa089","AlphaOnly=true","PublicReleaseApproved=false","Pairs 4.5.17–4.5.19 are TEST ONLY, not releases.","Revit startup and hot activation not tested.") | Set-Content "$out/BUILD_REPORT.txt" -Encoding ascii

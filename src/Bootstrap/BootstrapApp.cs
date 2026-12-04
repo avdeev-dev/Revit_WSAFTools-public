@@ -245,6 +245,7 @@ namespace VKiPT.Utilities.Bootstrap
                             tx.Rollback(target,true,true,false);
                             idleNotice="Откат подготовлен. Будет применён при следующем запуске Revit.";
                         }else{
+                            tx.DeferHot(target);
                             idleNotice="Горячая проверка не пройдена. Версия ожидает следующего запуска.";
                         }
                         return;
@@ -265,7 +266,7 @@ namespace VKiPT.Utilities.Bootstrap
                     idleNotice=(rollback?"Выполнен горячий откат: ":"Горячее обновление: ")+target.Version+". Инженерные команды обновлены; фоновые службы сохранены.";
                     try{tx.Cleanup();}catch(Exception ex){Trace.WriteLine("WFAS cleanup: "+ex.Message);}
                 }
-            }catch(IOException){/* competing store lease; retry on idle */}
+            }catch(IOException ex){idleNotice="Update 2.0: "+ex.Message;Trace.WriteLine(ex);}
             catch(Exception ex){idleNotice="Update 2.0: "+ex.Message;Trace.WriteLine(ex);}
         }
         public Result OnShutdown(UIControlledApplication app)
