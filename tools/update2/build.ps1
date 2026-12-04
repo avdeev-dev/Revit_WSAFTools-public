@@ -55,6 +55,14 @@ $smoke="tools/update2/Smoke/bin/Release/$tf"
 if($tf -eq 'net48'){& "$smoke/Smoke.exe" $out $RevitVersion $v $next $hot1 $hot2 | Tee-Object -FilePath "$out/SMOKE.txt"}
 else{dotnet "$smoke/Smoke.dll" $out $RevitVersion $v $next $hot1 $hot2 | Tee-Object -FilePath "$out/SMOKE.txt"}
 if($LASTEXITCODE -ne 0){throw 'Real package smoke failed'}
+$uiTf=switch($RevitVersion){'2024'{'net48'} '2027'{'net10.0-windows'} default{'net8.0-windows'}}
+dotnet build tools/update2/UiSmoke/UiSmoke.csproj -c Release -f $uiTf
+if($LASTEXITCODE -ne 0){throw 'WPF smoke build failed'}
+$uiSmoke="tools/update2/UiSmoke/bin/Release/$uiTf"
+if($uiTf -eq 'net48'){& "$uiSmoke/UiSmoke.exe" | Tee-Object -FilePath "$out/UI_SMOKE.txt"}
+else{dotnet "$uiSmoke/UiSmoke.dll" | Tee-Object -FilePath "$out/UI_SMOKE.txt"}
+if($LASTEXITCODE -ne 0){throw 'WPF smoke failed'}
+
 $stage=Join-Path $root "initial-$RevitVersion"
 $m="$out/MIGRATION_ALPHA_ONLY"
 New-Item -ItemType Directory -Force "$m/VKiPT_Utilities" | Out-Null
