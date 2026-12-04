@@ -11,16 +11,17 @@ namespace WFAS.Update
     {
         readonly VersionStore store;
         readonly Channel channel;
+        readonly bool allowChannelSwitch;
         readonly string bootstrapHash;
         readonly Func<ReleaseIdentity,string,bool> approve;
         public BootstrapCoordinator(VersionStore store,Channel channel,string installedBootstrapHash,
-            Func<ReleaseIdentity,string,bool> approve)
+            Func<ReleaseIdentity,string,bool> approve,bool allowChannelSwitch=false)
         {
             this.store=store??throw new ArgumentNullException(nameof(store));
             if(!Enum.IsDefined(typeof(Channel),channel))throw new ArgumentException(nameof(channel));
             if(installedBootstrapHash==null||!System.Text.RegularExpressions.Regex.IsMatch(installedBootstrapHash,@"\A[0-9a-f]{64}\z"))
                 throw new ArgumentException("Installed Bootstrap SHA256 required");
-            this.channel=channel;bootstrapHash=installedBootstrapHash;
+            this.channel=channel;this.allowChannelSwitch=allowChannelSwitch;bootstrapHash=installedBootstrapHash;
             this.approve=approve??throw new ArgumentNullException(nameof(approve));
         }
         bool Approved(ReleaseIdentity id,string loader)
@@ -62,7 +63,7 @@ namespace WFAS.Update
                     var pending=state.Pending;string loader=null;bool permitted=false;
                     try{
                         loader=tx.VerifiedLoader(pending);
-                        permitted=Approved(pending,loader);
+                        permitted=state.PendingKind==UpdateKind.ChannelSwitch?allowChannelSwitch&&pending.BootstrapHash==bootstrapHash&&approve(pending,loader):Approved(pending,loader);
                     }catch(InvalidDataException){
                         // A definite integrity failure must not wedge future updates.
                         // Save validates the accepted/previous directories, not the rejected bytes.
@@ -72,7 +73,7 @@ namespace WFAS.Update
                     if(permitted){
                         // On a fresh process a staged core-only package can
                         // also start normally; no old code is loaded yet.
-                        tx.BeginTrial(pending,channel,true,false,true,false);
+                        tx.BeginTrial(pending,state.PendingKind==UpdateKind.ChannelSwitch?pending.Channel:channel,true,false,true,false);
                         var pin=tx.Pin(pending);
                         return new BootstrapSession(store,pending,loader,StartupMode.Trial,pin);
                     }
