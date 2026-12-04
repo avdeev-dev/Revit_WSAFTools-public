@@ -78,7 +78,7 @@ namespace WFAS.Update.Wpf
             root.Children.Add(Section(details));
             rollbackButton=ButtonFor("Вернуться к предыдущей версии");root.Children.Add(rollbackButton);
             root.Children.Add(Text("Обновления применяются в безопасный момент или при следующем запуске Revit. Закройте окно для горячей активации.",12,Muted));
-            var close=ButtonFor("Закрыть");close.HorizontalAlignment=HorizontalAlignment.Right;close.IsCancel=true;root.Children.Add(close);
+            var close=ButtonFor("Закрыть");close.HorizontalAlignment=HorizontalAlignment.Right;root.Children.Add(close);
             Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
             checkButton.Click+=(s,e)=>Run(this.check);
             installButton.Click+=(s,e)=>Run(this.install);
@@ -86,6 +86,7 @@ namespace WFAS.Update.Wpf
                 if(MessageBox.Show(this,"Вернуть предыдущую проверенную версию?","Откат",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes)Run(this.rollback);
             };
             close.Click+=(s,e)=>Close();
+            PreviewKeyDown+=(s,e)=>{if(e.Key==System.Windows.Input.Key.Escape){e.Handled=true;Close();}};
             refresh=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(500)};
             refresh.Tick+=(s,e)=>Render();Closed+=(s,e)=>refresh.Stop();
             Render();refresh.Start();
