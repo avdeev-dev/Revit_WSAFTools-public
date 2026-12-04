@@ -51,6 +51,20 @@ jobs:
           if (!$zip) { throw 'Package ZIP missing' }
           $verify = Join-Path $env:RUNNER_TEMP 'simple-package-check'
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath $verify -Force
+          $shaLine = Get-Content "ci-output/Revit${{ matrix.revit }}/SHA256.txt" | Select-Object -First 1
+          $expectedZipHash = ($shaLine -split '\s+')[0].ToUpperInvariant()
+          $actualZipHash = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToUpperInvariant()
+          if ($expectedZipHash -ne $actualZipHash) { throw 'Package ZIP SHA256 mismatch' }
+          $manifest = Join-Path $verify 'SHA256SUMS.txt'
+          if (!(Test-Path $manifest)) { throw 'Package SHA256SUMS.txt missing' }
+          foreach ($line in Get-Content $manifest) {
+            $parts = $line -split '\|',2
+            if ($parts.Length -ne 2) { throw 'Malformed package hash manifest' }
+            $file = Join-Path $verify $parts[1]
+            if (!(Test-Path $file)) { throw "Manifest file missing: $($parts[1])" }
+            $actual = (Get-FileHash $file -Algorithm SHA256).Hash.ToUpperInvariant()
+            if ($actual -ne $parts[0].ToUpperInvariant()) { throw "Package file SHA256 mismatch: $($parts[1])" }
+          }
           if (Get-ChildItem $verify -Recurse -File | Where-Object { $_.Name -like 'MetadataWorker*' }) { throw 'MetadataWorker found in package' }
           if (!(Test-Path (Join-Path $verify 'VKiPT_Utilities/VKiPT.Utilities.Core.dll'))) { throw 'Core DLL missing' }
           if (!(Test-Path (Join-Path $verify 'VKiPT_Utilities/VKiPT.Utilities.dll'))) { throw 'Loader DLL missing' }
