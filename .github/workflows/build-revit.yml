@@ -1,6 +1,9 @@
 name: Build VKiPT Utilities (Revit 2024-2027)
 on:
   workflow_dispatch:
+  push:
+    branches: ['Alpha']
+    paths: ['VERSION.txt', 'tools/ci-build.ps1', 'tools/build-acceptance-pair.ps1', 'tools/verify-acceptance-pair.py', '.github/workflows/build-revit.yml']
 permissions:
   contents: read
 jobs:
@@ -49,14 +52,26 @@ jobs:
           dotnet-version: |
             8.0.x
             10.0.x
-      - name: Compile and package
+      - name: Compile and verify Hot Update Simple acceptance pair
         shell: pwsh
-        run: ./tools/ci-build.ps1 -RevitVersion '${{ matrix.revit }}'
+        run: ./tools/build-acceptance-pair.ps1 -RevitVersion '${{ matrix.revit }}'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: VKiPT-Utilities-Revit${{ matrix.revit }}
-          path: |
-            ci-output/Revit${{ matrix.revit }}/*.zip
-            ci-output/Revit${{ matrix.revit }}/SHA256.txt
-            ci-output/Revit${{ matrix.revit }}/BUILD_REPORT.txt
+          path: acceptance/candidate/
           if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ hashFiles('acceptance/PAIR_REPORT.txt') != '' }}
+        with:
+          name: VKiPT-Utilities-Acceptance-Baseline-Revit${{ matrix.revit }}
+          path: acceptance/baseline/
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ hashFiles('acceptance/PAIR_REPORT.txt') != '' }}
+        with:
+          name: VKiPT-Utilities-Acceptance-Pair-Revit${{ matrix.revit }}
+          path: acceptance/PAIR_REPORT.txt
+          if-no-files-found: error
+          retention-days: 30

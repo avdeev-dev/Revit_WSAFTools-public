@@ -70,4 +70,4 @@ $zip = Join-Path $out ('VKiPT_Utilities_v{0}_Revit{1}.zip' -f $version,$RevitVer
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
 Remove-Item -LiteralPath $stage -Recurse -Force
 "$((Get-FileHash $zip -Algorithm SHA256).Hash)  $(Split-Path $zip -Leaf)" | Set-Content (Join-Path $out 'SHA256.txt') -Encoding ascii
-@("Version=$version","LoaderVersion=$loaderVersion","LoaderSHA256=$loaderHash","Revit=$RevitVersion","Commit=$env:GITHUB_SHA","WorkerState=$workerState","PublicReleaseApproved=false","Compilation and package creation completed. Runtime/installation testing not performed.") | Set-Content $report -Encoding ascii
+@("Version=$version; Revit=$RevitVersion; Commit=$env:GITHUB_SHA","Version=$version","LoaderVersion=$loaderVersion","LoaderSHA256=$loaderHash","Revit=$RevitVersion","Commit=$env:GITHUB_SHA","WorkerState=$workerState","PublicReleaseApproved=false","Compilation and package creation completed. Runtime/installation testing not performed.") | Set-Content $report -Encoding ascii
