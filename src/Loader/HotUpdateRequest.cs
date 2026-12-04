@@ -9,26 +9,27 @@ namespace VKiPT.Utilities.Loader
     internal sealed class HotUpdateRequest
     {
         internal const long MaxArchive=100L*1024*1024;
-        internal readonly string Id,Hash;
+        internal readonly string Id,Hash,Channel;
         internal readonly Version Version;
-        HotUpdateRequest(string id,string hash,Version version)
-        { Id=id;Hash=hash;Version=version; }
+        HotUpdateRequest(string id,string hash,Version version,string channel)
+        { Id=id;Hash=hash;Version=version;Channel=channel; }
 
         internal static bool TryParse(string text,out HotUpdateRequest request)
         {
             request=null;
             if(string.IsNullOrEmpty(text)||text.Length>512)return false;
             var rows=text.Replace("\r\n","\n").TrimEnd('\n').Split('\n');
-            if(rows.Length!=3||!Guid.TryParseExact(rows[0],"N",out var id)||id==Guid.Empty||
+            if((rows.Length!=3&&rows.Length!=4)||!Guid.TryParseExact(rows[0],"N",out var id)||id==Guid.Empty||
                 !Regex.IsMatch(rows[1],@"\A[0-9a-fA-F]{64}\z")||
                 !Regex.IsMatch(rows[2],@"\A[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}\z")||
-                !System.Version.TryParse(rows[2],out var v)||v.ToString(3)!=rows[2])return false;
-            request=new HotUpdateRequest(id.ToString("N"),rows[1].ToUpperInvariant(),new Version(v.Major,v.Minor,v.Build,0));
+                !System.Version.TryParse(rows[2],out var v)||v.ToString(3)!=rows[2]||
+                (rows.Length==4&&rows[3]!="Alpha"&&rows[3]!="Stable"))return false;
+            request=new HotUpdateRequest(id.ToString("N"),rows[1].ToUpperInvariant(),new Version(v.Major,v.Minor,v.Build,0),rows.Length==4?rows[3]:null);
             return true;
         }
 
-        internal string Text=>Id+"\n"+Hash+"\n"+Version.ToString(3)+"\n";
-        internal string Key=>Id+":"+Hash+":"+Version.ToString(3);
+        internal string Text=>Id+"\n"+Hash+"\n"+Version.ToString(3)+"\n"+(Channel==null?"":""+Channel+"\n");
+        internal string Key=>Id+":"+Hash+":"+Version.ToString(3)+":"+(Channel??"legacy");
         internal string Package(string root)=>Path.Combine(root,Id,"package.zip");
         internal string Status(string root)=>Path.Combine(root,"status_"+Id+".txt");
         internal static bool IsYear(string year)=>year=="2024"||year=="2025"||year=="2026"||year=="2027";

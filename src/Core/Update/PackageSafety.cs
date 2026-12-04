@@ -237,20 +237,24 @@ namespace VKiPT.Utilities
         }
 
         // Stage() has already verified both DLLs, manifest, year, and all package files.
-        public static string TryHotInstall(string staged, Version version,bool queued=false)
+        public static string TryHotInstall(string staged, Version version,bool queued=false,string requestId=null,string channel=null,string packageHash=null)
         {
             VerifiedFiles(staged, version);
-            try { WFAS.HotUpdate.MetadataWorkerPackage.RequireSameWorker(staged,VersionSnapshots.Dest(RevitYear),"WFAS_Tools",RevitYear); }
-            catch (InvalidDataException) { return null; }
+            bool simple=queued&&!string.IsNullOrEmpty(requestId);
+            if(!simple){
+                try { WFAS.HotUpdate.MetadataWorkerPackage.RequireSameWorker(staged,VersionSnapshots.Dest(RevitYear),"WFAS_Tools",RevitYear); }
+                catch (InvalidDataException) { return null; }
+            }
             string expected = File.ReadAllLines(Path.Combine(staged, Manifest), Encoding.UTF8)
                 .Select(x => x.Trim().Split('|')).First(x => x.Length == 2 &&
                     string.Equals(x[1].Replace('\\', '/'), Core, StringComparison.OrdinalIgnoreCase))[0];
             var loader = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "VKiPT.Utilities" && !a.IsDynamic);
-            var method = loader?.GetType("VKiPT.Utilities.Loader.CoreLoader")?.GetMethod(queued?"InstallQueuedCompatible":"InstallCompatible", BindingFlags.Public | BindingFlags.Static);
+            var method = loader?.GetType("VKiPT.Utilities.Loader.CoreLoader")?.GetMethod(simple?"InstallQueuedSimpleCompatible":(queued?"InstallQueuedCompatible":"InstallCompatible"), BindingFlags.Public | BindingFlags.Static);
             if (method == null) return null;
             try
             {
-                string result = method.Invoke(null, new object[] { staged, expected, RevitYear }) as string;
+                object[] args=simple?new object[]{staged,expected,RevitYear,requestId,channel,packageHash,version.ToString(3)}:new object[]{staged,expected,RevitYear};
+                string result = method.Invoke(null,args) as string;
                 if (result != null) { try { Directory.Delete(staged, true); } catch { } }
                 return result;
             }
@@ -260,6 +264,9 @@ namespace VKiPT.Utilities
         // Called only by the stable loader in a guarded Idling context. The publisher
         // supplies a local ZIP and its SHA-256; verify a private copy before extraction.
         public static string[] ProcessQueuedPackage(string package,string expectedHash,string versionText)
+            => ProcessQueuedPackage(package,expectedHash,versionText,null,null);
+
+        public static string[] ProcessQueuedPackage(string package,string expectedHash,string versionText,string requestId,string channel)
         {
             Version version=UpdateService.Parse(versionText);
             if(version==null||version<UpdateService.Current)
@@ -283,7 +290,7 @@ namespace VKiPT.Utilities
                 Directory.CreateDirectory(extracted);
                 Extract(zip,extracted);
                 staged=Stage(extracted,version);
-                string result=TryHotInstall(staged,version,true);
+                string result=TryHotInstall(staged,version,true,requestId,channel,expectedHash);
                 return result==null
                     ?new[]{"restart_required","Пакет несовместим с текущим загрузчиком/настройками или исчерпан лимит загрузок. Требуется полная установка при закрытом Revit."}
                     :new[]{"activated",result};

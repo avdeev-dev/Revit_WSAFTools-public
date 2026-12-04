@@ -18,6 +18,7 @@ namespace VKiPT.Utilities.Loader
         const string VersionKey = "VKiPT.ActiveCoreVersion";
         static readonly object Gate = new object();
         static Assembly _session, _latest;
+        static byte[] _sessionBytes;
         static bool _initialLoadFailed;
 #if REVIT2024
         static readonly MetadataWorkerLoaderGate WorkerGate = new MetadataWorkerLoaderGate();
@@ -115,6 +116,7 @@ namespace VKiPT.Utilities.Loader
                 }
                 catch { _initialLoadFailed = true; throw; }
                 _session = _latest = initial;
+                _sessionBytes = bytes;
 #if REVIT2024
                 _workerBaseline = bytes;
 #endif
@@ -215,13 +217,15 @@ namespace VKiPT.Utilities.Loader
             }
         }
 
-        static Assembly Candidate(byte[] bytes, string hash, Version minimumExclusive = null)
+        static Assembly Candidate(byte[] bytes, string hash, Version minimumExclusive = null, bool simpleApproved = false)
         {
             if (!SessionCompatible())
             {
                 _notice = "Несовместимый контракт текущего сеанса. Требуется полная установка.";
                 return null;
             }
+if(!simpleApproved)
+            {
 #if REVIT2024
             try
             {
@@ -243,6 +247,7 @@ namespace VKiPT.Utilities.Loader
                 return null;
             }
 #endif
+            }
             if (CompatibleByHash.TryGetValue(hash, out var known))
             {
                 // Even the initial session assembly must satisfy the same contract on rollback.
@@ -284,6 +289,7 @@ namespace VKiPT.Utilities.Loader
 #if REVIT2024
             _workerBaseline = bytes;
 #endif
+            _sessionBytes = bytes;
             _hash = _seenHash = hash;
             ReloadedLastTime = true;
             _notice = "Совместимое обновление: инженерные команды используют новую сборку; фоновые службы не перезапускались.";
@@ -323,7 +329,12 @@ namespace VKiPT.Utilities.Loader
         public static string InstallQueuedCompatible(string staged,string expectedHash,string year)
             => Install(staged,expectedHash,year,true);
 
-        static string Install(string staged,string expectedHash,string year,bool queued)
+        public static string InstallQueuedSimpleCompatible(string staged,string expectedHash,string year,
+            string requestId,string channel,string packageHash,string versionText)
+            => Install(staged,expectedHash,year,true,requestId,channel,packageHash,versionText);
+
+        static string Install(string staged,string expectedHash,string year,bool queued,
+            string requestId=null,string channel=null,string packageHash=null,string versionText=null)
         {
             lock (Gate)
             {
@@ -334,9 +345,6 @@ namespace VKiPT.Utilities.Loader
                 string src = Path.Combine(staged, "VKiPT_Utilities");
                 string pd = Path.GetDirectoryName(CorePath);
                 string addin = Path.Combine(Path.GetDirectoryName(pd), "VKiPT_Utilities.addin");
-                // Worker closure changes are loader-side changes, never hot-installed.
-                try { MetadataWorkerPackage.RequireSameWorker(staged,Path.GetDirectoryName(pd),"WFAS_Tools",year); }
-                catch (InvalidDataException) { return null; }
                 // Legacy configs are no longer read or distributed. Never modify them here.
                 // Contract equality below still rejects incompatible loader/core changes.
                 if (!SameFile(Path.Combine(staged, "VKiPT_Utilities.addin"), addin) ||
@@ -344,8 +352,27 @@ namespace VKiPT.Utilities.Loader
                 byte[] bytes = ReadWithRetry(Path.Combine(src, CoreFileName));
                 string hash = Hash(bytes);
                 if (!string.Equals(hash, expectedHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Контрольная сумма ядра изменилась.");
+                bool simpleApproved=false;
+                if(queued&&!string.IsNullOrEmpty(requestId))
+                {
+                    Version requested;
+                    if(string.IsNullOrEmpty(channel)||string.IsNullOrEmpty(packageHash)||string.IsNullOrEmpty(versionText)||
+                        !Version.TryParse(versionText+".0",out requested)||requested.ToString(3)!=versionText||_sessionBytes==null)
+                        throw new InvalidDataException("Simple request context is incomplete.");
+                    string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VKiPT_Utilities","HotUpdate",year);
+                    var approval=SimpleApprovalStore.Read(root,requestId);
+                    byte[] loaderBytes=ReadWithRetry(typeof(CoreLoader).Assembly.Location);
+                    approval.Require("WFAS_Tools",year,channel,requestId,packageHash,"upgrade",
+                        _latest.GetName().Version,requested,loaderBytes,_sessionBytes,bytes);
+                    simpleApproved=true;
+                }
+                else
+                {
+                    try { MetadataWorkerPackage.RequireSameWorker(staged,Path.GetDirectoryName(pd),"WFAS_Tools",year); }
+                    catch (InvalidDataException) { return null; }
+                }
                 if (hash == _hash) return "Эта сборка ядра уже активна; перезапуск не требуется.";
-                var candidate = Candidate(bytes, hash, queued ? _latest.GetName().Version : null);
+                var candidate = Candidate(bytes, hash, queued ? _latest.GetName().Version : null, simpleApproved);
                 if (candidate == null) return null;
                 if(queued&&!HotUpdateRequest.Newer(candidate.GetName().Version,_latest.GetName().Version))
                     throw new InvalidDataException("Версия ядра не новее активной.");

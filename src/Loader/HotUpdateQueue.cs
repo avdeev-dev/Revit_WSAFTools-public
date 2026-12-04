@@ -89,7 +89,9 @@ namespace VKiPT.Utilities.Loader
                     var method=CoreLoader.Get().GetType("VKiPT.Utilities.PackageSafety",true)
                         .GetMethod("ProcessQueuedPackage",BindingFlags.Public|BindingFlags.Static);
                     if(method==null)throw new InvalidOperationException("Сеансовое ядро не поддерживает очередь обновлений.");
-                    var response=method.Invoke(null,new object[]{package,request.Hash,request.Version.ToString(3)}) as string[];
+                    var args=request.Channel==null?new object[]{package,request.Hash,request.Version.ToString(3)}:
+                        new object[]{package,request.Hash,request.Version.ToString(3),request.Id,request.Channel};
+                    var response=method.Invoke(null,args) as string[];
                     if(response==null||response.Length!=2||(response[0]!="activated"&&response[0]!="restart_required"))
                         throw new InvalidDataException("Неизвестный ответ ядра.");
                     result=response[0];detail=response[1];
