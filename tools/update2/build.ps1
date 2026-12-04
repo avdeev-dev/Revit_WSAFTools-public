@@ -23,7 +23,7 @@ $bootProject='src/Bootstrap/VKiPT.Utilities.Bootstrap.csproj'
 $bootDll="src/Bootstrap/bin/Release/$RevitVersion/VKiPT.Utilities.Bootstrap.dll"
 Build-Project $bootProject $v $lv
 $bootHash=(Get-FileHash $bootDll -Algorithm SHA256).Hash
-function Pack([string]$Version,[string]$LoaderVersion,[string]$Destination,[string]$StageName) {
+function Pack([string]$Version,[string]$LoaderVersion,[string]$Destination,[string]$StageName,[string]$Channel='Alpha') {
   $stage=Join-Path $root "$StageName-$RevitVersion"
   if(Test-Path $stage){throw 'Fresh stage required'}
   New-Item -ItemType Directory -Force "$stage/bootstrap","$stage/version" | Out-Null
@@ -39,10 +39,11 @@ function Pack([string]$Version,[string]$LoaderVersion,[string]$Destination,[stri
     Copy-Item $a.Path "$stage/$($a.Target)/"
   }
   Copy-Item tools/update2/VKiPT_Utilities.addin "$stage/VKiPT_Utilities.addin"
-  python tools/update2/update2_package.py --stage $stage --out $Destination --product WFAS_Tools --year $RevitVersion --version $Version --channel Alpha --commit $env:GITHUB_SHA --contract 1 --bootstrap bootstrap/VKiPT.Utilities.Bootstrap.dll --loader version/VKiPT.Utilities.dll --core version/VKiPT.Utilities.Core.dll --addin VKiPT_Utilities.addin
+  python tools/update2/update2_package.py --stage $stage --out $Destination --product WFAS_Tools --year $RevitVersion --version $Version --channel $Channel --commit $env:GITHUB_SHA --contract 1 --bootstrap bootstrap/VKiPT.Utilities.Bootstrap.dll --loader version/VKiPT.Utilities.dll --core version/VKiPT.Utilities.Core.dll --addin VKiPT_Utilities.addin
   if($LASTEXITCODE -ne 0){throw 'Package creation failed'}
 }
 Pack $v $lv $out 'initial'
+Pack $v $lv "$out/STABLE_CANDIDATE" 'stable' 'Stable'
 Build-Project $bootProject $next $next
 if((Get-FileHash $bootDll -Algorithm SHA256).Hash -ne $bootHash){throw 'Bootstrap changed for product-version-only build'}
 Pack $next $next "$out/TEST_PAIR_ONLY" 'next'
@@ -63,12 +64,16 @@ if($uiTf -eq 'net48'){& "$uiSmoke/UiSmoke.exe" | Tee-Object -FilePath "$out/UI_S
 else{dotnet "$uiSmoke/UiSmoke.dll" | Tee-Object -FilePath "$out/UI_SMOKE.txt"}
 if($LASTEXITCODE -ne 0){throw 'WPF smoke failed'}
 
-$stage=Join-Path $root "initial-$RevitVersion"
-$m="$out/MIGRATION_ALPHA_ONLY"
-New-Item -ItemType Directory -Force "$m/VKiPT_Utilities" | Out-Null
-Copy-Item "$stage/VKiPT_Utilities.addin" $m
-Copy-Item "$stage/bootstrap/VKiPT.Utilities.Bootstrap.dll" "$m/VKiPT_Utilities/"
 $stem="WFAS_Tools-v$v-Revit$RevitVersion"
-Copy-Item "$out/$stem.zip" "$m/VKiPT_Utilities/seed.zip"
-Copy-Item "$out/$stem-release.txt" "$m/VKiPT_Utilities/seed-release.txt"
-@("Version=$v; Loader=$lv; Revit=$RevitVersion; Commit=$env:GITHUB_SHA","CoreSource=edae04d3b8d60a676a792477e626f1316fcffe49","AlphaOnly=true","PublicReleaseApproved=false","Pairs 4.5.17–4.5.19 are TEST ONLY, not releases.","Revit startup and hot activation not tested.") | Set-Content "$out/BUILD_REPORT.txt" -Encoding ascii
+function Migration([string]$Channel,[string]$PackageDir,[string]$StageName,[string]$Destination) {
+  $stage=Join-Path $root "$StageName-$RevitVersion"
+  New-Item -ItemType Directory -Force "$Destination/VKiPT_Utilities" | Out-Null
+  Copy-Item "$stage/VKiPT_Utilities.addin" $Destination
+  Copy-Item "$stage/bootstrap/VKiPT.Utilities.Bootstrap.dll" "$Destination/VKiPT_Utilities/"
+  Copy-Item "$PackageDir/$stem.zip" "$Destination/VKiPT_Utilities/seed.zip"
+  Copy-Item "$PackageDir/$stem-release.txt" "$Destination/VKiPT_Utilities/seed-release.txt"
+  if($Channel -eq 'Alpha'){"Alpha" | Set-Content "$Destination/VKiPT_Utilities/seed-alpha.opt-in" -Encoding ascii}
+}
+Migration 'Stable' "$out/STABLE_CANDIDATE" 'stable' "$out/MIGRATION_STABLE_DEFAULT"
+Migration 'Alpha' $out 'initial' "$out/MIGRATION_ALPHA_OPT_IN"
+@("Version=$v; Loader=$lv; Revit=$RevitVersion; Commit=$env:GITHUB_SHA","CoreSource=7af4dc78a898dc0bcbaed5258b6197fb41cdc1da","DefaultChannel=Stable","PublicReleaseApproved=false","All packages are acceptance candidates, not releases. Pairs 4.5.17–4.5.19 are TEST ONLY.","Revit startup and hot activation not tested.") | Set-Content "$out/BUILD_REPORT.txt" -Encoding ascii
