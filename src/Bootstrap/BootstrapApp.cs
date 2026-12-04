@@ -15,11 +15,11 @@ using System.Runtime.Loader;
 #endif
 namespace VKiPT.Utilities.Bootstrap
 {
-    // Alpha-only integration; fixed manifest and immutable version directories.
+    // Stable-first distribution; explicit channel changes are restart-only.
     public sealed class BootstrapApp:IExternalApplication
     {
         const string Product="WFAS_Tools",ModeKey="VKiPT.Update2.Versioned",CheckKey="VKiPT.Update2.Check";
-        const Channel Allowed=Channel.Alpha;
+        Channel selectedChannel=Channel.Stable;
         static readonly PackageLayout Layout=new PackageLayout("bootstrap/VKiPT.Utilities.Bootstrap.dll",
             "version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","VKiPT_Utilities.addin");
         static BootstrapSession session; // keep pin through process exit, even after failure
@@ -32,13 +32,13 @@ namespace VKiPT.Utilities.Bootstrap
         IExternalApplication loader;
         bool started;
         int year;
-        string installed,manifest,bootstrapHash,approvals,statePath;
+        string installed,manifest,bootstrapHash,approvals,statePath,channelPath;
         VersionStore store;
         readonly CancellationTokenSource stop=new CancellationTokenSource();
         readonly object gate=new object();
         Timer releaseTimer;
         UpdateWindow window;
-        bool busy,canRollback;
+        bool busy,canRollback,canChangeChannel;
         ReleaseIdentity offered;
         string updateStatus="Проверка релизов выполняется автоматически.",storageStatus="Хранилище: измерение ещё не выполнено.",lastChecked="Последняя попытка: —";
         static void Ordinary(string path)
@@ -59,7 +59,7 @@ namespace VKiPT.Utilities.Bootstrap
         }
         void RequireTarget(ReleaseIdentity id)
         {
-            if(id.Product!=Product||id.RevitYear!=year||id.Channel!=Allowed||id.BootstrapHash!=bootstrapHash)
+            if(id.Product!=Product||id.RevitYear!=year||id.BootstrapHash!=bootstrapHash)
                 throw new InvalidDataException("Требуется другая версия Bootstrap, продукта, канала или Revit.");
         }
         string ApprovalPath(ReleaseIdentity id)=>Path.Combine(approvals,id.Key+".txt");
@@ -105,10 +105,14 @@ namespace VKiPT.Utilities.Bootstrap
                 if(File.Exists(statePath))return;
                 string zip=Path.Combine(installed,"seed.zip"),descriptor=Path.Combine(installed,"seed-release.txt");
                 var d=ReleaseDescriptor.Decode(Read(descriptor,4096));RequireTarget(d.Identity);
+                if(d.Identity.Channel==Channel.Alpha&&(!File.Exists(Path.Combine(installed,"seed-alpha.opt-in"))||
+                    System.Text.Encoding.ASCII.GetString(Read(Path.Combine(installed,"seed-alpha.opt-in"),64)).Trim()!="Alpha"))
+                    throw new InvalidDataException("Alpha требует явного выбора установочного комплекта.");
                 var package=PackageVerifier.Verify(Read(zip,PackageVerifier.MaxArchiveBytes),d.Identity,Layout);
                 RequireManifest(package.CopyFile(Layout.AddinPath));Record(d);tx.Initialize(package,true);
                 try{File.Delete(zip);}catch(IOException){}catch(UnauthorizedAccessException){}
                 try{File.Delete(descriptor);}catch(IOException){}catch(UnauthorizedAccessException){}
+                try{File.Delete(Path.Combine(installed,"seed-alpha.opt-in"));}catch(IOException){}catch(UnauthorizedAccessException){}
             }
         }
         static Assembly LoadExact(string path)
@@ -141,9 +145,14 @@ namespace VKiPT.Utilities.Bootstrap
                 string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WFAS","Update2");
                 store=new VersionStore(root,Product,year,Layout);
                 string productRoot=Path.Combine(root,Product,year.ToString(CultureInfo.InvariantCulture));
-                approvals=Path.Combine(productRoot,"Approved");statePath=Path.Combine(productRoot,"state.txt");
+                approvals=Path.Combine(productRoot,"Approved");statePath=Path.Combine(productRoot,"state.txt");channelPath=Path.Combine(productRoot,"channel.txt");
                 Initialize();
-                session=new BootstrapCoordinator(store,Allowed,bootstrapHash,Approved).Prepare();
+                Channel acceptedChannel;
+                using(var tx=store.Open()){
+                    acceptedChannel=tx.ReadState().Active.Channel;
+                    selectedChannel=ReadChannel(acceptedChannel);
+                }
+                session=new BootstrapCoordinator(store,acceptedChannel,bootstrapHash,Approved,true).Prepare();
                 AppDomain.CurrentDomain.SetData("VKiPT.Update2.ExpectedCoreHash",session.Selected.CoreHash);
                 AppDomain.CurrentDomain.SetData(ModeKey,true);
                 if(PackageVerifier.Sha256(Read(session.LoaderPath,PackageVerifier.MaxEntryBytes))!=session.Selected.LoaderHash)
@@ -188,15 +197,16 @@ namespace VKiPT.Utilities.Bootstrap
             string measured=(usage.MeasuredBytes/1048576.0).ToString("F2",CultureInfo.InvariantCulture)+" / 50 МиБ";
             string result=!usage.Complete?"Хранилище: измерено не менее "+measured+"; размер полностью не подтверждён.":
                 "Хранилище: "+measured+(usage.OverSoftLimit?"; лимит превышен, защищённые файлы сохранены.":".");
-            lock(gate){storageStatus=result;var state=tx.ReadState();canRollback=state.Previous!=null&&state.Pending==null&&state.Trial==null&&state.Active.Equals(runtimeIdentity);}
+            lock(gate){storageStatus=result;var state=tx.ReadState();canChangeChannel=state.Pending==null&&state.Trial==null&&state.Active.Equals(runtimeIdentity);
+                canRollback=state.Previous!=null&&canChangeChannel;}
             return result;
         }
         UpdateViewState Snapshot()
         {
             lock(gate){
-                return new UpdateViewState(Product,runtimeIdentity?.Version.ToString(3)??"—",Allowed.ToString(),
+                return new UpdateViewState(Product,runtimeIdentity?.Version.ToString(3)??"—",selectedChannel.ToString(),
                     offered?.Version.ToString(3)??"—",string.IsNullOrEmpty(idleNotice)?updateStatus:idleNotice,
-                    storageStatus,lastChecked,busy,!busy&&offered!=null&&Volatile.Read(ref rollbackRequested)==0,!busy&&canRollback&&Volatile.Read(ref rollbackRequested)==0);
+                    storageStatus,lastChecked,busy,!busy&&offered!=null&&Volatile.Read(ref rollbackRequested)==0,!busy&&canRollback&&Volatile.Read(ref rollbackRequested)==0,runtimeIdentity?.Channel.ToString(),canChangeChannel&&Volatile.Read(ref rollbackRequested)==0);
             }
         }
         void ShowUpdateWindow()
@@ -205,45 +215,81 @@ namespace VKiPT.Utilities.Bootstrap
             if(window!=null){window.Activate();return;}
             window=new UpdateWindow(Process.GetCurrentProcess().MainWindowHandle,Snapshot,()=>StartCheck(false),()=>StartCheck(true),()=>{
                 lock(gate){if(!canRollback||busy||Volatile.Read(ref rollbackRequested)!=0)return;canRollback=false;offered=null;idleNotice="";updateStatus=RequestRollback();}
-            });
+            },ChooseChannel);
             window.Closed+=(s,e)=>window=null;
             window.Show();
         }
+        Channel ReadChannel(Channel accepted)
+        {
+            if(!File.Exists(channelPath))return accepted; // explicit Alpha seed or existing accepted install
+            try{
+                string text=System.Text.Encoding.ASCII.GetString(Read(channelPath,64));
+                if(text=="Stable\n")return Channel.Stable;
+                if(text=="Alpha\n")return Channel.Alpha;
+            }catch(Exception ex){Trace.WriteLine(ex);}
+            return Channel.Stable;
+        }
+        void ChooseChannel(string value)
+        {
+            Channel channel;
+            if(value=="Stable")channel=Channel.Stable;else if(value=="Alpha")channel=Channel.Alpha;else return;
+            lock(gate){
+                if(busy||!canChangeChannel||selectedChannel==channel||Volatile.Read(ref rollbackRequested)!=0)return;
+                busy=true;
+            }
+            try{
+                using(var tx=store.Open()){
+                    var state=tx.ReadState();
+                    if(state.Pending!=null||state.Trial!=null||!state.Active.Equals(runtimeIdentity))throw new InvalidOperationException("Смена канала пока недоступна.");
+                    string temp=channelPath+"."+Guid.NewGuid().ToString("N")+".tmp";
+                    try{
+                        Ordinary(Path.GetDirectoryName(channelPath));
+                        using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                            byte[] bytes=System.Text.Encoding.ASCII.GetBytes(channel+"\n");f.Write(bytes,0,bytes.Length);f.Flush(true);
+                        }
+                        if(File.Exists(channelPath)){Ordinary(channelPath);File.Replace(temp,channelPath,null);}else File.Move(temp,channelPath);
+                    }finally{if(File.Exists(temp))File.Delete(temp);}
+                }
+                lock(gate){selectedChannel=channel;offered=null;idleNotice="";updateStatus="Выбран канал "+channel+".";busy=false;}
+                StartCheck(false);
+            }catch(Exception ex){lock(gate){busy=false;updateStatus="Не удалось сохранить канал.";}Trace.WriteLine(ex);}
+        }
         void StartCheck(bool install)
         {
-            ReleaseIdentity selected;
+            ReleaseIdentity selected;Channel channel;
             lock(gate){
                 if(stop.IsCancellationRequested||busy||Volatile.Read(ref rollbackRequested)!=0)return;
-                selected=install?offered:null;if(install&&selected==null)return;
+                selected=install?offered:null;if(install&&selected==null)return;channel=selectedChannel;
                 busy=true;offered=null;idleNotice="";
                 updateStatus=install?"Проверка и загрузка выбранной версии...":"Проверка релизов GitHub...";
             }
             _=Task.Run(async ()=>{
                 string message;
-                try{message=await CheckAndStage(selected,stop.Token).ConfigureAwait(false);}
+                try{message=await CheckAndStage(selected,channel,stop.Token).ConfigureAwait(false);}
                 catch(Exception ex){Trace.WriteLine(ex);message="Проверка не завершена.";}
                 lock(gate){updateStatus=message;busy=false;lastChecked="Последняя попытка: "+DateTime.Now.ToString("dd.MM.yyyy HH:mm",CultureInfo.InvariantCulture);}
             });
         }
-        async Task<string> CheckAndStage(ReleaseIdentity selected,CancellationToken token)
+        async Task<string> CheckAndStage(ReleaseIdentity selected,Channel channel,CancellationToken token)
         {
             try{
                 ReleaseIdentity baseline;
                 using(var tx=store.Open()){
                     var s=tx.ReadState();
-                    lock(gate)canRollback=s.Previous!=null&&s.Pending==null&&s.Trial==null&&s.Active.Equals(runtimeIdentity);
+                    lock(gate){canChangeChannel=s.Pending==null&&s.Trial==null&&s.Active.Equals(runtimeIdentity);canRollback=s.Previous!=null&&canChangeChannel;}
                     if(s.Trial!=null||!s.Active.Equals(runtimeIdentity))return "Дождитесь следующего запуска Revit.";
                     if(s.Pending!=null)return "Версия "+s.Pending.Version+(s.PendingKind==UpdateKind.Hot?" ожидает безопасной активации.":" подготовлена к следующему запуску.");
                     baseline=s.Active;
                 }
-                using(var client=new GitHubReleaseClient(Product,year,Allowed)){
-                    var offer=await client.CheckAsync(baseline,token).ConfigureAwait(false);
-                    if(offer==null){using(var tx=store.Open())return "Новых Alpha версий нет. "+CleanupAndStatus(tx);}
+                bool switching=baseline.Channel!=channel;
+                using(var client=new GitHubReleaseClient(Product,year,channel)){
+                    var offer=await (switching?client.CheckChannelSwitchAsync(baseline,token):client.CheckAsync(baseline,token)).ConfigureAwait(false);
+                    if(offer==null){using(var tx=store.Open())return "Подходящих релизов "+channel+" нет. "+CleanupAndStatus(tx);}
                     var id=offer.Descriptor.Identity;RequireTarget(id);
                     using(var tx=store.Open()){
                         var s=tx.ReadState();
                         if(!s.Active.Equals(baseline)||s.Pending!=null||s.Trial!=null)return "Состояние изменилось. Повторите проверку.";
-                        if(s.Previous!=null&&s.Previous.Version==id.Version)return "Эта версия уже была установлена и сохранена для ручного возврата. Автоматически повторно не устанавливается.";
+                        if(!switching&&s.Previous!=null&&s.Previous.Channel==id.Channel&&s.Previous.Version==id.Version)return "Эта версия уже была установлена и сохранена для ручного возврата. Автоматически повторно не устанавливается.";
                         if(s.BlockedKeys.Contains(id.Key,StringComparer.Ordinal))return "Эта сборка ранее отклонена. Ожидается исправленная версия.";
                     }
                     if(selected==null){lock(gate)offered=id;return "Доступна версия "+id.Version+". Для загрузки нажмите «Установить».";}
@@ -256,7 +302,7 @@ namespace VKiPT.Utilities.Bootstrap
                         if(!s.Active.Equals(baseline)||s.Pending!=null||s.Trial!=null)return "Состояние изменилось. Повторите проверку.";
                         bool hot=CanHot(baseline,id,package.CopyFile(Layout.CorePath),false);
                         token.ThrowIfCancellationRequested();
-                        Record(offer.Descriptor);stagedKind=tx.Stage(package,Allowed,true,hot).PendingKind;
+                        Record(offer.Descriptor);stagedKind=(switching?tx.StageChannelSwitch(package,true,true):tx.Stage(package,channel,true,hot)).PendingKind;
                         storageNotice=CleanupAndStatus(tx);
                     }
                     return "Версия "+id.Version+" подготовлена. "+(stagedKind==UpdateKind.Hot?"Ожидает безопасного момента.":"Статус активации — при следующей проверке.")+" "+storageNotice;
@@ -313,7 +359,7 @@ namespace VKiPT.Utilities.Bootstrap
                         }
                         return;
                     }
-                    if(!rollback)tx.BeginTrial(target,Allowed,true,true,false,true);
+                    if(!rollback)tx.BeginTrial(target,target.Channel,true,true,false,true);
                     // Never drop a pin after loading an assembly, even if
                     // activation fails or an older accepted version rotates out.
                     hotPins.Add(tx.Pin(target));
