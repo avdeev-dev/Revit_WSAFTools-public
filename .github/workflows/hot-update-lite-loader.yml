@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: avdeev-dev/Revit_WSAFCore-public
-          ref: 89a90bb8ec7d3dfadf7d7cc9770b5db43f44341c
+          ref: 17d209bb98a77483171e953cceebc562701fbb2e
           path: lite-evidence
           persist-credentials: false
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9

@@ -40,9 +40,16 @@ namespace WFAS.HotUpdate
             LiteEvidence result;
             try
             {
-                var reader = (LiteDomainReader)domain.CreateInstanceFromAndUnwrap(
-                    host.Location, typeof(LiteDomainReader).FullName);
-                result = reader.Read(copy);
+                // Use a framework delegate and domain data slots, avoiding a typed
+                // transparent proxy across LoadFrom/default assembly contexts.
+                domain.SetData("WFAS.Lite.Input", copy);
+                domain.DoCallBack(LiteDomainReader.ReadInDomain);
+                var fields = domain.GetData("WFAS.Lite.Output") as string[];
+                if (fields == null || fields.Length < 10) throw new InvalidDataException("Missing evidence.");
+                result = new LiteEvidence { Name=fields[0], Digest=fields[1], Identity=fields[2],
+                    Year=fields[3], Schema=fields[4], Product=fields[5], Revision=fields[6],
+                    PbContract=fields[7], ToolsContract=fields[8], Version=new Version(fields[9]),
+                    References=fields.Skip(10).ToArray() };
             }
             finally
             {
@@ -92,6 +99,16 @@ namespace WFAS.HotUpdate
     public sealed class LiteDomainReader : MarshalByRefObject
     {
         public override object InitializeLifetimeService() { return null; }
+
+        public static void ReadInDomain()
+        {
+            var domain = AppDomain.CurrentDomain;
+            var input = domain.GetData("WFAS.Lite.Input") as byte[];
+            var e = new LiteDomainReader().Read(input);
+            domain.SetData("WFAS.Lite.Output", new[] { e.Name,e.Digest,e.Identity,e.Year,e.Schema,
+                e.Product,e.Revision,e.PbContract,e.ToolsContract,e.Version.ToString() }
+                .Concat(e.References).ToArray());
+        }
 
         public LiteEvidence Read(byte[] bytes)
         {
