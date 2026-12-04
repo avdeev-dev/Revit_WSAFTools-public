@@ -54,6 +54,18 @@ static class Program
         Check(tx.ReadState().Active.Equals(a.Identity),"local rollback state");
       }
       using(var restored=coordinator.Prepare())Check(restored.Selected.Equals(a.Identity),"next startup after rollback selects original");
+      using(var tx=store.Open()){
+        string activeCore=tx.VerifiedFile(a.Identity,Layout.CorePath);
+        File.WriteAllBytes(activeCore,new byte[]{1,2,3});
+      }
+      using(var recovery=coordinator.Prepare()){
+        Check(recovery.Mode==StartupMode.Recovered&&recovery.Selected.Equals(b.Identity),"corrupt real active core restores verified previous");
+        recovery.ConfirmInitialized(b.Identity);
+      }
+      using(var tx=store.Open()){
+        var state=tx.ReadState();
+        Check(state.Active.Equals(b.Identity)&&state.Previous==null&&state.BlockedKeys.Contains(a.Identity.Key),"corrupt real version quarantined");
+      }
       Check(!Directory.GetFiles(root,"*.zip",SearchOption.AllDirectories).Any(),"no archive retained");
       Console.WriteLine("PASS "+count+" actual product package/storage/selection assertions; no Revit assembly execution.");
       return 0;

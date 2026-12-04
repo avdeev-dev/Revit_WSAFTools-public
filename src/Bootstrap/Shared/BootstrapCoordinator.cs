@@ -34,9 +34,21 @@ namespace WFAS.Update
             using(var tx=store.Open()){
                 var state=tx.ReadState();
                 var active=state.Active;
-                string activeLoader=tx.VerifiedLoader(active);
-                if(!Approved(active,activeLoader))throw new InvalidDataException("Accepted startup version not approved");
+                string activeLoader=null;
                 StartupMode mode=StartupMode.Accepted;
+                try{
+                    activeLoader=tx.VerifiedLoader(active);
+                }catch(Exception ex) when(ex is InvalidDataException||ex is FileNotFoundException||ex is DirectoryNotFoundException||ex is BadImageFormatException){
+                    // Do not treat temporary access/sharing failures as corruption.
+                    // Never guess a version from directory names or switch channels.
+                    if(state.Trial!=null||state.Pending!=null||state.Previous==null)throw;
+                    var previous=state.Previous;
+                    string previousLoader=tx.VerifiedLoader(previous);
+                    if(!Approved(previous,previousLoader))throw new InvalidDataException("Recovery version not approved");
+                    state=tx.RecoverInvalidActive(previous);
+                    active=state.Active;activeLoader=previousLoader;mode=StartupMode.Recovered;
+                }
+                if(!Approved(active,activeLoader))throw new InvalidDataException("Accepted startup version not approved");
                 if(state.Trial!=null){
                     // Prepare and the future hot adapter must pin the trial
                     // under the store transaction before running any code.

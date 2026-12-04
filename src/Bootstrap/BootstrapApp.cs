@@ -82,7 +82,10 @@ namespace VKiPT.Utilities.Bootstrap
         bool Approved(ReleaseIdentity id,string path)
         {
             RequireTarget(id);
-            if(!ReleaseDescriptor.Decode(Read(ApprovalPath(id),4096)).Identity.Equals(id))return false;
+            ReleaseDescriptor approval;
+            try{approval=ReleaseDescriptor.Decode(Read(ApprovalPath(id),4096));}
+            catch(ArgumentException ex){throw new InvalidDataException("Повреждена запись подтверждения.",ex);}
+            if(!approval.Identity.Equals(id))return false;
             string root=Path.GetDirectoryName(Path.GetDirectoryName(path));
             RequireManifest(Read(Path.Combine(root,Layout.AddinPath),65536));
             try{

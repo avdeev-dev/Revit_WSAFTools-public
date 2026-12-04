@@ -154,6 +154,15 @@ namespace WFAS.Update
                 throw new InvalidOperationException("Rollback not eligible");
             return new VersionState(Previous,Active,blockedKeys:BlockedKeys);
         }
+        // Recovery after a definite on-disk failure of an accepted version.
+        // Caller verifies the exact previous files/approval and holds exclusive
+        // ownership of the failed version. Never retain bad bytes as rollback.
+        internal VersionState RecoverInvalidActive(ReleaseIdentity exactPrevious)
+        {
+            if(Trial!=null||Pending!=null||Previous==null||!Previous.Equals(exactPrevious))
+                throw new InvalidOperationException("No safe accepted recovery target");
+            return new VersionState(Previous,blockedKeys:BlockedKeys.Concat(new[]{Active.Key}));
+        }
         public IEnumerable<string> ProtectedKeys()
         {
             return new[]{Active,Previous,Pending,Trial}.Where(x=>x!=null).Select(x=>x.Key);

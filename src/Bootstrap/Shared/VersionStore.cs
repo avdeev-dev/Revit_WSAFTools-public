@@ -270,6 +270,14 @@ namespace WFAS.Update
                 catch(IOException){return false;}
                 using(pin){Save(current.RecoverInterruptedTrial(),false);return true;}
             }
+            internal VersionState RecoverInvalidActive(ReleaseIdentity exactPrevious)
+            {
+                var current=ReadState();
+                var next=current.RecoverInvalidActive(exactPrevious);
+                using(var pin=Lock(s.PinPath(current.Active.Key),FileShare.None)){
+                    Save(next,false);return next;
+                }
+            }
             public string VerifiedLoader(ReleaseIdentity id)=>VerifiedFile(id,s.layout.LoaderPath);
             public VersionState Rollback(ReleaseIdentity exact,bool approved,bool atNextStart,bool safeHot)
             {
