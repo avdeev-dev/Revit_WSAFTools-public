@@ -332,6 +332,7 @@ namespace VKiPT.Utilities.Loader
             _tasksApp = app;
             app.Idling += StartTasksOnce;
             if(!Update2Boundary.Active) app.Idling += HotUpdateQueue.OnIdle;
+            else { Update2Boundary.Register(); app.Idling += Update2Boundary.OnIdle; }
             app.Idling += PipeGapPreview.OnIdle;
             app.ViewActivated += PipeGapPreview.ViewActivated;
             app.ControlledApplication.DocumentChanged += PipeGapPreview.DocumentChanged;
@@ -363,6 +364,8 @@ namespace VKiPT.Utilities.Loader
         public Result OnShutdown(UIControlledApplication app)
         {
             app.Idling -= HotUpdateQueue.OnIdle;
+            app.Idling -= Update2Boundary.OnIdle;
+            Update2Boundary.Unregister();
             app.Idling -= PipeGapPreview.OnIdle;
             app.ViewActivated -= PipeGapPreview.ViewActivated;
             app.ControlledApplication.DocumentChanged -= PipeGapPreview.DocumentChanged;

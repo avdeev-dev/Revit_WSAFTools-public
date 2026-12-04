@@ -3,8 +3,8 @@ $ErrorActionPreference='Stop'
 Set-Location (Join-Path $PSScriptRoot '../..')
 $v=(Get-Content VERSION.txt -Raw).Trim()
 $lv=(Get-Content src/Loader/VERSION.txt -Raw).Trim()
-if($v -ne '4.5.15' -or $lv -ne $v){throw 'This acceptance fixture is pinned to 4.5.15'}
-$next='4.5.16'
+if($v -ne '4.5.16' -or $lv -ne $v){throw 'This acceptance fixture is pinned to 4.5.16'}
+$next='4.5.17'
 $root=Join-Path (Get-Location) 'update2-output'
 $out=Join-Path $root "Revit$RevitVersion"
 if(Test-Path $out){throw 'Fresh output required'}
@@ -55,4 +55,4 @@ Copy-Item "$stage/bootstrap/VKiPT.Utilities.Bootstrap.dll" "$m/VKiPT_Utilities/"
 $stem="WFAS_Tools-v$v-Revit$RevitVersion"
 Copy-Item "$out/$stem.zip" "$m/VKiPT_Utilities/seed.zip"
 Copy-Item "$out/$stem-release.txt" "$m/VKiPT_Utilities/seed-release.txt"
-@("Version=$v; Loader=$lv; Revit=$RevitVersion; Commit=$env:GITHUB_SHA","CoreSource=edfa653a1e2eee9232b08209a52caf6188aa581b","AlphaOnly=true","PublicReleaseApproved=false","Pair 4.5.16 is TEST ONLY, not a release.","Revit startup and hot activation not tested.") | Set-Content "$out/BUILD_REPORT.txt" -Encoding ascii
+@("Version=$v; Loader=$lv; Revit=$RevitVersion; Commit=$env:GITHUB_SHA","CoreSource=edfa653a1e2eee9232b08209a52caf6188aa581b","AlphaOnly=true","PublicReleaseApproved=false","Pair 4.5.17 is TEST ONLY, not a release.","Revit startup and hot activation not tested.") | Set-Content "$out/BUILD_REPORT.txt" -Encoding ascii

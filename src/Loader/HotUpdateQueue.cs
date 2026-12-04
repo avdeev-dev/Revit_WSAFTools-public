@@ -37,6 +37,7 @@ namespace VKiPT.Utilities.Loader
         {
             if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("Недопустимая ссылка в очереди обновлений.");
         }
+        internal static bool SafeVersionedIdle(UIApplication ui)=>Volatile.Read(ref _commands)==0&&SingleRevit()&&!ui.Application.Documents.Cast<Document>().Any(d=>d.IsModifiable);
         static bool SingleRevit()
         {
             var processes=Process.GetProcessesByName("Revit");

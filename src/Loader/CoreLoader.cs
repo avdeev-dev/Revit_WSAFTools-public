@@ -282,6 +282,53 @@ namespace VKiPT.Utilities.Loader
             }
         }
 
+        // Versioned route never replaces the session's core file. Metadata
+        // inspection is safe off the Revit thread; actual activation is idle-only.
+        internal static bool VersionedCanHot(byte[] bytes,string activeHash,string targetVersion,bool rollback)
+        {
+            lock(Gate){
+#if REVIT2024
+                // Do not use the old Worker or unisolated PE dependencies.
+                return false;
+#else
+                if(!Update2Boundary.Active||_latest==null||_sessionBytes==null||
+                    !string.Equals(_hash,activeHash,StringComparison.OrdinalIgnoreCase)||!SessionCompatible())
+                    return false;
+                try{
+                    var v=Version.Parse(targetVersion+".0");
+                    if(rollback?v>=_latest.GetName().Version:v<=_latest.GetName().Version)return false;
+                    var baseline=HotContractPeGate.InspectCore(_sessionBytes,"WFAS_Tools",LoaderYear,Contract(typeof(CoreLoader).Assembly),null,null);
+                    if(baseline.Version!=_latest.GetName().Version||
+                        !string.Equals(baseline.Digest,_hash,StringComparison.OrdinalIgnoreCase))return false;
+                    var candidate=HotContractPeGate.InspectCore(bytes,"WFAS_Tools",LoaderYear,Contract(typeof(CoreLoader).Assembly),baseline,rollback?null:baseline.Version);
+                    return candidate.Version==v;
+                }catch(Exception ex){_notice="Update 2.0: "+ex.Message;return false;}
+#endif
+            }
+        }
+        // Persist acceptance before publishing the prepared command assembly.
+        // If candidate construction or persistence fails, _latest is unchanged.
+        // The caller keeps its version pin even when construction fails.
+        internal static bool VersionedActivate(byte[] bytes,string activeHash,string targetVersion,bool rollback,Action persist)
+        {
+            lock(Gate){
+                if(persist==null||!VersionedCanHot(bytes,activeHash,targetVersion,rollback))return false;
+                string hash=Hash(bytes);
+                var candidate=Candidate(bytes,hash,rollback?null:_latest.GetName().Version,true);
+                if(candidate==null||candidate.GetName().Version!=Version.Parse(targetVersion+".0")||!Compatible(candidate))return false;
+                string version=VersionOf(candidate);
+                persist();
+                _latest=candidate;_sessionBytes=bytes;_hash=_seenHash=hash;
+#if REVIT2024
+                _workerBaseline=bytes;
+#endif
+                ReloadedLastTime=true;
+                _notice="Update 2.0: инженерные команды используют "+version+"; сеансовые службы не перезапущены.";
+                try{AppDomain.CurrentDomain.SetData(VersionKey,version);}catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex);}
+                return true;
+            }
+        }
+
         static void Activate(Assembly candidate, string hash, byte[] bytes)
         {
             if (!Compatible(candidate)) throw new InvalidOperationException("Несовместимый контракт активации.");

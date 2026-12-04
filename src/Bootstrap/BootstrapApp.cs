@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -21,6 +22,12 @@ namespace VKiPT.Utilities.Bootstrap
         static readonly PackageLayout Layout=new PackageLayout("bootstrap/VKiPT.Utilities.Bootstrap.dll",
             "version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","VKiPT_Utilities.addin");
         static BootstrapSession session; // keep pin through process exit, even after failure
+        static readonly List<IDisposable> hotPins=new List<IDisposable>();
+        ReleaseIdentity runtimeIdentity;
+        Func<byte[],string,string,bool,bool> canHot;
+        Func<byte[],string,string,bool,Action,bool> activate;
+        int rollbackRequested;
+        string idleNotice="";
         IExternalApplication loader;
         bool started;
         int year;
@@ -78,9 +85,11 @@ namespace VKiPT.Utilities.Bootstrap
             if(!ReleaseDescriptor.Decode(Read(ApprovalPath(id),4096)).Identity.Equals(id))return false;
             string root=Path.GetDirectoryName(Path.GetDirectoryName(path));
             RequireManifest(Read(Path.Combine(root,Layout.AddinPath),65536));
-            var l=AssemblyName.GetAssemblyName(path);
-            var c=AssemblyName.GetAssemblyName(Path.Combine(root,Layout.CorePath.Replace('/',Path.DirectorySeparatorChar)));
-            return l.Name=="VKiPT.Utilities"&&c.Name=="VKiPT.Utilities.Core"&&c.Version==new Version(id.Version.Major,id.Version.Minor,id.Version.Build,0);
+            try{
+                var l=AssemblyName.GetAssemblyName(path);
+                var c=AssemblyName.GetAssemblyName(Path.Combine(root,Layout.CorePath.Replace('/',Path.DirectorySeparatorChar)));
+                return l.Name=="VKiPT.Utilities"&&c.Name=="VKiPT.Utilities.Core"&&c.Version==new Version(id.Version.Major,id.Version.Minor,id.Version.Build,0);
+            }catch(BadImageFormatException){return false;}
         }
         void Initialize()
         {
@@ -139,6 +148,11 @@ namespace VKiPT.Utilities.Bootstrap
                     throw new InvalidDataException("Не подтверждено выбранное ядро.");
                 if(loader.OnStartup(app)!=Result.Succeeded)throw new InvalidOperationException("Ошибка инициализации загрузчика.");
                 started=true;session.ConfirmInitialized(session.Selected);
+                runtimeIdentity=session.Selected;
+                canHot=AppDomain.CurrentDomain.GetData("VKiPT.Update2.CanHot") as Func<byte[],string,string,bool,bool>;
+                activate=AppDomain.CurrentDomain.GetData("VKiPT.Update2.Activate") as Func<byte[],string,string,bool,Action,bool>;
+                AppDomain.CurrentDomain.SetData("VKiPT.Update2.Idle",(Action)OnSafeIdle);
+                AppDomain.CurrentDomain.SetData("VKiPT.Update2.Rollback",(Func<string>)RequestRollback);
                 AppDomain.CurrentDomain.SetData(CheckKey,(Func<string>)CheckOrStatus);
                 try{using(var tx=store.Open())tx.Cleanup();}catch(Exception ex){Trace.WriteLine("WFAS cleanup: "+ex.Message);}
                 return Result.Succeeded;
@@ -156,6 +170,7 @@ namespace VKiPT.Utilities.Bootstrap
                     if(!update.IsCompleted)return "Проверка и скачивание выполняются. Повторное нажатие покажет состояние.";
                     string result=update.GetAwaiter().GetResult();update=null;return result;
                 }
+                if(!string.IsNullOrEmpty(idleNotice)){var notice=idleNotice;idleNotice="";return notice;}
                 update=Task.Run(()=>CheckAndStage(stop.Token));
                 return "Проверка Alpha начата. Повторное нажатие покажет результат.";
             }
@@ -166,8 +181,8 @@ namespace VKiPT.Utilities.Bootstrap
                 ReleaseIdentity baseline;
                 using(var tx=store.Open()){
                     var s=tx.ReadState();
-                    if(s.Trial!=null||!s.Active.Equals(session.Selected))return "Дождитесь следующего запуска Revit.";
-                    if(s.Pending!=null)return "Версия "+s.Pending.Version+" подготовлена к следующему запуску.";
+                    if(s.Trial!=null||!s.Active.Equals(runtimeIdentity))return "Дождитесь следующего запуска Revit.";
+                    if(s.Pending!=null)return "Версия "+s.Pending.Version+(s.PendingKind==UpdateKind.Hot?" ожидает безопасной активации.":" подготовлена к следующему запуску.");
                     baseline=s.Active;
                 }
                 using(var client=new GitHubReleaseClient(Product,year,Allowed)){
@@ -179,17 +194,85 @@ namespace VKiPT.Utilities.Bootstrap
                     using(var tx=store.Open()){
                         var s=tx.ReadState();
                         if(!s.Active.Equals(baseline)||s.Pending!=null||s.Trial!=null)return "Состояние изменилось. Повторите проверку.";
-                        Record(offer.Descriptor);tx.Stage(package,Allowed,true,false);
+                        bool hot=CanHot(baseline,id,package.CopyFile(Layout.CorePath),false);
+                        Record(offer.Descriptor);tx.Stage(package,Allowed,true,hot);
                         try{tx.Cleanup();}catch(Exception ex){Trace.WriteLine("WFAS cleanup: "+ex.Message);}
                     }
-                    return "Версия "+id.Version+" скачана и проверена. Активируется при следующем запуске Revit.";
+                    using(var tx=store.Open()){
+                        var s=tx.ReadState();
+                        if(s.Active.Equals(id))return "Версия "+id.Version+" активирована.";
+                        return "Версия "+id.Version+" скачана и проверена. "+(s.PendingKind==UpdateKind.Hot?"Ожидает безопасной активации.":"Активируется при следующем запуске Revit.");
+                    }
                 }
             }catch(OperationCanceledException){return "Проверка отменена.";}
             catch(Exception ex){Trace.WriteLine("WFAS Update2: "+ex);return "Обновление не подготовлено: "+ex.Message;}
         }
+        bool CanHot(ReleaseIdentity baseline,ReleaseIdentity target,byte[] bytes,bool rollback)
+        {
+            if(year==2024||canHot==null||activate==null||!baseline.Equals(runtimeIdentity)||
+                baseline.LoaderHash!=target.LoaderHash||baseline.DependencyHash!=target.DependencyHash||
+                baseline.BootstrapHash!=target.BootstrapHash||baseline.Contract!=target.Contract||
+                baseline.Channel!=target.Channel||baseline.CoreHash==target.CoreHash||
+                PackageVerifier.Sha256(bytes)!=target.CoreHash)return false;
+            if(PackageVerifier.Sha256(Read(session.LoaderPath,PackageVerifier.MaxEntryBytes))!=baseline.LoaderHash)return false;
+            return canHot(bytes,baseline.CoreHash,target.Version.ToString(3),rollback);
+        }
+        string RequestRollback()
+        {
+            if(stop.IsCancellationRequested)return "Revit завершает работу.";
+            Interlocked.Exchange(ref rollbackRequested,1);
+            return "Откат запрошен. Будет обработан в безопасный момент; состояние доступно через «Обновить».";
+        }
+        void OnSafeIdle()
+        {
+            if(stop.IsCancellationRequested)return;
+            try{
+                using(var tx=store.Open()){
+                    var s=tx.ReadState();
+                    if(s.Trial!=null||!s.Active.Equals(runtimeIdentity))return;
+                    bool rollback=Volatile.Read(ref rollbackRequested)!=0;
+                    if(rollback){
+                        Interlocked.Exchange(ref rollbackRequested,0);
+                        if(s.Pending!=null||s.Previous==null){idleNotice="Откат недоступен: есть ожидающее обновление или нет резервной версии.";return;}
+                    }else if(s.Pending==null||s.PendingKind!=UpdateKind.Hot)return;
+                    var target=rollback?s.Previous:s.Pending;
+                    if(!Approved(target,tx.VerifiedLoader(target)))throw new InvalidDataException("Версия не подтверждена.");
+                    byte[] bytes=Read(tx.VerifiedFile(target,Layout.CorePath),PackageVerifier.MaxEntryBytes);
+                    if(!CanHot(s.Active,target,bytes,rollback)){
+                        if(rollback){
+                            // Select an already accepted previous version for the
+                            // next startup. Existing process stays on its pin.
+                            tx.Rollback(target,true,true,false);
+                            idleNotice="Откат подготовлен. Будет применён при следующем запуске Revit.";
+                        }else{
+                            idleNotice="Горячая проверка не пройдена. Версия ожидает следующего запуска.";
+                        }
+                        return;
+                    }
+                    if(!rollback)tx.BeginTrial(target,Allowed,true,true,false,true);
+                    // Never drop a pin after loading an assembly, even if
+                    // activation fails or an older accepted version rotates out.
+                    hotPins.Add(tx.Pin(target));
+                    bool ok=activate(bytes,s.Active.CoreHash,target.Version.ToString(3),rollback,()=>{
+                        if(rollback)tx.Rollback(target,true,false,true);
+                        else tx.Confirm(target);
+                    });
+                    if(!ok){
+                        idleNotice="Горячая активация не завершена. Текущая сборка сохранена; требуется перезапуск.";
+                        return;
+                    }
+                    runtimeIdentity=target;
+                    idleNotice=(rollback?"Выполнен горячий откат: ":"Горячее обновление: ")+target.Version+". Инженерные команды обновлены; фоновые службы сохранены.";
+                    try{tx.Cleanup();}catch(Exception ex){Trace.WriteLine("WFAS cleanup: "+ex.Message);}
+                }
+            }catch(IOException){/* competing store lease; retry on idle */}
+            catch(Exception ex){idleNotice="Update 2.0: "+ex.Message;Trace.WriteLine(ex);}
+        }
         public Result OnShutdown(UIControlledApplication app)
         {
             stop.Cancel();AppDomain.CurrentDomain.SetData(CheckKey,null);
+            AppDomain.CurrentDomain.SetData("VKiPT.Update2.Idle",null);
+            AppDomain.CurrentDomain.SetData("VKiPT.Update2.Rollback",null);
             return started&&loader!=null?loader.OnShutdown(app):Result.Succeeded;
         }
     }
