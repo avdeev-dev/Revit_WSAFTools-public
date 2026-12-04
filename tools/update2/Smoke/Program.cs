@@ -1,0 +1,61 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using WFAS.Update;
+static class Program
+{
+ static int count;
+ static void Check(bool ok,string name){if(!ok)throw new Exception(name);count++;Console.WriteLine("PASS "+name);}
+ static readonly PackageLayout Layout=new PackageLayout("bootstrap/VKiPT.Utilities.Bootstrap.dll","version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","VKiPT_Utilities.addin");
+ static VerifiedPackage Read(string folder,int year,Version v)
+ {
+    string stem=ReleaseDescriptor.AssetStem("WFAS_Tools",year,v);
+    var descriptor=ReleaseDescriptor.Decode(File.ReadAllBytes(Path.Combine(folder,stem+"-release.txt")));
+    var id=descriptor.Identity;
+    Check(id.Product=="WFAS_Tools"&&id.RevitYear==year&&id.Channel==Channel.Alpha&&id.Version==v,"descriptor target "+v);
+    var package=PackageVerifier.Verify(File.ReadAllBytes(Path.Combine(folder,stem+".zip")),id,Layout);
+    Check(package.Paths.Count==4,"EXE-free allowlist "+v);
+    return package;
+ }
+ static int Main(string[] args)
+ {
+    int year=int.Parse(args[1]);var v=Version.Parse(args[2]);var nextVersion=Version.Parse(args[3]);
+    var a=Read(args[0],year,v);var b=Read(Path.Combine(args[0],"TEST_PAIR_ONLY"),year,nextVersion);
+    Check(a.Identity.BootstrapHash==b.Identity.BootstrapHash,"unchanged Bootstrap");
+    Check(a.Identity.LoaderHash!=b.Identity.LoaderHash,"changed real Loader");
+    Check(UpdatePolicy.Evaluate(a.Identity,b.Identity,Channel.Alpha,true,true)==UpdateKind.NextStart,"full update classification");
+    string root=Path.Combine(Path.GetTempPath(),"wfas-real-"+Guid.NewGuid().ToString("N"));
+    try{
+      var store=new VersionStore(root,a.Identity.Product,year,Layout);
+      using(var tx=store.Open())tx.Initialize(a,true);
+      var coordinator=new BootstrapCoordinator(store,Channel.Alpha,a.Identity.BootstrapHash,(i,p)=>
+          (i.Equals(a.Identity)||i.Equals(b.Identity))&&AssemblyName.GetAssemblyName(p).Name=="VKiPT.Utilities");
+      using(var start=coordinator.Prepare()){
+        Check(start.Mode==StartupMode.Accepted&&start.Selected.Equals(a.Identity),"initial real Loader selection");
+        using(var tx=store.Open()){
+          var c=AssemblyName.GetAssemblyName(tx.VerifiedFile(a.Identity,Layout.CorePath));
+          Check(c.Name=="VKiPT.Utilities.Core"&&c.Version==new Version(v.Major,v.Minor,v.Build,0),"initial real Core identity");
+          tx.Stage(b,Channel.Alpha,true,false);
+          Check(tx.ReadState().Active.Equals(a.Identity)&&tx.ReadState().Pending.Equals(b.Identity),"full update staged without replacing active files");
+        }
+        start.ConfirmInitialized(a.Identity);
+        using(var trial=coordinator.Prepare()){
+          Check(trial.Mode==StartupMode.Trial&&trial.Selected.Equals(b.Identity),"next startup selects actual newer Loader");
+          Check(AssemblyName.GetAssemblyName(trial.LoaderPath).Version==new Version(nextVersion.Major,nextVersion.Minor,nextVersion.Build,0),"new real Loader version");
+          trial.ConfirmInitialized(b.Identity);
+        }
+      }
+      using(var tx=store.Open()){
+        Check(tx.ReadState().Active.Equals(b.Identity)&&tx.ReadState().Previous.Equals(a.Identity),"promotion and previous retained");
+        Check(tx.Cleanup().Count==0,"cleanup preserves two accepted versions");
+        tx.Rollback(a.Identity,true,true,false);
+        Check(tx.ReadState().Active.Equals(a.Identity),"local rollback state");
+      }
+      using(var restored=coordinator.Prepare())Check(restored.Selected.Equals(a.Identity),"next startup after rollback selects original");
+      Check(!Directory.GetFiles(root,"*.zip",SearchOption.AllDirectories).Any(),"no archive retained");
+      Console.WriteLine("PASS "+count+" actual product package/storage/selection assertions; no Revit assembly execution.");
+      return 0;
+    }finally{if(Directory.Exists(root))Directory.Delete(root,true);}
+ }
+}
