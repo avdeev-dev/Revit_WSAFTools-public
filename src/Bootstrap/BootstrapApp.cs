@@ -162,7 +162,7 @@ namespace VKiPT.Utilities.Bootstrap
                 AppDomain.CurrentDomain.SetData(CheckKey,(Func<string>)CheckOrStatus);
                 if(canHot==null||activate==null)throw new InvalidOperationException("Не зарегистрирован контракт обновления загрузчика.");
                 session.ConfirmInitialized(session.Selected);
-                try{using(var tx=store.Open())tx.Cleanup();}catch(Exception ex){Trace.WriteLine("WFAS cleanup: "+ex.Message);}
+                try{using(var tx=store.Open())Trace.WriteLine(CleanupAndStatus(tx));}catch(Exception ex){Trace.WriteLine("WFAS cleanup: "+ex.Message);}
                 return Result.Succeeded;
             }catch(Exception ex){
                 try{if(session!=null&&!session.Confirmed&&!session.Failed)session.ReportFailure();}catch{}
@@ -173,6 +173,14 @@ namespace VKiPT.Utilities.Bootstrap
                 Trace.WriteLine("WFAS startup failed: "+ex);
                 return Result.Failed;
             }
+        }
+        string CleanupAndStatus(VersionStore.Transaction tx)
+        {
+            try{tx.Cleanup();}catch(Exception ex){Trace.WriteLine("WFAS cleanup: "+ex.Message);}
+            var usage=tx.MeasureStorage();
+            string measured=(usage.MeasuredBytes/1048576.0).ToString("F2",CultureInfo.InvariantCulture)+" / 50 МиБ";
+            if(!usage.Complete)return "Хранилище: измерено не менее "+measured+"; размер полностью не подтверждён.";
+            return "Хранилище: "+measured+(usage.OverSoftLimit?"; лимит превышен, защищённые файлы сохранены.":".");
         }
         string CheckOrStatus()
         {
@@ -199,7 +207,7 @@ namespace VKiPT.Utilities.Bootstrap
                 }
                 using(var client=new GitHubReleaseClient(Product,year,Allowed)){
                     var offer=await client.CheckAsync(baseline,token).ConfigureAwait(false);
-                    if(offer==null)return "Новых Alpha версий нет.";
+                    if(offer==null){using(var tx=store.Open())return "Новых Alpha версий нет. "+CleanupAndStatus(tx);}
                     var id=offer.Descriptor.Identity;RequireTarget(id);
                     using(var tx=store.Open()){
                         var s=tx.ReadState();
@@ -209,16 +217,16 @@ namespace VKiPT.Utilities.Bootstrap
                     }
                     var package=await client.DownloadAsync(offer,Layout,token).ConfigureAwait(false);
                     RequireManifest(package.CopyFile(Layout.AddinPath));token.ThrowIfCancellationRequested();
-                    UpdateKind stagedKind;
+                    UpdateKind stagedKind; string storageNotice;
                     using(var tx=store.Open()){
                         var s=tx.ReadState();
                         if(!s.Active.Equals(baseline)||s.Pending!=null||s.Trial!=null)return "Состояние изменилось. Повторите проверку.";
                         bool hot=CanHot(baseline,id,package.CopyFile(Layout.CorePath),false);
                         token.ThrowIfCancellationRequested();
                         Record(offer.Descriptor);stagedKind=tx.Stage(package,Allowed,true,hot).PendingKind;
-                        try{tx.Cleanup();}catch(Exception ex){Trace.WriteLine("WFAS cleanup: "+ex.Message);}
+                        storageNotice=CleanupAndStatus(tx);
                     }
-                    return "Версия "+id.Version+" подготовлена. "+(stagedKind==UpdateKind.Hot?"Ожидает безопасного момента.":"Статус активации — при следующей проверке.");
+                    return "Версия "+id.Version+" подготовлена. "+(stagedKind==UpdateKind.Hot?"Ожидает безопасного момента.":"Статус активации — при следующей проверке.")+" "+storageNotice;
                 }
             }catch(OperationCanceledException){return "Проверка отменена.";}
             catch(Exception ex){Trace.WriteLine("WFAS Update2: "+ex);return "Обновление не подготовлено: "+ex.Message;}
@@ -286,7 +294,7 @@ namespace VKiPT.Utilities.Bootstrap
                     }
                     runtimeIdentity=target;
                     idleNotice=(rollback?"Выполнен горячий откат: ":"Горячее обновление: ")+target.Version+". Инженерные команды обновлены; фоновые службы сохранены.";
-                    try{tx.Cleanup();}catch(Exception ex){Trace.WriteLine("WFAS cleanup: "+ex.Message);}
+                    idleNotice+=" "+CleanupAndStatus(tx);
                 }
             }catch(IOException ex){idleNotice="Update 2.0: "+ex.Message;Trace.WriteLine(ex);}
             catch(Exception ex){idleNotice="Update 2.0: "+ex.Message;Trace.WriteLine(ex);}
