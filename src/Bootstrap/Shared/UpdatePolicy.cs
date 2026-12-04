@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 namespace WFAS.Update
 {
     public enum Channel { Alpha, Stable }
-    public enum UpdateKind { None, Reject, Hot, NextStart, MigrationRequired }
+    public enum UpdateKind { None, Reject, Hot, NextStart, MigrationRequired, ChannelSwitch }
     // Identity alone is not proof of provenance. The package validator and
     // publisher policy must establish authenticity and verify the exact bytes.
     public sealed class ReleaseIdentity : IEquatable<ReleaseIdentity>
@@ -74,20 +74,22 @@ namespace WFAS.Update
         public ReleaseIdentity Trial { get; }
         public UpdateKind PendingKind { get; }
         public IReadOnlyList<string> BlockedKeys { get; }
+        internal bool MixedChannels=>new[]{Previous,Pending,Trial}.Any(x=>x!=null&&x.Channel!=Active.Channel);
         public VersionState(ReleaseIdentity active,ReleaseIdentity previous=null,ReleaseIdentity pending=null,
-            ReleaseIdentity trial=null,UpdateKind pendingKind=UpdateKind.None,IEnumerable<string> blockedKeys=null)
+            ReleaseIdentity trial=null,UpdateKind pendingKind=UpdateKind.None,IEnumerable<string> blockedKeys=null,bool allowMixedChannels=false)
         {
             Active=active??throw new ArgumentNullException(nameof(active));
             var all=new[]{previous,pending,trial}.Where(x=>x!=null).ToArray();
-            if(all.Any(x=>!active.SameProduct(x)||x.BootstrapHash!=active.BootstrapHash||x.Channel!=active.Channel))throw new ArgumentException("Cross-product, channel or bootstrap state");
+            if(all.Any(x=>!active.SameProduct(x)||x.BootstrapHash!=active.BootstrapHash||(!allowMixedChannels&&x.Channel!=active.Channel)))throw new ArgumentException("Cross-product, channel or bootstrap state");
             if(pending!=null&&trial!=null)throw new ArgumentException("Only one pending or trial");
             if((pending==null)==(pendingKind!=UpdateKind.None)||
-                (pending!=null&&pendingKind!=UpdateKind.Hot&&pendingKind!=UpdateKind.NextStart))
+                (pending!=null&&pendingKind!=UpdateKind.Hot&&pendingKind!=UpdateKind.NextStart&&pendingKind!=UpdateKind.ChannelSwitch))
                 throw new ArgumentException("Invalid pending mode");
-            if(pending!=null&&(pending.Version<=active.Version||UpdatePolicy.Evaluate(active,pending,pending.Channel,true,true)==UpdateKind.Reject||
+            if(pending!=null&&((pending.Channel!=active.Channel)!=(pendingKind==UpdateKind.ChannelSwitch)))throw new ArgumentException("Explicit channel switch required");
+            if(pending!=null&&pendingKind!=UpdateKind.ChannelSwitch&&(pending.Version<=active.Version||UpdatePolicy.Evaluate(active,pending,pending.Channel,true,true)==UpdateKind.Reject||
                 (pendingKind==UpdateKind.Hot&&UpdatePolicy.Evaluate(active,pending,pending.Channel,true,true)!=UpdateKind.Hot)))
                 throw new ArgumentException("Invalid pending identity or mode");
-            if(trial!=null&&trial.Version<=active.Version)throw new ArgumentException("Invalid trial identity");
+            if(trial!=null&&trial.Channel==active.Channel&&trial.Version<=active.Version)throw new ArgumentException("Invalid trial identity");
             var keys=new[]{active,previous,pending,trial}.Where(x=>x!=null).Select(x=>x.Key).ToArray();
             if(keys.Distinct(StringComparer.Ordinal).Count()!=keys.Length)throw new ArgumentException("Duplicate protected version");
             var blocked=(blockedKeys??Enumerable.Empty<string>()).Distinct(StringComparer.Ordinal).ToArray();
@@ -101,10 +103,20 @@ namespace WFAS.Update
             if(Trial!=null)throw new InvalidOperationException("Trial in progress");
             var kind=UpdatePolicy.Evaluate(Active,candidate,channel,verified,hotMetadataCompatible);
             if(kind!=UpdateKind.Hot&&kind!=UpdateKind.NextStart)throw new InvalidOperationException("Candidate not eligible");
-            if(Previous!=null&&candidate.Version==Previous.Version)throw new InvalidOperationException("Previously accepted version: use explicit rollback, not update");
+            if(Previous!=null&&candidate.Channel==Previous.Channel&&candidate.Version==Previous.Version)throw new InvalidOperationException("Previously accepted version: use explicit rollback, not update");
             if(BlockedKeys.Contains(candidate.Key,StringComparer.Ordinal))throw new InvalidOperationException("Blocked candidate");
             if(Pending!=null){if(Pending.Equals(candidate)&&PendingKind==kind)return this;throw new InvalidOperationException("Pending already staged");}
-            return new VersionState(Active,Previous,candidate,null,kind,BlockedKeys);
+            return new VersionState(Active,Previous,candidate,null,kind,BlockedKeys,MixedChannels);
+        }
+        // Explicitly approved different-channel package; fresh startup only.
+        public VersionState StageChannelSwitch(ReleaseIdentity candidate,bool verified,bool explicitlyApproved)
+        {
+            if(!verified||!explicitlyApproved||candidate==null||!Active.SameProduct(candidate)||
+                candidate.Channel==Active.Channel||candidate.BootstrapHash!=Active.BootstrapHash||
+                candidate.Key==Active.Key||Trial!=null||Pending!=null||BlockedKeys.Contains(candidate.Key,StringComparer.Ordinal))
+                throw new InvalidOperationException("Channel switch not eligible");
+            var previous=Previous!=null&&Previous.Key==candidate.Key?null:Previous;
+            return new VersionState(Active,previous,candidate,null,UpdateKind.ChannelSwitch,BlockedKeys,true);
         }
         // A hot revalidation failure must not retry on every Idling event.
         // The exact already staged package remains eligible for next startup.
@@ -112,37 +124,42 @@ namespace WFAS.Update
         {
             if(Trial!=null||Pending==null||!Pending.Equals(exact)||PendingKind!=UpdateKind.Hot)
                 throw new InvalidOperationException("No exact hot pending package");
-            return new VersionState(Active,Previous,Pending,null,UpdateKind.NextStart,BlockedKeys);
+            return new VersionState(Active,Previous,Pending,null,UpdateKind.NextStart,BlockedKeys,MixedChannels);
         }
         public VersionState RejectPending(ReleaseIdentity exact)
         {
             if(Trial!=null||Pending==null||!Pending.Equals(exact))throw new InvalidOperationException("No exact pending package");
-            return new VersionState(Active,Previous,blockedKeys:BlockedKeys.Concat(new[]{Pending.Key}));
+            return new VersionState(Active,Previous,blockedKeys:BlockedKeys.Concat(new[]{Pending.Key}),allowMixedChannels:MixedChannels);
         }
         public VersionState DiscardPending()
         {
             if(Trial!=null)throw new InvalidOperationException("Trial in progress");
-            return new VersionState(Active,Previous,blockedKeys:BlockedKeys);
+            return new VersionState(Active,Previous,blockedKeys:BlockedKeys,allowMixedChannels:MixedChannels);
         }
         public VersionState BeginTrial(ReleaseIdentity reverified,Channel allowedChannel,bool verified,bool metadataCompatible,
             bool atNextStart,bool safeIdle)
         {
             if(Pending==null||!Pending.Equals(reverified)||Trial!=null)throw new InvalidOperationException("No exact pending package");
+            if(PendingKind==UpdateKind.ChannelSwitch){
+                if(!atNextStart||!verified||allowedChannel!=reverified.Channel)
+                    throw new InvalidOperationException("Channel switch requires verified fresh startup");
+                return new VersionState(Active,Previous,trial:Pending,blockedKeys:BlockedKeys,allowMixedChannels:true);
+            }
             var kind=UpdatePolicy.Evaluate(Active,reverified,allowedChannel,verified,metadataCompatible);
             if(kind!=UpdateKind.Hot&&kind!=UpdateKind.NextStart)throw new InvalidOperationException("Revalidation failed");
             if(!atNextStart&&(!safeIdle||PendingKind!=UpdateKind.Hot||kind!=UpdateKind.Hot))
                 throw new InvalidOperationException("Wait for safe idle or next startup");
-            return new VersionState(Active,Previous,trial:Pending,blockedKeys:BlockedKeys);
+            return new VersionState(Active,Previous,trial:Pending,blockedKeys:BlockedKeys,allowMixedChannels:MixedChannels);
         }
         public VersionState Confirm(ReleaseIdentity initialized)
         {
             if(Trial==null||!Trial.Equals(initialized))throw new InvalidOperationException("No exact trial acknowledgement");
-            return new VersionState(Trial,Active,blockedKeys:BlockedKeys);
+            return new VersionState(Trial,Active,blockedKeys:BlockedKeys,allowMixedChannels:MixedChannels);
         }
         public VersionState RecoverInterruptedTrial()
         {
             if(Trial==null)return this;
-            return new VersionState(Active,Previous,blockedKeys:BlockedKeys.Concat(new[]{Trial.Key}));
+            return new VersionState(Active,Previous,blockedKeys:BlockedKeys.Concat(new[]{Trial.Key}),allowMixedChannels:MixedChannels);
         }
         // Rollback means a previously accepted version, not a downloaded downgrade.
         // The adapter must independently verify files and require safe idle/start.
@@ -150,16 +167,16 @@ namespace WFAS.Update
         {
             if(!verified||Trial!=null||Pending!=null||Previous==null||!Previous.Equals(reverifiedPrevious)||
                 (!atNextStart&&(!safeHotRollback||Active.Product=="WFAS_Calculations"||
-                    Active.LoaderHash!=Previous.LoaderHash||Active.DependencyHash!=Previous.DependencyHash||Active.Contract!=Previous.Contract)))
+                    Active.Channel!=Previous.Channel||Active.LoaderHash!=Previous.LoaderHash||Active.DependencyHash!=Previous.DependencyHash||Active.Contract!=Previous.Contract)))
                 throw new InvalidOperationException("Rollback not eligible");
-            return new VersionState(Previous,Active,blockedKeys:BlockedKeys);
+            return new VersionState(Previous,Active,blockedKeys:BlockedKeys,allowMixedChannels:MixedChannels);
         }
         // Recovery after a definite on-disk failure of an accepted version.
         // Caller verifies the exact previous files/approval and holds exclusive
         // ownership of the failed version. Never retain bad bytes as rollback.
         internal VersionState RecoverInvalidActive(ReleaseIdentity exactPrevious)
         {
-            if(Trial!=null||Pending!=null||Previous==null||!Previous.Equals(exactPrevious))
+            if(Trial!=null||Pending!=null||Previous==null||Previous.Channel!=Active.Channel||!Previous.Equals(exactPrevious))
                 throw new InvalidOperationException("No safe accepted recovery target");
             return new VersionState(Previous,blockedKeys:BlockedKeys.Concat(new[]{Active.Key}));
         }
