@@ -331,7 +331,7 @@ namespace VKiPT.Utilities.Loader
             if (CanUse("VisPane")) TasksPane.RegisterVisibility(app);   // закрепляемая панель «Фильтры и видимость»
             _tasksApp = app;
             app.Idling += StartTasksOnce;
-            app.Idling += HotUpdateQueue.OnIdle;
+            if(!Update2Boundary.Active) app.Idling += HotUpdateQueue.OnIdle;
             app.Idling += PipeGapPreview.OnIdle;
             app.ViewActivated += PipeGapPreview.ViewActivated;
             app.ControlledApplication.DocumentChanged += PipeGapPreview.DocumentChanged;
@@ -663,6 +663,7 @@ namespace VKiPT.Utilities.Loader
 
         public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
         {
+            if(Update2Boundary.Intercept(TargetType,out var updateResult))return updateResult;
             PipeGapPreview.Invalidate();
             using(HotUpdateQueue.EnterCommand())return ExecuteCore(data,ref message,elements);
         }

@@ -49,6 +49,7 @@ namespace VKiPT.Utilities.Loader
         }
         internal static void OnIdle(object sender,IdlingEventArgs e)
         {
+            if(Update2Boundary.Active)return;
             if(!(sender is UIApplication ui)||_polling||Volatile.Read(ref _commands)!=0||DateTime.UtcNow<_next)return;
             _next=DateTime.UtcNow.AddSeconds(3);
             _polling=true;
@@ -128,6 +129,7 @@ namespace VKiPT.Utilities.Loader
 
         internal static string QueueLocal(string file,string year)
         {
+            if(Update2Boundary.Active)throw new InvalidOperationException("Legacy queue disabled in Update 2.0.");
             string root=Root(year);
             var match=Regex.Match(Path.GetFileName(file),@"\AVKiPT_Utilities_v(\d{1,6}\.\d{1,6}\.\d{1,6})_Revit(2024|2025|2026|2027)\.zip\z",RegexOptions.IgnoreCase);
             if(!match.Success||match.Groups[2].Value!=year)throw new InvalidDataException("Выберите ZIP-пакет WFAS_Tools для текущей версии Revit.");
@@ -176,6 +178,7 @@ namespace VKiPT.Utilities.Loader
         }
         internal static Result Choose(UIApplication ui)
         {
+            if(Update2Boundary.Active)return Result.Cancelled;
             using(EnterCommand())
             {
                 try

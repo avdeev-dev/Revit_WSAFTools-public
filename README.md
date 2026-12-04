@@ -21,3 +21,7 @@ Stable — обычное использование. Alpha — отдельно
 
 ## CI
 Run workflow в разделе Actions, ветка main или Alpha. Пакеты — кандидаты для автономных тестов; Revit 2024 без утверждённого MetadataWorker нельзя устанавливать как рабочий релиз. Stable создаётся только после приёмки.
+
+## Update 2.0 isolated candidate
+
+See [integration scope](docs/UPDATE_2_INTEGRATION.md). This branch is an Alpha-only candidate; no employee deployment before acceptance.

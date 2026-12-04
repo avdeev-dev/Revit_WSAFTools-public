@@ -1,0 +1,196 @@
+using System;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using Autodesk.Revit.UI;
+using WFAS.Update;
+#if !REVIT2024
+using System.Runtime.Loader;
+#endif
+namespace VKiPT.Utilities.Bootstrap
+{
+    // Alpha-only integration; fixed manifest and immutable version directories.
+    public sealed class BootstrapApp:IExternalApplication
+    {
+        const string Product="WFAS_Tools",ModeKey="VKiPT.Update2.Versioned",CheckKey="VKiPT.Update2.Check";
+        const Channel Allowed=Channel.Alpha;
+        static readonly PackageLayout Layout=new PackageLayout("bootstrap/VKiPT.Utilities.Bootstrap.dll",
+            "version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","VKiPT_Utilities.addin");
+        static BootstrapSession session; // keep pin through process exit, even after failure
+        IExternalApplication loader;
+        bool started;
+        int year;
+        string installed,manifest,bootstrapHash,approvals,statePath;
+        VersionStore store;
+        readonly CancellationTokenSource stop=new CancellationTokenSource();
+        readonly object gate=new object();
+        Task<string> update;
+        static void Ordinary(string path)
+        {
+            for(string p=Path.GetFullPath(path);!string.IsNullOrEmpty(p);p=Path.GetDirectoryName(p))
+                if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Недопустимая ссылка.");
+        }
+        static byte[] Read(string path,int limit)
+        {
+            Ordinary(path);
+            using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                if(f.Length<=0||f.Length>limit)throw new InvalidDataException("Размер файла.");
+                byte[] data=new byte[(int)f.Length];int p=0;
+                while(p<data.Length){int n=f.Read(data,p,data.Length-p);if(n==0)throw new EndOfStreamException();p+=n;}
+                if(f.ReadByte()!=-1)throw new InvalidDataException("Файл изменился.");
+                return data;
+            }
+        }
+        void RequireTarget(ReleaseIdentity id)
+        {
+            if(id.Product!=Product||id.RevitYear!=year||id.Channel!=Allowed||id.BootstrapHash!=bootstrapHash)
+                throw new InvalidDataException("Требуется другая версия Bootstrap, продукта, канала или Revit.");
+        }
+        string ApprovalPath(ReleaseIdentity id)=>Path.Combine(approvals,id.Key+".txt");
+        // Trusted local migration or verified fixed-repository download only.
+        // The local record is not an independent signature.
+        void Record(ReleaseDescriptor d)
+        {
+            RequireTarget(d.Identity);Ordinary(Path.GetDirectoryName(approvals));
+            Directory.CreateDirectory(approvals);Ordinary(approvals);
+            string path=ApprovalPath(d.Identity);var bytes=d.Encode();
+            if(File.Exists(path)){
+                if(!Read(path,4096).SequenceEqual(bytes))throw new InvalidDataException("Конфликт подтверждения.");
+                return;
+            }
+            string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try{
+                using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){f.Write(bytes,0,bytes.Length);f.Flush(true);}
+                File.Move(temp,path);
+            }finally{if(File.Exists(temp))File.Delete(temp);}
+        }
+        void RequireManifest(byte[] bytes)
+        {
+            if(!Read(manifest,65536).SequenceEqual(bytes))throw new InvalidDataException("Манифест изменён: требуется миграция.");
+        }
+        bool Approved(ReleaseIdentity id,string path)
+        {
+            RequireTarget(id);
+            if(!ReleaseDescriptor.Decode(Read(ApprovalPath(id),4096)).Identity.Equals(id))return false;
+            string root=Path.GetDirectoryName(Path.GetDirectoryName(path));
+            RequireManifest(Read(Path.Combine(root,Layout.AddinPath),65536));
+            var l=AssemblyName.GetAssemblyName(path);
+            var c=AssemblyName.GetAssemblyName(Path.Combine(root,Layout.CorePath.Replace('/',Path.DirectorySeparatorChar)));
+            return l.Name=="VKiPT.Utilities"&&c.Name=="VKiPT.Utilities.Core"&&c.Version==new Version(id.Version.Major,id.Version.Minor,id.Version.Build,0);
+        }
+        void Initialize()
+        {
+            using(var tx=store.Open()){
+                if(File.Exists(statePath))return;
+                string zip=Path.Combine(installed,"seed.zip"),descriptor=Path.Combine(installed,"seed-release.txt");
+                var d=ReleaseDescriptor.Decode(Read(descriptor,4096));RequireTarget(d.Identity);
+                var package=PackageVerifier.Verify(Read(zip,PackageVerifier.MaxArchiveBytes),d.Identity,Layout);
+                RequireManifest(package.CopyFile(Layout.AddinPath));Record(d);tx.Initialize(package,true);
+                try{File.Delete(zip);}catch(IOException){}catch(UnauthorizedAccessException){}
+                try{File.Delete(descriptor);}catch(IOException){}catch(UnauthorizedAccessException){}
+            }
+        }
+        static Assembly LoadExact(string path)
+        {
+            if(AppDomain.CurrentDomain.GetAssemblies().Any(x=>!x.IsDynamic&&x.GetName().Name=="VKiPT.Utilities"))
+                throw new InvalidOperationException("Другой загрузчик WFAS_Tools уже находится в процессе.");
+#if REVIT2024
+            var loaded=Assembly.LoadFrom(path);
+#else
+            var context=AssemblyLoadContext.GetLoadContext(typeof(BootstrapApp).Assembly);
+            if(context==null)throw new InvalidOperationException("Нет контекста загрузки.");
+            var loaded=context.LoadFromAssemblyPath(Path.GetFullPath(path));
+#endif
+            if(loaded.GetName().Name!="VKiPT.Utilities"||!string.Equals(Path.GetFullPath(loaded.Location),Path.GetFullPath(path),StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Загружена не выбранная DLL.");
+            return loaded;
+        }
+        public Result OnStartup(UIControlledApplication app)
+        {
+            try{
+                if(session!=null)throw new InvalidOperationException("Bootstrap уже запускался.");
+                if(!int.TryParse(app.ControlledApplication.VersionNumber,NumberStyles.None,CultureInfo.InvariantCulture,out year)||year<2024||year>2027)
+                    throw new InvalidDataException("Год Revit.");
+                var own=typeof(BootstrapApp).Assembly;
+                if(own.GetCustomAttributes<AssemblyMetadataAttribute>().Single(x=>x.Key=="RevitVersion").Value!=year.ToString(CultureInfo.InvariantCulture))
+                    throw new InvalidDataException("Bootstrap другого года.");
+                installed=Path.GetDirectoryName(own.Location);
+                manifest=Path.Combine(Path.GetDirectoryName(installed),Layout.AddinPath);
+                bootstrapHash=PackageVerifier.Sha256(Read(own.Location,PackageVerifier.MaxEntryBytes));
+                string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WFAS","Update2");
+                store=new VersionStore(root,Product,year,Layout);
+                string productRoot=Path.Combine(root,Product,year.ToString(CultureInfo.InvariantCulture));
+                approvals=Path.Combine(productRoot,"Approved");statePath=Path.Combine(productRoot,"state.txt");
+                Initialize();
+                session=new BootstrapCoordinator(store,Allowed,bootstrapHash,Approved).Prepare();
+                AppDomain.CurrentDomain.SetData(ModeKey,true);
+                var assembly=LoadExact(session.LoaderPath);
+                var type=assembly.GetType("VKiPT.Utilities.Loader.App",true);
+                if(!typeof(IExternalApplication).IsAssignableFrom(type))throw new InvalidDataException("Контекст Revit API.");
+                loader=(IExternalApplication)Activator.CreateInstance(type);
+                var get=assembly.GetType("VKiPT.Utilities.Loader.CoreLoader",true).GetMethod("Get",BindingFlags.Public|BindingFlags.Static);
+                var active=get?.Invoke(null,null) as Assembly;
+                var v=session.Selected.Version;
+                if(active==null||active.GetName().Name!="VKiPT.Utilities.Core"||active.GetName().Version!=new Version(v.Major,v.Minor,v.Build,0))
+                    throw new InvalidDataException("Не подтверждено выбранное ядро.");
+                if(loader.OnStartup(app)!=Result.Succeeded)throw new InvalidOperationException("Ошибка инициализации загрузчика.");
+                started=true;session.ConfirmInitialized(session.Selected);
+                AppDomain.CurrentDomain.SetData(CheckKey,(Func<string>)CheckOrStatus);
+                try{using(var tx=store.Open())tx.Cleanup();}catch(Exception ex){Trace.WriteLine("WFAS cleanup: "+ex.Message);}
+                return Result.Succeeded;
+            }catch(Exception ex){
+                try{if(session!=null&&!session.Confirmed&&!session.Failed)session.ReportFailure();}catch{}
+                AppDomain.CurrentDomain.SetData(CheckKey,null);Trace.WriteLine("WFAS startup failed: "+ex);
+                return Result.Failed;
+            }
+        }
+        string CheckOrStatus()
+        {
+            lock(gate){
+                if(stop.IsCancellationRequested)return "Revit завершает работу.";
+                if(update!=null){
+                    if(!update.IsCompleted)return "Проверка и скачивание выполняются. Повторное нажатие покажет состояние.";
+                    string result=update.GetAwaiter().GetResult();update=null;return result;
+                }
+                update=Task.Run(()=>CheckAndStage(stop.Token));
+                return "Проверка Alpha начата. Повторное нажатие покажет результат.";
+            }
+        }
+        async Task<string> CheckAndStage(CancellationToken token)
+        {
+            try{
+                ReleaseIdentity baseline;
+                using(var tx=store.Open()){
+                    var s=tx.ReadState();
+                    if(s.Trial!=null||!s.Active.Equals(session.Selected))return "Дождитесь следующего запуска Revit.";
+                    if(s.Pending!=null)return "Версия "+s.Pending.Version+" подготовлена к следующему запуску.";
+                    baseline=s.Active;
+                }
+                using(var client=new GitHubReleaseClient(Product,year,Allowed)){
+                    var offer=await client.CheckAsync(baseline,token).ConfigureAwait(false);
+                    if(offer==null)return "Новых Alpha версий нет.";
+                    var id=offer.Descriptor.Identity;RequireTarget(id);
+                    var package=await client.DownloadAsync(offer,Layout,token).ConfigureAwait(false);
+                    RequireManifest(package.CopyFile(Layout.AddinPath));token.ThrowIfCancellationRequested();
+                    using(var tx=store.Open()){
+                        var s=tx.ReadState();
+                        if(!s.Active.Equals(baseline)||s.Pending!=null||s.Trial!=null)return "Состояние изменилось. Повторите проверку.";
+                        Record(offer.Descriptor);tx.Stage(package,Allowed,true,false);
+                        try{tx.Cleanup();}catch(Exception ex){Trace.WriteLine("WFAS cleanup: "+ex.Message);}
+                    }
+                    return "Версия "+id.Version+" скачана и проверена. Активируется при следующем запуске Revit.";
+                }
+            }catch(OperationCanceledException){return "Проверка отменена.";}
+            catch(Exception ex){Trace.WriteLine("WFAS Update2: "+ex);return "Обновление не подготовлено: "+ex.Message;}
+        }
+        public Result OnShutdown(UIControlledApplication app)
+        {
+            stop.Cancel();AppDomain.CurrentDomain.SetData(CheckKey,null);
+            return started&&loader!=null?loader.OnShutdown(app):Result.Succeeded;
+        }
+    }
+}

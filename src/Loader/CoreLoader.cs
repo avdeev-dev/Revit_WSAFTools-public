@@ -300,6 +300,7 @@ namespace VKiPT.Utilities.Loader
         static void Refresh()
         {
             ReloadedLastTime = false;
+            if(Update2Boundary.Active)return;
             try
             {
                 var f = new FileInfo(CorePath);
@@ -338,6 +339,7 @@ namespace VKiPT.Utilities.Loader
         {
             lock (Gate)
             {
+                if(Update2Boundary.Active)return null;
                 Get(); Refresh();
                 string loaderYear = typeof(CoreLoader).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                     .FirstOrDefault(a => a.Key == "RevitVersion")?.Value;
@@ -384,6 +386,7 @@ namespace VKiPT.Utilities.Loader
         {
             lock (Gate)
             {
+                if(Update2Boundary.Active)return null;
                 Get(); Refresh();
                 string loaderYear = typeof(CoreLoader).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                     .FirstOrDefault(a => a.Key == "RevitVersion")?.Value;

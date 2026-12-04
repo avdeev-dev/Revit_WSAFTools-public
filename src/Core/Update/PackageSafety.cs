@@ -304,6 +304,8 @@ namespace VKiPT.Utilities
 
         public static void LaunchInstaller(string staged)
         {
+            if(AppDomain.CurrentDomain.GetData("VKiPT.Update2.Versioned") is bool versioned&&versioned)
+                throw new InvalidOperationException("Legacy installer disabled in Update 2.0.");
             if (WFAS.HotUpdate.MetadataWorkerPackage.VerifyDirectory(staged,"WFAS_Tools",RevitYear,WFAS.HotUpdate.MetadataWorkerPackage.Approved("WFAS_Tools",RevitYear)).Length!=0)
                 throw new InvalidOperationException("Пакет MetadataWorker устанавливается только через Developer Center при закрытом Revit.");
             // Запускаем BAT только из проверенного локального пакета, а не с сетевого диска.

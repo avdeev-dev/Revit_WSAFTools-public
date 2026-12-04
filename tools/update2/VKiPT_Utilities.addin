@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>ВКиПТ Утилиты</Name>
+    <Assembly>VKiPT_Utilities\VKiPT.Utilities.Bootstrap.dll</Assembly>
+    <AddInId>25502DEA-9555-46FE-A0D2-D3C5572E01CB</AddInId>
+    <FullClassName>VKiPT.Utilities.Bootstrap.BootstrapApp</FullClassName>
+    <VendorId>VKPT</VendorId>
+    <VendorDescription>WFAS Tools Update 2.0 Alpha</VendorDescription>
+  </AddIn>
+</RevitAddIns>
