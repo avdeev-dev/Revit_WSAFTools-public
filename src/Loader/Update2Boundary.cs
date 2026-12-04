@@ -33,17 +33,12 @@ namespace VKiPT.Utilities.Loader
             result=Result.Cancelled;if(!Active)return false;
             switch(target){
                 case "VKiPT.Utilities.UpdateCheckCommand":
-                    var check=AppDomain.CurrentDomain.GetData("VKiPT.Update2.Check") as Func<string>;
-                    TaskDialog.Show(App.TabName,check==null?"Update 2.0 пока не готов.":check());
-                    result=Result.Succeeded;return true;
                 case "VKiPT.Utilities.RollbackCommand":
-                    var rollback=AppDomain.CurrentDomain.GetData("VKiPT.Update2.Rollback") as Func<string>;
-                    TaskDialog.Show(App.TabName,rollback==null?"Update 2.0 пока не готов.":rollback());
-                    result=Result.Succeeded;return true;
                 case "VKiPT.Utilities.UpdateSettingsCommand":
                 case "VKiPT.Utilities.GitHubSettingsCommand":
-                    TaskDialog.Show(App.TabName,"Тестовый маршрут Update 2.0: канал Alpha. Старый установщик отключён.");
-                    return true;
+                    var show=AppDomain.CurrentDomain.GetData("VKiPT.Update2.Check") as Action;
+                    if(show==null){TaskDialog.Show(App.TabName,"Update 2.0 пока не готов.");return true;}
+                    show();result=Result.Succeeded;return true;
                 default:return false;
             }
         }
