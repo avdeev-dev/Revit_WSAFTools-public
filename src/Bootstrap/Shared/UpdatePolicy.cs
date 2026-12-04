@@ -43,7 +43,8 @@ namespace WFAS.Update
             DependencyHash==other.DependencyHash&&BootstrapHash==other.BootstrapHash&&Contract==other.Contract;
         public override bool Equals(object other)=>Equals(other as ReleaseIdentity);
         public override int GetHashCode()=>StringComparer.Ordinal.GetHashCode(Key);
-        public string Key=>Version.ToString(3)+"-"+ArchiveHash;
+        // Keep Alpha legacy keys; qualify Stable to distinguish identical archive bytes across channels.
+        public string Key=>Version.ToString(3)+"-"+ArchiveHash+(Channel==Channel.Stable?"-stable":"");
     }
     public static class UpdatePolicy
     {
@@ -191,7 +192,7 @@ namespace WFAS.Update
         public long Bytes { get; }
         public bool OwnedAndValidated { get; }
         public bool InUse { get; }
-        internal static bool ValidKey(string key)=>key!=null&&Regex.IsMatch(key,@"\A[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{64}\z");
+        internal static bool ValidKey(string key)=>key!=null&&Regex.IsMatch(key,@"\A[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{64}(-stable)?\z");
         public StoredVersion(string key,long bytes,bool ownedAndValidated,bool inUse)
         {
             if(!ValidKey(key)||bytes<0)throw new ArgumentException("Invalid owned version record");
