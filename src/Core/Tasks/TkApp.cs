@@ -9,6 +9,7 @@ using Control = System.Windows.Forms.Control;
 using Form = System.Windows.Forms.Form;
 using Point = System.Drawing.Point;
 using Autodesk.Revit.UI;
+using TaskDialog = Autodesk.Revit.UI.TaskDialog;
 using Timer = System.Windows.Forms.Timer;
 
 namespace VKiPT.Utilities
