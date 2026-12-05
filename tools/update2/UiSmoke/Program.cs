@@ -24,7 +24,7 @@ static class Program
         },()=>installed++,()=>{},channel=>{changed++;state=new UpdateViewState("WFAS_Tools","4.5.16",channel,"4.5.17","Доступно","12 / 50 МиБ","Сегодня",false,true,true,"Stable");});
         try{
             var buttons=Walk<Button>(window).ToDictionary(b=>b.Content.ToString());
-            var selector=Walk<ComboBox>(window).Single();
+            var selector=Walk<ComboBox>(window).Single(x=>x.Items.Contains("Stable"));
             Assert(selector.IsEnabled&&(string)selector.SelectedItem=="Stable","stable channel selected by default");
             selector.SelectedItem="Alpha";
             Assert(changed==1&&(string)selector.SelectedItem=="Alpha","explicit alpha selection");

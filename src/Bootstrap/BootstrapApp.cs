@@ -20,6 +20,8 @@ namespace VKiPT.Utilities.Bootstrap
     {
         const string Product="WFAS_Tools",ModeKey="VKiPT.Update2.Versioned",CheckKey="VKiPT.Update2.Check";
         Channel selectedChannel=Channel.Stable;
+        UpdateSource source=new UpdateSource("GitHub");
+        string sourcePath,loaderVersion="—",previousVersion="—";
         static readonly PackageLayout Layout=new PackageLayout("bootstrap/VKiPT.Utilities.Bootstrap.dll",
             "version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","VKiPT_Utilities.addin");
         static BootstrapSession session; // keep pin through process exit, even after failure
@@ -142,15 +144,16 @@ namespace VKiPT.Utilities.Bootstrap
                 installed=Path.GetDirectoryName(own.Location);
                 manifest=Path.Combine(Path.GetDirectoryName(installed),Layout.AddinPath);
                 bootstrapHash=PackageVerifier.Sha256(Read(own.Location,PackageVerifier.MaxEntryBytes));
-                string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WFAS","Update2");
+                string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WFAS","Update21");
                 store=new VersionStore(root,Product,year,Layout);
                 string productRoot=Path.Combine(root,Product,year.ToString(CultureInfo.InvariantCulture));
-                approvals=Path.Combine(productRoot,"Approved");statePath=Path.Combine(productRoot,"state.txt");channelPath=Path.Combine(productRoot,"channel.txt");
+                approvals=Path.Combine(productRoot,"Approved");statePath=Path.Combine(productRoot,"state.txt");channelPath=Path.Combine(productRoot,"channel.txt");sourcePath=Path.Combine(productRoot,"source.txt");
                 Initialize();
                 Channel acceptedChannel;
                 using(var tx=store.Open()){
                     acceptedChannel=tx.ReadState().Active.Channel;
                     selectedChannel=ReadChannel(acceptedChannel);
+                    try{if(File.Exists(sourcePath))source=UpdateSource.Decode(Read(sourcePath,4096));}catch(Exception ex){source=null;updateStatus="Настройки источника повреждены. Выберите источник заново.";Trace.WriteLine(ex);}
                 }
                 session=new BootstrapCoordinator(store,acceptedChannel,bootstrapHash,Approved,true).Prepare();
                 AppDomain.CurrentDomain.SetData("VKiPT.Update2.ExpectedCoreHash",session.Selected.CoreHash);
@@ -158,6 +161,7 @@ namespace VKiPT.Utilities.Bootstrap
                 if(PackageVerifier.Sha256(Read(session.LoaderPath,PackageVerifier.MaxEntryBytes))!=session.Selected.LoaderHash)
                     throw new InvalidDataException("Загрузчик изменился после проверки пакета.");
                 var assembly=LoadExact(session.LoaderPath);
+                loaderVersion=assembly.GetName().Version.ToString(3);
                 var type=assembly.GetType("VKiPT.Utilities.Loader.App",true);
                 if(!typeof(IExternalApplication).IsAssignableFrom(type))throw new InvalidDataException("Контекст Revit API.");
                 loader=(IExternalApplication)Activator.CreateInstance(type);
@@ -198,7 +202,7 @@ namespace VKiPT.Utilities.Bootstrap
             string result=!usage.Complete?"Хранилище: измерено не менее "+measured+"; размер полностью не подтверждён.":
                 "Хранилище: "+measured+(usage.OverSoftLimit?"; лимит превышен, защищённые файлы сохранены.":".");
             lock(gate){storageStatus=result;var state=tx.ReadState();canChangeChannel=state.Pending==null&&state.Trial==null&&state.Active.Equals(runtimeIdentity);
-                canRollback=state.Previous!=null&&canChangeChannel;}
+                canRollback=state.Previous!=null&&canChangeChannel;previousVersion=state.Previous?.Version.ToString(3)??"—";}
             return result;
         }
         UpdateViewState Snapshot()
@@ -206,7 +210,7 @@ namespace VKiPT.Utilities.Bootstrap
             lock(gate){
                 return new UpdateViewState(Product,runtimeIdentity?.Version.ToString(3)??"—",selectedChannel.ToString(),
                     offered?.Version.ToString(3)??"—",string.IsNullOrEmpty(idleNotice)?updateStatus:idleNotice,
-                    storageStatus,lastChecked,busy,!busy&&offered!=null&&Volatile.Read(ref rollbackRequested)==0,!busy&&canRollback&&Volatile.Read(ref rollbackRequested)==0,runtimeIdentity?.Channel.ToString(),canChangeChannel&&Volatile.Read(ref rollbackRequested)==0);
+                    storageStatus,lastChecked,busy,!busy&&offered!=null&&Volatile.Read(ref rollbackRequested)==0,!busy&&canRollback&&Volatile.Read(ref rollbackRequested)==0,runtimeIdentity?.Channel.ToString(),canChangeChannel&&Volatile.Read(ref rollbackRequested)==0,source?.Mode??"GitHub",source?.Folder??"","Bootstrap "+typeof(BootstrapApp).Assembly.GetName().Version.ToString(3)+" · Loader "+loaderVersion+" · Core "+(runtimeIdentity?.Version.ToString(3)??"—"),previousVersion);
             }
         }
         void ShowUpdateWindow()
@@ -215,7 +219,7 @@ namespace VKiPT.Utilities.Bootstrap
             if(window!=null){window.Activate();return;}
             window=new UpdateWindow(Process.GetCurrentProcess().MainWindowHandle,Snapshot,()=>StartCheck(false),()=>StartCheck(true),()=>{
                 lock(gate){if(!canRollback||busy||Volatile.Read(ref rollbackRequested)!=0)return;canRollback=false;offered=null;idleNotice="";updateStatus=RequestRollback();}
-            },ChooseChannel);
+            },ChooseChannel,ChooseSource);
             window.Closed+=(s,e)=>window=null;
             window.Show();
         }
@@ -254,23 +258,43 @@ namespace VKiPT.Utilities.Bootstrap
                 StartCheck(false);
             }catch(Exception ex){lock(gate){busy=false;updateStatus="Не удалось сохранить канал.";}Trace.WriteLine(ex);}
         }
+        void ChooseSource(string mode,string folder)
+        {
+            lock(gate){if(busy||!canChangeChannel||Volatile.Read(ref rollbackRequested)!=0)return;busy=true;}
+            try{
+                var candidate=new UpdateSource(mode,folder);
+                using(var tx=store.Open()){
+                    var state=tx.ReadState();
+                    if(state.Pending!=null||state.Trial!=null||!state.Active.Equals(runtimeIdentity))throw new InvalidOperationException("Смена источника пока недоступна.");
+                    string temp=sourcePath+"."+Guid.NewGuid().ToString("N")+".tmp";
+                    try{
+                        Ordinary(Path.GetDirectoryName(sourcePath));
+                        using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){var bytes=candidate.Encode();f.Write(bytes,0,bytes.Length);f.Flush(true);}
+                        if(File.Exists(sourcePath)){Ordinary(sourcePath);File.Replace(temp,sourcePath,null);}else File.Move(temp,sourcePath);
+                    }finally{if(File.Exists(temp))File.Delete(temp);}
+                }
+                lock(gate){source=candidate;offered=null;idleNotice="";updateStatus="Источник сохранён.";busy=false;}
+                StartCheck(false);
+            }catch(Exception ex){lock(gate){busy=false;offered=null;idleNotice="";updateStatus="Источник не сохранён: "+ex.Message;}Trace.WriteLine(ex);}
+        }
         void StartCheck(bool install)
         {
-            ReleaseIdentity selected;Channel channel;
+            ReleaseIdentity selected;Channel channel;UpdateSource selectedSource;
             lock(gate){
                 if(stop.IsCancellationRequested||busy||Volatile.Read(ref rollbackRequested)!=0)return;
+                if(source==null)return;selectedSource=source;
                 selected=install?offered:null;if(install&&selected==null)return;channel=selectedChannel;
                 busy=true;offered=null;idleNotice="";
-                updateStatus=install?"Проверка и загрузка выбранной версии...":"Проверка релизов GitHub...";
+                updateStatus=install?"Проверка и загрузка выбранной версии...":(selectedSource.Mode=="Folder"?"Проверка папки обновлений...":"Проверка каталога GitHub...");
             }
             _=Task.Run(async ()=>{
                 string message;
-                try{message=await CheckAndStage(selected,channel,stop.Token).ConfigureAwait(false);}
+                try{message=await CheckAndStage(selected,channel,selectedSource,stop.Token).ConfigureAwait(false);}
                 catch(Exception ex){Trace.WriteLine(ex);message="Проверка не завершена.";}
                 lock(gate){updateStatus=message;busy=false;lastChecked="Последняя попытка: "+DateTime.Now.ToString("dd.MM.yyyy HH:mm",CultureInfo.InvariantCulture);}
             });
         }
-        async Task<string> CheckAndStage(ReleaseIdentity selected,Channel channel,CancellationToken token)
+        async Task<string> CheckAndStage(ReleaseIdentity selected,Channel channel,UpdateSource selectedSource,CancellationToken token)
         {
             try{
                 ReleaseIdentity baseline;
@@ -282,7 +306,7 @@ namespace VKiPT.Utilities.Bootstrap
                     baseline=s.Active;
                 }
                 bool switching=baseline.Channel!=channel;
-                using(var client=new GitHubReleaseClient(Product,year,channel)){
+                using(var client=selectedSource.Open(Product,year,channel)){
                     var offer=await (switching?client.CheckChannelSwitchAsync(baseline,token):client.CheckAsync(baseline,token)).ConfigureAwait(false);
                     if(offer==null){using(var tx=store.Open())return "Подходящих релизов "+channel+" нет. "+CleanupAndStatus(tx);}
                     var id=offer.Descriptor.Identity;RequireTarget(id);

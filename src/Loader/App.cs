@@ -28,23 +28,6 @@ namespace VKiPT.Utilities.Loader
             // Лента собрана в 7 блоков (было 19): частые команды — крупно, остальные — компактными столбиками и списками.
             // Имена кнопок (VKiPT_…) прежние — на них завязаны подсказки, быстрые кнопки, «Мои задачи», меню правой кнопки.
 
-            // ===== Проверки
-            RibbonPanel chk = app.CreateRibbonPanel(TabName, "Проверки");
-            var hsb = chk.AddItem(new SplitButtonData("VKiPT_CheckSplit", "Высота\nв чистоте")) as SplitButton;
-            if (hsb != null)
-            {
-                hsb.IsSynchronizedWithCurrentItem = false;
-                hsb.AddPushButton(Button("VKiPT_Check", "Проверить высоту", asm, typeof(CheckCommand), "check",
-                    "Поиск мест, где высота в чистоте (от пола до низа труб, воздуховодов, лотков из связей) меньше требуемой."));
-                hsb.AddPushButton(Button("VKiPT_Clear", "Удалить метки", asm, typeof(ClearCommand), "clear",
-                    "Удаляет с активного вида метки, заливки, легенду, выносные виды и фрагменты плана проверки."));
-            }
-            chk.AddItem(Button("VKiPT_LowHeight", "Занижение\nвысот", asm, typeof(LowHeightCommand), "lowheight",
-                    "Пересечения элементов основной модели и связей с зонами из связи (например «Парковка» ЭОМ): " + "подкраска зон и участков элементов по моделям, подпись моделей и самой низкой отметки от уровня АР."));
-            chk.AddItem(Button("VKiPT_AboveCeiling", "Потолки\nи запотолочное", asm, typeof(AboveCeilingCommand), "ceiling",
-                    "Потолки из связи АР: что не спрятать под потолком (элемент поднимается выше нижней грани) и что проходит над потолком " +
-                    "с зазором меньше заданного (например 50 мм). Подкраска потолка и участков по моделям, марки с отметкой — как в «Занижении высот»."));
-
             // ===== Вид: видимость, подсветка, разрезы (построить и вернуть), связи
             RibbonPanel vw = app.CreateRibbonPanel(TabName, "Вид");
             vw.AddItem(Button("VKiPT_VisPane", "Фильтры и\nвидимость", asm, typeof(VisPaneCommand), "vispane",
@@ -340,17 +323,16 @@ namespace VKiPT.Utilities.Loader
 
             // ===== Настройки: не скрывается (иначе можно спрятать и саму настройку ленты)
             RibbonPanel st = app.CreateRibbonPanel(TabName, SettingsPanel);
-            st.AddStackedItems(
-                Button("VKiPT_RibbonSettings", "Настройка ленты", asm, typeof(RibbonSettingsCommand), "ribbon",
-                    "Какие блоки показывать на вкладке «ВКиПТ Утилиты» — например, скрыть ещё не готовые. Применяется сразу."),
-                Button("VKiPT_QatSettings", "Панель быстрого доступа", asm, typeof(QatSettingsCommand), "qat",
-                    "Выберите любые функции плагина (в том числе пункты кнопок-списков) — они появятся на панели быстрого доступа Revit."),
-                Button("VKiPT_About", "О версии", asm, typeof(AboutCommand), "about",
-                    "Активное ядро, сеансовые службы и состояние очереди горячих обновлений."));
+            st.AddItem(Button("VKiPT_RibbonSettings", "Настройка ленты", asm, typeof(RibbonSettingsCommand), "ribbon",
+                    "Выбор видимых блоков ленты."));
+            st.AddItem(Button("VKiPT_QatSettings", "Панель быстрого доступа", asm, typeof(QatSettingsCommand), "qat",
+                    "Выбор функций для панели быстрого доступа."));
+            if (!Update2Boundary.Active) st.AddItem(Button("VKiPT_About", "О версии", asm, typeof(AboutCommand), "about",
+                    "Активное ядро и сеансовые службы."));
             // Simple public update command. Administrative access editor is retired.
             st.AddItem(Button("VKiPT_UpdateCheck", "Обновить", asm, typeof(UpdateCheckCommand), "update",
                 "Проверить опубликованную версию для установленного канала и года Revit."));
-            st.AddItem(Button("VKiPT_Rollback", "Откат версии", asm, typeof(RollbackCommand), "rollback",
+            if (!Update2Boundary.Active) st.AddItem(Button("VKiPT_Rollback", "Откат версии", asm, typeof(RollbackCommand), "rollback",
                 "Восстановить проверенную резервную копию."));
             st.AddItem(Button("VKiPT_LogSend", "Диагностика", asm, typeof(LogSendCommand), "logs",
                 "Создать локальный отчёт без автоматической отправки."));
@@ -386,8 +368,6 @@ namespace VKiPT.Utilities.Loader
         /// <summary>Описание блоков — показывается в расширенной подсказке каждой кнопки блока (если подсказки включены).</summary>
         static readonly System.Collections.Generic.Dictionary<string, string> BlockInfo = new System.Collections.Generic.Dictionary<string, string>
         {
-            ["Проверки"] = "Проверки высот: высота в чистоте по помещениям и зонам (метки, выносные виды, отчёт), занижение высот под зонами из связей, " +
-                "потолки из связи АР: что не спрятать под потолком и что проходит над ним слишком близко.",
             ["Вид"] = "Работа с видом: панель «Фильтры и видимость», подсветка элементов, разрезы (построить по двум точкам и вернуть в точку щелчка), связанные файлы.",
             ["Сети"] = "Работа с сетями: нумерация стояков, выравнивание по связям, копирование узлов с врезкой, изоляция труб, заполнение параметров, «Наследовать отметку».",
             ["Экспорт вида"] = "Выгрузка активного вида (или выделенных в диспетчере проекта видов) в PDF и DWG без размещения на листе; " +
@@ -574,7 +554,7 @@ namespace VKiPT.Utilities.Loader
         }
 
         internal static bool CanUse(string target) => true;
-        internal static bool ButtonAllowed(string id) => true;
+        internal static bool ButtonAllowed(string id) => id!="VKiPT_Check"&&id!="VKiPT_Clear"&&id!="VKiPT_CheckSplit"&&id!="VKiPT_LowHeight"&&id!="VKiPT_AboveCeiling"&&(!Update2Boundary.Active||(id!="VKiPT_About"&&id!="VKiPT_Rollback"));
 
         // ------------------------------------------------------------ значки под тему Revit (светлая / тёмная)
 
@@ -666,6 +646,9 @@ namespace VKiPT.Utilities.Loader
 
         public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
         {
+            if(TargetType=="VKiPT.Utilities.ClearHeightCommand"||TargetType=="VKiPT.Utilities.LowHeightCommand"||TargetType=="VKiPT.Utilities.AbCeilingCommand"){
+                TaskDialog.Show(App.TabName,"Проверки высот и запотолочного пространства перенесены в PBCord.");return Result.Cancelled;
+            }
             if(Update2Boundary.Intercept(TargetType,out var updateResult))return updateResult;
             PipeGapPreview.Invalidate();
             using(HotUpdateQueue.EnterCommand())return ExecuteCore(data,ref message,elements);

@@ -1,7 +1,7 @@
-name: WFAS Tools Update 2.0 Alpha integration
+name: WFAS Tools Update 2.1 Alpha integration
 on:
   push:
-    branches: ['dev/update-2.0']
+    branches: ['dev/update-2.1']
   workflow_dispatch:
 permissions:
   contents: read

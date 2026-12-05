@@ -22,12 +22,17 @@ namespace WFAS.Update.Wpf
         public bool CanRollback { get; }
         public string InstalledChannel { get; }
         public bool CanChangeChannel { get; }
+        public string Source { get; }
+        public string Folder { get; }
+        public string Versions { get; }
+        public string Previous { get; }
         public UpdateViewState(string product,string installed,string channel,string available,string status,string storage,
-            string lastChecked,bool busy,bool canInstall,bool canRollback,string installedChannel=null,bool canChangeChannel=true)
+            string lastChecked,bool busy,bool canInstall,bool canRollback,string installedChannel=null,bool canChangeChannel=true,string source="GitHub",string folder="",string versions="",string previous="—")
         {
             Product=product;Installed=installed;Channel=channel;Available=available;Status=status;Storage=storage;
             LastChecked=lastChecked;Busy=busy;CanInstall=canInstall;CanRollback=canRollback;
             InstalledChannel=installedChannel??channel;CanChangeChannel=canChangeChannel;
+            Source=source;Folder=folder??"";Versions=versions??"";Previous=previous??"—";
         }
     }
 
@@ -41,7 +46,12 @@ namespace WFAS.Update.Wpf
         readonly ProgressBar progress;
         readonly ComboBox channelSelector;
         readonly Action<string> changeChannel;
-        bool rendering;
+        readonly ComboBox sourceSelector;
+        readonly TextBox folderInput;
+        readonly Button saveSource;
+        readonly TextBlock versionDetails,previous;
+        readonly Action<string,string> changeSource;
+        bool rendering,sourceDirty;
         static Brush BrushFrom(string value)=>(Brush)new BrushConverter().ConvertFromString(value);
         static readonly Brush Ink=BrushFrom("#17202D"),Muted=BrushFrom("#536174"),Accent=BrushFrom("#1766CC");
         static TextBlock Text(string value,double size,Brush color)
@@ -52,13 +62,13 @@ namespace WFAS.Update.Wpf
                 BorderBrush=primary?Accent:BrushFrom("#CBD3DF"),BorderThickness=new Thickness(1),FontSize=13};
         static Border Section(UIElement child)=>new Border{Child=child,Background=Brushes.White,BorderBrush=BrushFrom("#E0E5EC"),
             BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(8),Padding=new Thickness(16),Margin=new Thickness(0,0,0,12)};
-        public UpdateWindow(IntPtr owner,Func<UpdateViewState> read,Action check,Action install,Action rollback,Action<string> changeChannel=null)
+        public UpdateWindow(IntPtr owner,Func<UpdateViewState> read,Action check,Action install,Action rollback,Action<string> changeChannel=null,Action<string,string> changeSource=null)
         {
             this.read=read??throw new ArgumentNullException(nameof(read));
             this.check=check??throw new ArgumentNullException(nameof(check));
             this.install=install??throw new ArgumentNullException(nameof(install));
-            this.rollback=rollback??throw new ArgumentNullException(nameof(rollback));this.changeChannel=changeChannel;
-            Title="Центр обновлений WFAS";Width=620;Height=590;MinWidth=400;MinHeight=320;
+            this.rollback=rollback??throw new ArgumentNullException(nameof(rollback));this.changeChannel=changeChannel;this.changeSource=changeSource;
+            Title="Центр обновлений WFAS";Width=620;Height=730;MinWidth=400;MinHeight=320;
             WindowStartupLocation=owner==IntPtr.Zero?WindowStartupLocation.CenterScreen:WindowStartupLocation.CenterOwner;
             if(owner!=IntPtr.Zero)new WindowInteropHelper(this).Owner=owner;
             ShowInTaskbar=false;Background=BrushFrom("#F5F7FA");FontFamily=new FontFamily("Segoe UI");
@@ -66,6 +76,13 @@ namespace WFAS.Update.Wpf
             var header=Text("Центр обновлений",26,Ink);header.FontWeight=FontWeights.SemiBold;root.Children.Add(header);
                         channel=Text("",13,Muted);root.Children.Add(channel);
             var preferences=new StackPanel();
+            preferences.Children.Add(Text("Источник обновлений",13,Muted));
+            sourceSelector=new ComboBox{MinHeight=36,Margin=new Thickness(0,0,0,8),ItemsSource=new[]{"GitHub","Папка"}};
+            preferences.Children.Add(sourceSelector);
+            folderInput=new TextBox{MinHeight=34,Margin=new Thickness(0,0,0,8),MaxLength=1024,TextWrapping=TextWrapping.NoWrap};
+            preferences.Children.Add(folderInput);
+            saveSource=ButtonFor("Сохранить источник");preferences.Children.Add(saveSource);
+            preferences.Children.Add(Text("Папка: полный локальный или сетевой путь. Сотрудникам нужны только права чтения.",12,Muted));
             preferences.Children.Add(Text("Канал обновлений",13,Muted));
             channelSelector=new ComboBox{MinHeight=36,Margin=new Thickness(0,0,0,8),ItemsSource=new[]{"Stable","Alpha"}};
             preferences.Children.Add(channelSelector);
@@ -87,11 +104,20 @@ namespace WFAS.Update.Wpf
             status=Text("",14,Ink);details.Children.Add(status);
             lastChecked=Text("",12,Muted);details.Children.Add(lastChecked);
             storage=Text("",13,Muted);details.Children.Add(storage);
+            versionDetails=Text("",12,Muted);details.Children.Add(versionDetails);
+            previous=Text("",12,Muted);details.Children.Add(previous);
             root.Children.Add(Section(details));
             rollbackButton=ButtonFor("Вернуться к предыдущей версии");root.Children.Add(rollbackButton);
             root.Children.Add(Text("Обновления применяются в безопасный момент или при следующем запуске Revit. Закройте окно для горячей активации.",12,Muted));
             var close=ButtonFor("Закрыть");close.HorizontalAlignment=HorizontalAlignment.Right;root.Children.Add(close);
             Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+            sourceSelector.SelectionChanged+=(s,e)=>{if(!rendering)sourceDirty=true;folderInput.Visibility=sourceSelector.SelectedItem as string=="Папка"?Visibility.Visible:Visibility.Collapsed;};
+            folderInput.TextChanged+=(s,e)=>{if(!rendering)sourceDirty=true;};
+            saveSource.Click+=(s,e)=>{
+                if(this.changeSource==null)return;
+                sourceDirty=false;
+                Run(()=>this.changeSource(sourceSelector.SelectedItem as string=="Папка"?"Folder":"GitHub",folderInput.Text));
+            };
             channelSelector.SelectionChanged+=(s,e)=>{
                 if(!rendering&&this.changeChannel!=null&&channelSelector.SelectedItem is string selected)
                     Run(()=>this.changeChannel(selected));
@@ -118,8 +144,15 @@ namespace WFAS.Update.Wpf
         {
             try{
                 var s=read();if(s==null)return;
-                channel.Text=s.Product+"  ·  Установлен: "+s.InstalledChannel+"  ·  GitHub";
-                rendering=true;try{channelSelector.SelectedItem=s.Channel;channelSelector.IsEnabled=changeChannel!=null&&!s.Busy&&s.CanChangeChannel;}finally{rendering=false;}
+                channel.Text=s.Product+"  ·  Установлен: "+s.InstalledChannel+"  ·  "+(s.Source=="Folder"?"Папка":"GitHub");
+                rendering=true;try{
+                    channelSelector.SelectedItem=s.Channel;channelSelector.IsEnabled=changeChannel!=null&&!s.Busy&&s.CanChangeChannel;
+                    if(!sourceDirty){sourceSelector.SelectedItem=s.Source=="Folder"?"Папка":"GitHub";folderInput.Text=s.Folder;}
+                    sourceSelector.IsEnabled=folderInput.IsEnabled=changeSource!=null&&!s.Busy&&s.CanChangeChannel;
+                    saveSource.IsEnabled=sourceSelector.IsEnabled;
+                    folderInput.Visibility=sourceSelector.SelectedItem as string=="Папка"?Visibility.Visible:Visibility.Collapsed;
+                }finally{rendering=false;}
+                versionDetails.Text=s.Versions;previous.Text="Предыдущая версия: "+s.Previous;
                 installed.Text=s.Installed;available.Text=s.Available;status.Text=s.Status;
                 storage.Text=s.Storage;lastChecked.Text=s.LastChecked;
                 checkButton.IsEnabled=!s.Busy;installButton.IsEnabled=!s.Busy&&s.CanInstall;

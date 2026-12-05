@@ -54,13 +54,29 @@ namespace WFAS.Update
         {Descriptor=descriptor;ZipName=zipName;ZipSize=size;}
     }
 
-    public sealed class GitHubReleaseClient : IDisposable
+    public sealed class GitHubReleaseClient : IReleaseClient
     {
         const int MaxPages=3,PageSize=30,MaxListBytes=4*1024*1024;
         readonly string product,repo;
         readonly int year;
         readonly Channel channel;
         readonly HttpClient client;
+        static long rateLimitUntilUtcTicks;
+        static string RateLimitMessage(long ticks)=>"Лимит GitHub API исчерпан. Повторная проверка после "+new DateTime(ticks,DateTimeKind.Utc).ToLocalTime().ToString("dd.MM HH:mm:ss")+".";
+        static void RequireQuota(){long until=Interlocked.Read(ref rateLimitUntilUtcTicks);if(until>DateTime.UtcNow.Ticks)throw new HttpRequestException(RateLimitMessage(until));}
+        static void NoteQuota(HttpResponseMessage response){
+            int code=(int)response.StatusCode;if(code!=403&&code!=429)return;
+            bool exhausted=response.Headers.TryGetValues("X-RateLimit-Remaining",out var remaining)&&remaining.Contains("0");
+            var retry=response.Headers.RetryAfter;
+            if(!exhausted&&code!=429&&retry==null)return;
+            var now=DateTimeOffset.UtcNow;var until=now.AddMinutes(1);
+            if(exhausted&&response.Headers.TryGetValues("X-RateLimit-Reset",out var reset)&&long.TryParse(reset.FirstOrDefault(),out long seconds)&&seconds>=0&&seconds<=253402300799L){var time=DateTimeOffset.FromUnixTimeSeconds(seconds).AddSeconds(seconds<253402300794L?5:0);if(time>until)until=time;}
+            if(retry?.Date is DateTimeOffset date&&date>until)until=date;
+            if(retry?.Delta is TimeSpan delta&&delta>TimeSpan.Zero&&delta<=TimeSpan.FromDays(7)&&now.Add(delta)>until)until=now.Add(delta);
+            if(until>now.AddDays(7))until=now.AddDays(7);
+            long value=until.UtcDateTime.Ticks,old;do{old=Interlocked.Read(ref rateLimitUntilUtcTicks);if(old>=value)break;}while(Interlocked.CompareExchange(ref rateLimitUntilUtcTicks,value,old)!=old);
+            RequireQuota();
+        }
         public GitHubReleaseClient(string product,int year,Channel channel)
             :this(product,year,channel,new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false,UseDefaultCredentials=false,Credentials=null}){}
         internal GitHubReleaseClient(string product,int year,Channel channel,HttpMessageHandler handler)
@@ -83,6 +99,7 @@ namespace WFAS.Update
         Uri AssetUri(string tag,string name)=>new Uri("https://github.com/avdeev-dev/"+repo+"/releases/download/"+tag+"/"+name);
         async Task<byte[]> Read(Uri initial,int limit,long? exact,bool asset,CancellationToken token)
         {
+            if(!asset)RequireQuota();
             using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(token)){
                 deadline.CancelAfter(TimeSpan.FromMinutes(2));
                 var ct=deadline.Token;Uri uri=initial;
@@ -97,7 +114,7 @@ namespace WFAS.Update
                                 if(!asset||redirects==3||!AssetRedirect(next))throw new InvalidDataException("Unexpected GitHub redirect");
                                 uri=next;continue;
                             }
-                            if(response.StatusCode!=HttpStatusCode.OK)throw new HttpRequestException("GitHub HTTP "+status);
+                            if(response.StatusCode!=HttpStatusCode.OK){if(!asset)NoteQuota(response);throw new HttpRequestException("GitHub HTTP "+status);}
                             long? length=response.Content.Headers.ContentLength;
                             if(length.HasValue&&(length.Value<=0||length.Value>limit||(exact.HasValue&&length.Value!=exact.Value)))
                                 throw new InvalidDataException("GitHub response length");
