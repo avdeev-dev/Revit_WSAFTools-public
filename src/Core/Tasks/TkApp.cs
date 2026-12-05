@@ -106,7 +106,7 @@ namespace VKiPT.Utilities
             _disposed = true;
             try { AppDomain.CurrentDomain.SetData(QatActionKey, null); } catch { }
             try { _pane?.Detach(); } catch { }
-            try { AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", null); } catch { }
+            try { AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", null); AppDomain.CurrentDomain.SetData(PaneHostKey + ".Log", null); } catch { }
             try { _remindTimer.Stop(); _remindTimer.Dispose(); } catch { }
             try { _firstTimer.Stop(); _firstTimer.Dispose(); } catch { }
             foreach (var f in _forms.ToList()) try { f.Close(); } catch { }
@@ -213,6 +213,8 @@ namespace VKiPT.Utilities
                 _paneRegistered = AppDomain.CurrentDomain.GetData(PaneHostKey + ".Registered") is bool reg && reg;
                 if (!_paneRegistered) return;                   // панель не зарегистрирована — работаем отдельным окном
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", (Func<System.Windows.FrameworkElement>)CreatePaneView);
+                AppDomain.CurrentDomain.SetData(PaneHostKey + ".Log", (Action<Exception>)(ex => CrashLog.Write(ex, "задачи: создание панели")));
+                if (AppDomain.CurrentDomain.GetData(PaneHostKey + ".Refresh") is Action refresh) { refresh(); return; }
                 if (AppDomain.CurrentDomain.GetData(PaneHostKey) is System.Windows.Controls.Panel host)
                 {
                     foreach (var old in host.Children.OfType<TkPaneView>()) old.Detach();
@@ -226,31 +228,35 @@ namespace VKiPT.Utilities
         /// <summary>Новое содержимое панели (прежнее — отключается: оно осталось в уничтоженном окне стыковки).</summary>
         System.Windows.FrameworkElement CreatePaneView()
         {
-            try { _pane?.Detach(); } catch { }
-            _pane = new TkPaneView(this, TkSkin.Dark);
-            return _pane;
+            if (_disposed) throw new ObjectDisposedException(nameof(TkApp));
+            var next = new TkPaneView(this, TkSkin.Dark);
+            var old = _pane;
+            _pane = next;
+            try { old?.Detach(); } catch (Exception ex) { CrashLog.Write(ex, "задачи: отключение предыдущей панели"); }
+            return next;
         }
 
         /// <summary>Показать задачи: закрепляемую панель (из любого места — через внешнее событие Revit), иначе — отдельное окно.</summary>
         public void ShowMain()
         {
             if (_disposed) return;
-            if (!_paneRegistered) { ShowFloating(); return; }
-            if (!Bridge.TryRun(app =>
-            {
+            if (!Bridge.TryRun(app => {
                 if (_disposed) return;
-                try { app.GetDockablePane(new DockablePaneId(PaneGuid)).Show(); }
-                catch (Exception ex) { CrashLog.Write(ex, "задачи: показ панели"); Post(ShowFloating); }
+                try { ShowFromCommand(app); }
+                catch (Exception ex) {
+                    CrashLog.Write(ex, "задачи: показ панели");
+                    Post(() => MessageBox.Show(Owner, "Панель задач недоступна: " + ex.Message, "Задачи ВКиПТ", MessageBoxButtons.OK, MessageBoxIcon.Information));
+                }
             }, out var reason)) Post(() => MessageBox.Show(Owner, reason, "Задачи ВКиПТ", MessageBoxButtons.OK, MessageBoxIcon.Information));
         }
 
-        /// <summary>Показать задачи из команды (контекст Revit API уже есть).</summary>
+        /// <summary>Единый закрепляемый список; не переключаться молча на старую форму.</summary>
         public void ShowFromCommand(UIApplication app)
         {
-            if (_paneRegistered)
-                try { app.GetDockablePane(new DockablePaneId(PaneGuid)).Show(); return; }
-                catch (Exception ex) { CrashLog.Write(ex, "задачи: показ панели"); }
-            ShowFloating();
+            if (_disposed) throw new ObjectDisposedException(nameof(TkApp));
+            if (!_paneRegistered) throw new InvalidOperationException("Панель не зарегистрирована. Требуется перезапуск Revit.");
+            app.GetDockablePane(new DockablePaneId(PaneGuid)).Show();
+            (AppDomain.CurrentDomain.GetData(PaneHostKey + ".Refresh") as Action)?.Invoke();
         }
 
         /// <summary>Отдельное окно со списком (если панель недоступна).</summary>
