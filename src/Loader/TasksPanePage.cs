@@ -5,8 +5,8 @@ using System.Windows.Media;
 
 namespace VKiPT.Utilities.Loader
 {
-    // One session-owned root. Revit owns this page; only its child view may be
-    // recreated, and only after the previous child is no longer in this host.
+    // A root is created for each Revit host construction request. The page owns
+    // only its local child view; the registry never shares a visual across roots.
     internal sealed class TasksPanePage : Page
     {
         readonly Grid host = new Grid();

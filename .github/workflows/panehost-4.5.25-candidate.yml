@@ -1,0 +1,36 @@
+name: Tools PaneHost 4.5.25 candidate
+on:
+  push:
+    branches: ['dev/update-2.1-panehost-4.5.25']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        year: ['2024','2025','2026','2027']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Build exact local full-update candidate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/update2/panehost/build.ps1 -Year '${{ matrix.year }}'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Tools-4.5.25-LOCAL-UPDATE-Revit${{ matrix.year }}
+          path: tasks-output/
+          if-no-files-found: error
+          retention-days: 30

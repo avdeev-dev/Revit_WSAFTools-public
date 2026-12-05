@@ -7,9 +7,9 @@ using Autodesk.Revit.UI.Events;
 
 namespace VKiPT.Utilities.Loader
 {
-    // Revit owns the dockable HWND and the permanent FrameworkElement.
-    // The host never reparents that element and never silently replaces it
-    // with a separate, non-dockable WPF window.
+    // Revit owns the dockable HWND. Each time it rebuilds the native pane host,
+    // it receives a fresh WPF root through IFrameworkElementCreator.
+    // No root or child visual is reused across native host rebuilds.
     public static class TasksPane
     {
         public static readonly Guid PaneGuid = new Guid("6C3F2A91-4B7E-4D58-9E1A-3F0B7C2D8E45");
@@ -76,28 +76,25 @@ namespace VKiPT.Utilities.Loader
             Sessions.Clear();
         }
 
-        sealed class PaneSession : IDockablePaneProvider, IDisposable
+        sealed class PaneSession : IDockablePaneProvider, IFrameworkElementCreator, IDisposable
         {
             internal DockablePaneId Id { get; }
             readonly string key, title;
-            readonly TasksPanePage page;
+            readonly TasksPanePageRegistry pages;
             readonly DeferredPaneOpen request = new DeferredPaneOpen();
             bool registered, dirty = true, disposed, ticking;
             double next;
 
             static double Now => (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
 
-            internal bool Busy => request.Pending || ticking || (page.IsLoaded && page.IsVisible);
+            internal bool Busy => request.Pending || ticking || pages.IsBusy;
 
             internal PaneSession(Guid guid, string title, string key)
             {
                 Id = new DockablePaneId(guid);
                 this.title = title;
                 this.key = key;
-                page = new TasksPanePage(Factory, Log);
-                page.Loaded += (s, e) => MarkDirty();
-                page.Unloaded += (s, e) => MarkDirty();
-                page.IsVisibleChanged += (s, e) => MarkDirty();
+                pages = new TasksPanePageRegistry(Factory, Log, MarkDirty);
             }
 
             Func<FrameworkElement> Factory() =>
@@ -128,14 +125,31 @@ namespace VKiPT.Utilities.Loader
                 AppDomain.CurrentDomain.SetData(key + ".Registered", registered);
                 AppDomain.CurrentDomain.SetData(key + ".Show", (Action)Request);
                 AppDomain.CurrentDomain.SetData(key + ".Refresh", (Action)MarkDirty);
-                AppDomain.CurrentDomain.SetData(key + ".ResetContent", (Action)page.ResetContent);
+                AppDomain.CurrentDomain.SetData(key + ".ResetContent", (Action)pages.ResetContent);
             }
 
             public void SetupDockablePane(DockablePaneProviderData data)
             {
-                data.FrameworkElement = page;
+                data.FrameworkElement = null;
+                data.FrameworkElementCreator = this;
                 data.InitialState = new DockablePaneState { DockPosition = DockPosition.Right };
                 data.VisibleByDefault = false;
+            }
+
+            public FrameworkElement CreateFrameworkElement()
+            {
+                if (disposed) throw new ObjectDisposedException(nameof(PaneSession));
+                try
+                {
+                    var created = pages.Create();
+                    Trace.WriteLine(title + ": Revit requested fresh pane root #" + pages.CreatedCount);
+                    return created;
+                }
+                catch (Exception ex)
+                {
+                    Log(ex);
+                    throw;
+                }
             }
 
             internal void MarkDirty()
@@ -161,18 +175,19 @@ namespace VKiPT.Utilities.Loader
                 {
                     bool exists = registered && DockablePane.PaneExists(Id);
                     bool shown = exists && ui.GetDockablePane(Id).IsShown();
-                    bool ready = shown && page.IsLoaded && (page.HasContent || Factory() != null);
+                    bool ready = shown && pages.IsReady;
+                    bool documentOpen = ui.ActiveUIDocument != null;
 
                     if (request.Pending)
                     {
-                        switch (request.Step(Now, registered, exists, shown, ready))
+                        switch (request.Step(Now, registered, exists, shown, ready, documentOpen))
                         {
                             case PaneDecision.Show:
                                 ui.GetDockablePane(Id).Show();
                                 return;
 
                             case PaneDecision.Ready:
-                                if (page.TryPopulate())
+                                if (pages.TryPopulateCurrent())
                                 {
                                     request.Complete();
                                     dirty = false;
@@ -202,7 +217,7 @@ namespace VKiPT.Utilities.Loader
 
                     // Restored visibility or service initialization. No implicit Show.
                     dirty = false;
-                    if (ready && page.TryPopulate())
+                    if (ready && pages.TryPopulateCurrent())
                         RefreshView();
                 }
                 catch (Exception ex)
