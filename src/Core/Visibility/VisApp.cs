@@ -89,7 +89,7 @@ namespace VKiPT.Utilities
         {
             try
             {
-                _paneRegistered = AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action<bool>;
+                _paneRegistered = AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action;
                 _dark = FluentTheme.RevitDark();
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", (Func<System.Windows.FrameworkElement>)CreateView);
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".Log", (Action<Exception>)(ex => CrashLog.Write(ex, "видимость: PaneHost")));
@@ -114,13 +114,12 @@ namespace VKiPT.Utilities
         public void ShowPane(UIApplication app)
         {
             if (_disposed) return;
-            if (!(AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action<bool> show))
+            if (!(AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action show))
             {
                 TaskDialog.Show("Фильтры и видимость", "PaneHost недоступен. Требуется перезапуск Revit.");
                 return;
             }
-            bool floating = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Shift) != 0;
-            show(floating);
+            show();
         }
 
         /// <summary>Прочитать состояние вида и показать в панели.</summary>

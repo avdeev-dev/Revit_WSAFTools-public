@@ -38,6 +38,7 @@ namespace VKiPT.Utilities
         List<TaskItem> _tasks = new List<TaskItem>();
         bool _init, _pending, _detached;
         int _gen;
+        int _reloadToken;
 
         TasksSettings S => _app.Settings;
         string CurrentPath => _app.PathFor(S.Shared);
@@ -138,9 +139,15 @@ namespace VKiPT.Utilities
             _search.TextChanged += (s, e) => Safe(Fill, "поиск");
             _init = true;
 
-            // при стыковке Revit переносит содержимое (Loaded/Unloaded) — здесь только отложенный запрос, без перестройки дерева
-            Unloaded += (s, e) => { ++_gen; };
-            IsVisibleChanged += (s, e) => { ++_gen; };
+            // Revit unloads/reloads the child view while docking. Invalidate an in-flight
+            // file read, then request a fresh snapshot after WPF has completed rehosting.
+            Loaded += (s, e) => ScheduleReload();
+            Unloaded += (s, e) => InvalidatePendingReload();
+            IsVisibleChanged += (s, e) =>
+            {
+                if (IsVisible) ScheduleReload();
+                else InvalidatePendingReload();
+            };
         }
 
         void UpdateFilter()
@@ -155,19 +162,44 @@ namespace VKiPT.Utilities
 
         // ------------------------------------------------------------ загрузка — в фоне, применение — отложенно
 
-        public void RequestReload()
+        void ScheduleReload()
         {
-            if (_pending || _detached || !IsLoaded || !IsVisible) return;
-            _pending = true;
+            if (_detached) return;
             try
             {
                 Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
                 {
+                    if (!_detached && IsLoaded && IsVisible) RequestReload();
+                }));
+            }
+            catch { }
+        }
+
+        void InvalidatePendingReload()
+        {
+            ++_gen;
+            ++_reloadToken;
+            _pending = false;
+        }
+
+        public void RequestReload()
+        {
+            if (_pending || _detached || !IsLoaded || !IsVisible) return;
+            _pending = true;
+            int token = ++_reloadToken;
+            try
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
+                {
+                    if (token != _reloadToken) return;
                     _pending = false;
                     if (!_detached && IsLoaded && IsVisible) Safe(StartLoad, "обновление");
                 }));
             }
-            catch { _pending = false; }
+            catch
+            {
+                if (token == _reloadToken) _pending = false;
+            }
         }
 
         void StartLoad()

@@ -211,7 +211,7 @@ namespace VKiPT.Utilities
         {
             try
             {
-                _paneRegistered = AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action<bool>;
+                _paneRegistered = AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action;
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", (Func<System.Windows.FrameworkElement>)CreatePaneView);
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".Log", (Action<Exception>)(ex => CrashLog.Write(ex, "задачи: PaneHost")));
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".RefreshView", (Action)(() => _pane?.RequestReload()));
@@ -249,13 +249,12 @@ namespace VKiPT.Utilities
         public void ShowFromCommand(UIApplication app)
         {
             if (_disposed) return;
-            if (!(AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action<bool> show))
+            if (!(AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action show))
             {
                 TaskDialog.Show("Задачи ВКиПТ", "PaneHost недоступен. Требуется перезапуск Revit.");
                 return;
             }
-            bool floating = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Shift) != 0;
-            show(floating);
+            show();
         }
 
         /// <summary>Отдельное окно со списком (если панель недоступна).</summary>

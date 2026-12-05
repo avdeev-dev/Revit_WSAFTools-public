@@ -22,27 +22,28 @@ static class TasksPaneSmoke
         factory=()=>{calls++;return first;};
         Check(page.TryPopulate()&&host.Children.Count==1&&ReferenceEquals(host.Children[0],first),"single persistent WPF child");
         factory=()=>throw new Exception("must not recreate");
-        Check(page.TryPopulate()&&calls==1&&ReferenceEquals(page.Content,host)&&host.Children.Contains(first),"new factory never replaces session view");
+        Check(page.TryPopulate()&&calls==1&&ReferenceEquals(page.Content,host)&&host.Children.Contains(first),"attached session view is retained");
+        host.Children.Remove(first);
+        Check(!page.HasContent,"detached WPF child is detected");
+        var second=new TextBlock{Text="restored"};
+        factory=()=>{calls++;return second;};
+        Check(page.TryPopulate()&&calls==2&&host.Children.Count==1&&ReferenceEquals(host.Children[0],second),"detached WPF child is recreated in stable host");
+
         var r=new DeferredPaneOpen();
-        r.Request(0,false);
+        r.Request(0);
         Check(r.Step(1,true,false,false,false)==PaneDecision.Wait,"registered missing pane waits");
-        r.Request(8,false);
-        Check(r.Step(9,true,true,false,false)==PaneDecision.Show,"later native creation shows once");
-        Check(r.Step(9.1,true,true,false,false)==PaneDecision.Wait,"no duplicate native Show");
-        Check(r.Step(9.2,true,true,true,true)==PaneDecision.Ready,"shown and ready");
+        Check(r.Step(2,true,true,false,false)==PaneDecision.Show,"later native creation shows once");
+        Check(r.Step(2.1,true,true,false,false)==PaneDecision.Wait,"no duplicate native Show");
+        Check(r.Step(2.2,true,true,true,true)==PaneDecision.Ready,"shown and ready");
         r.Complete();
-        Check(!r.Pending&&!r.Floating,"successful completion");
-        r.Request(10,false);
-        r.Request(19,false);
-        Check(r.Step(20,true,false,false,false)==PaneDecision.Floating,"repeated clicks do not extend deadline");
-        r.UseFloating();r.Complete();r.Request(21,false);
-        Check(r.Step(21,true,true,true,true)==PaneDecision.Floating,"fallback sticky within session");
-        r=new DeferredPaneOpen();r.Request(0,true);
-        Check(r.Step(0,true,true,false,false)==PaneDecision.Floating,"explicit floating bypasses native show");
-        r=new DeferredPaneOpen();r.Request(0,false);
-        Check(r.Step(0,false,false,false,false)==PaneDecision.Floating,"unregistered pane falls back");
-        r=new DeferredPaneOpen();r.Request(0,false);
-        Check(r.Step(11,true,true,true,false)==PaneDecision.Floating,"visible but not ready times out");
+        Check(!r.Pending,"successful completion");
+        r.Request(10);
+        r.Request(59);
+        Check(r.Step(69.9,true,false,false,false)==PaneDecision.Wait,"repeat clicks do not extend wait deadline");
+        Check(r.Step(70,true,false,false,false)==PaneDecision.Failed,"native pane timeout reports failure without floating fallback");
+        r.Complete();
+        r.Request(71);
+        Check(r.Step(71,false,false,false,false)==PaneDecision.Failed,"unregistered pane fails without floating fallback");
         Console.WriteLine("WPF and lifecycle smoke only; native Revit docking not tested.");
     }
 }

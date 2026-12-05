@@ -81,10 +81,20 @@ namespace VKiPT.Utilities
             _debounce = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(350) };
             _debounce.Tick += (s, e) => Safe(() => { _debounce.Stop(); if (!_detached && IsLoaded && IsVisible) { _dirty = false; _svc.Refresh(); } }, "обновление");
 
-            // при стыковке Revit переносит содержимое — только отложенный запрос
-            // PaneHost schedules refresh on Revit Idling; the visual events only mark dirty.
-            Unloaded += (s, e) => { _dirty = true; };
-            IsVisibleChanged += (s, e) => { _dirty = true; };
+            // Revit can unload/reload the child view while rehosting. Refresh only
+            // after WPF has completed the new visual attachment.
+            Loaded += (s, e) => ScheduleRefresh();
+            Unloaded += (s, e) =>
+            {
+                _dirty = true;
+                _debounce.Stop();
+            };
+            IsVisibleChanged += (s, e) =>
+            {
+                _dirty = true;
+                if (IsVisible) ScheduleRefresh();
+                else _debounce.Stop();
+            };
             Render();
         }
 
@@ -106,6 +116,19 @@ namespace VKiPT.Utilities
         {
             if (_detached) return;
             try { Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => { if (!_detached) Safe(a, "показ"); })); } catch { }
+        }
+
+        void ScheduleRefresh()
+        {
+            if (_detached) return;
+            try
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
+                {
+                    if (!_detached && IsLoaded && IsVisible) RequestRefresh();
+                }));
+            }
+            catch { }
         }
 
         /// <summary>Вид сменился или модель изменилась — обновить (не чаще чем раз в 350 мс; скрытая панель — при показе).</summary>
