@@ -2,6 +2,9 @@
  <PropertyGroup><OutputType>Exe</OutputType><TargetFrameworks>net48;net8.0-windows;net10.0-windows</TargetFrameworks><UseWPF>true</UseWPF><LangVersion>latest</LangVersion></PropertyGroup>
  <ItemGroup><Compile Include="../../../src/Bootstrap/UI/UpdateWindow.cs" Link="UpdateWindow.cs"/></ItemGroup>
  <ItemGroup Condition="'$(TargetFramework)' == 'net48'"><PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="[1.0.3]" PrivateAssets="all"/></ItemGroup>
- <ItemGroup><Compile Include="../../../src/Loader/TasksPanePage.cs" Link="TasksPanePage.cs"/></ItemGroup>
+ <ItemGroup>
+  <Compile Include="../../../src/Loader/TasksPanePage.cs" Link="TasksPanePage.cs"/>
+  <Compile Include="../../../src/Loader/TasksPanePageRegistry.cs" Link="TasksPanePageRegistry.cs"/>
+ </ItemGroup>
  <ItemGroup><Compile Include="../../../src/Loader/DeferredPaneOpen.cs" Link="DeferredPaneOpen.cs"/></ItemGroup>
 </Project>

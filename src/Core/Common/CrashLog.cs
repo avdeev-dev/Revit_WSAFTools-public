@@ -35,7 +35,7 @@ namespace VKiPT.Utilities
                            .Append(" CurrentThread=").Append(Thread.CurrentThread.ManagedThreadId)
                            .Append(" Apartment=").Append(Thread.CurrentThread.GetApartmentState())
                            .Append(" ExceptionSource=").Append(e.Exception?.Source ?? "<null>")
-                           .Append(" HResult=0x").Append(e.Exception?.HResult.ToString("X8") ?? "<null>")
+                           .Append(" HResult=0x").Append(e.Exception == null ? "<null>" : e.Exception.HResult.ToString("X8"))
                            .Append(" TargetSite=").Append(e.Exception?.TargetSite?.ToString() ?? "<null>")
                            .Append(" Inner=").Append(e.Exception?.InnerException?.GetType().FullName ?? "<null>");
                     if (reparent)

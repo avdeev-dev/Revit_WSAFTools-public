@@ -54,7 +54,7 @@ namespace VKiPT.Utilities.Loader
             ReferenceEquals(content.Parent, host) &&
             ReferenceEquals(VisualTreeHelper.GetParent(content), host);
 
-        internal string DiagnosticSnapshot => diagnosticSnapshot ?? "PanePage diagnostics not captured.";
+        internal string DiagnosticSnapshot => (diagnosticSnapshot ?? "PanePage diagnostics not captured.") + " CurrentSourceChange=" + lastSourceChange;
 
         void OnSourceChanged(object sender, SourceChangedEventArgs e)
         {
