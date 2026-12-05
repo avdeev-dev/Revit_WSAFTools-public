@@ -30,7 +30,7 @@ namespace VKiPT.Utilities
         int _tab;             // 0 — связи, 1 — модель
         int _linkMode;        // 0 — рабочие наборы связей, 1 — видимость связей
         int _section;         // 0 — элементы, 1 — аннотации, 2 — фильтры
-        bool _detached, _dirty = true;
+        bool _detached;
         string _message;
 
         void Safe(Action a, string where)
@@ -79,19 +79,17 @@ namespace VKiPT.Utilities
             Grid.SetRow(scroll, 4); Children.Add(scroll);
 
             _debounce = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(350) };
-            _debounce.Tick += (s, e) => Safe(() => { _debounce.Stop(); if (!_detached && IsLoaded && IsVisible) { _dirty = false; _svc.Refresh(); } }, "обновление");
+            _debounce.Tick += (s, e) => Safe(() => { _debounce.Stop(); if (!_detached && IsLoaded && IsVisible) _svc.Refresh(); }, "обновление");
 
             // Revit can unload/reload the child view while rehosting. Refresh only
             // after WPF has completed the new visual attachment.
             Loaded += (s, e) => ScheduleRefresh();
             Unloaded += (s, e) =>
             {
-                _dirty = true;
                 _debounce.Stop();
             };
             IsVisibleChanged += (s, e) =>
             {
-                _dirty = true;
                 if (IsVisible) ScheduleRefresh();
                 else _debounce.Stop();
             };
@@ -135,14 +133,13 @@ namespace VKiPT.Utilities
         public void RequestRefresh()
         {
             if (_detached) return;
-            _dirty = true;
             try { Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => Safe(() => { if (!_detached) { _debounce.Stop(); _debounce.Start(); } }, "обновление"))); } catch { }
         }
 
         public void Apply(VisSnapshot snap, string message)
         {
             if (_detached) return;
-            if (!IsLoaded || !IsVisible) { _dirty = true; return; }
+            if (!IsLoaded || !IsVisible) return;
             _snap = snap ?? new VisSnapshot();
             _message = message;
             Render();
