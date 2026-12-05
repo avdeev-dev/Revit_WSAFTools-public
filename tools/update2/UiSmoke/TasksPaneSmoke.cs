@@ -14,6 +14,7 @@ static class TasksPaneSmoke
         var page=pages.Create();
         var host=(Grid)page.Content;
 
+        Check(page.DiagnosticSnapshot.Contains("HwndHostCount=") && page.DiagnosticSnapshot.Contains("DispatcherThread="),"pane root records dispatcher and native HWND inventory");
         Check(!page.TryPopulate()&&host.Children.Count==1,"missing service retains initial placeholder");
         factory=()=>{throw new InvalidOperationException("test");};
         Check(!page.TryPopulate()&&errors==1&&host.Children.Count==1,"factory failure retains placeholder");
@@ -33,6 +34,7 @@ static class TasksPaneSmoke
         var secondHost=(Grid)secondPage.Content;
         var second=new TextBlock{Text="second"};
         factory=()=>{calls++;return second;};
+        Check(pages.GetDiagnosticsSnapshot().Contains("PagesCreated=2"),"registry reports root count and snapshots");
         Check(!ReferenceEquals(page,secondPage),"each Revit host request receives a fresh WPF root");
         Check(secondPage.TryPopulate()&&calls==2&&secondHost.Children.Count==1&&ReferenceEquals(secondHost.Children[0],second),"fresh root creates its own child view");
         Check(page.HasContent&&secondPage.HasContent&&lifecycle>0,"old and current roots are tracked without sharing visuals");

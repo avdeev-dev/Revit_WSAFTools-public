@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Text;
 using System.Threading;
 using System.Windows;
 
@@ -7,8 +9,8 @@ namespace VKiPT.Utilities.Loader
 {
     // Tracks the WPF roots created for one registered Revit pane. Revit may
     // discard a native host and request another FrameworkElement; every request
-    // receives a new Page, while weak references let us reset any still-live
-    // roots after a permitted Core hot activation without retaining old HWNDs.
+    // receives a new Page, while weak references let us reset all live roots
+    // after a permitted Core hot activation without retaining old HWNDs.
     internal sealed class TasksPanePageRegistry
     {
         readonly Func<Func<FrameworkElement>> getFactory;
@@ -17,7 +19,6 @@ namespace VKiPT.Utilities.Loader
         readonly List<WeakReference<TasksPanePage>> pages = new List<WeakReference<TasksPanePage>>();
         TasksPanePage current;
 
-        internal TasksPanePage Current => current;
         internal int CreatedCount { get; private set; }
 
         internal bool IsBusy
@@ -69,6 +70,28 @@ namespace VKiPT.Utilities.Loader
             PruneDeadPages();
             NotifyLifecycleChanged();
             return page;
+        }
+
+        internal string GetDiagnosticsSnapshot()
+        {
+            var sb = new StringBuilder();
+            sb.Append("PagesCreated=").Append(CreatedCount)
+              .Append(" Tracked=").Append(pages.Count)
+              .Append(" CurrentPage=").Append(current == null ? "<null>" : RuntimeHelpers.GetHashCode(current).ToString("X"));
+            int alive = 0;
+            for (int i = pages.Count - 1; i >= 0; i--)
+            {
+                if (!pages[i].TryGetTarget(out var page))
+                {
+                    pages.RemoveAt(i);
+                    continue;
+                }
+                alive++;
+                sb.AppendLine();
+                sb.Append(page.DiagnosticSnapshot);
+            }
+            sb.Append(" Alive=").Append(alive);
+            return sb.ToString();
         }
 
         internal bool TryPopulateCurrent()

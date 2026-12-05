@@ -1,7 +1,7 @@
-name: Tools PaneHost 4.5.25 candidate
+name: Tools PaneHost 4.5.26 diagnostics candidate
 on:
   push:
-    branches: ['dev/update-2.1-panehost-4.5.25']
+    branches: ['dev/update-2.1-panehost-4.5.26-diagnostics']
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,14 +23,14 @@ jobs:
           dotnet-version: |
             8.0.x
             10.0.x
-      - name: Build exact local full-update candidate
+      - name: Build exact local full-update diagnostic candidate
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./tools/update2/panehost/build.ps1 -Year '${{ matrix.year }}'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Tools-4.5.25-LOCAL-UPDATE-Revit${{ matrix.year }}
+          name: Tools-4.5.26-DIAGNOSTIC-Revit${{ matrix.year }}
           path: tasks-output/
           if-no-files-found: error
           retention-days: 30

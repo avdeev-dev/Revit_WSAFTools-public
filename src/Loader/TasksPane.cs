@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Text;
 using System.Windows;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Events;
@@ -83,6 +84,9 @@ namespace VKiPT.Utilities.Loader
             readonly TasksPanePageRegistry pages;
             readonly DeferredPaneOpen request = new DeferredPaneOpen();
             bool registered, dirty = true, disposed, ticking;
+            bool lastExists, lastShown, lastReady, lastDocumentOpen;
+            string lastAction = "constructed";
+            DateTime lastStateAt = DateTime.Now;
             double next;
 
             static double Now => (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
@@ -110,6 +114,31 @@ namespace VKiPT.Utilities.Loader
                 catch { }
             }
 
+            string GetDiagnosticsSnapshot()
+            {
+                var sb = new StringBuilder();
+                sb.Append(title).Append(" GUID=").Append(Id.Guid)
+                  .Append(" Registered=").Append(registered)
+                  .Append(" LastExists=").Append(lastExists)
+                  .Append(" LastShown=").Append(lastShown)
+                  .Append(" LastReady=").Append(lastReady)
+                  .Append(" LastDocumentOpen=").Append(lastDocumentOpen)
+                  .Append(" LastAction=").Append(lastAction)
+                  .Append(" LastStateAt=").Append(lastStateAt.ToString("O"))
+                  .Append(" RequestPending=").Append(request.Pending)
+                  .Append(" Dirty=").Append(dirty)
+                  .Append(" Ticking=").Append(ticking);
+                sb.AppendLine();
+                sb.Append(pages.GetDiagnosticsSnapshot());
+                return sb.ToString();
+            }
+
+            void RecordState(string action)
+            {
+                lastAction = action;
+                lastStateAt = DateTime.Now;
+            }
+
             internal void Register(UIControlledApplication app)
             {
                 try
@@ -126,6 +155,8 @@ namespace VKiPT.Utilities.Loader
                 AppDomain.CurrentDomain.SetData(key + ".Show", (Action)Request);
                 AppDomain.CurrentDomain.SetData(key + ".Refresh", (Action)MarkDirty);
                 AppDomain.CurrentDomain.SetData(key + ".ResetContent", (Action)pages.ResetContent);
+                AppDomain.CurrentDomain.SetData(key + ".Diagnostics", (Func<string>)GetDiagnosticsSnapshot);
+                RecordState("Registered");
             }
 
             public void SetupDockablePane(DockablePaneProviderData data)
@@ -142,6 +173,7 @@ namespace VKiPT.Utilities.Loader
                 try
                 {
                     var created = pages.Create();
+                    RecordState("CreateFrameworkElement#" + pages.CreatedCount);
                     Trace.WriteLine(title + ": Revit requested fresh pane root #" + pages.CreatedCount);
                     return created;
                 }
@@ -154,7 +186,11 @@ namespace VKiPT.Utilities.Loader
 
             internal void MarkDirty()
             {
-                if (!disposed) dirty = true;
+                if (!disposed)
+                {
+                    dirty = true;
+                    RecordState("MarkDirty");
+                }
             }
 
             void Request()
@@ -163,6 +199,7 @@ namespace VKiPT.Utilities.Loader
                 request.Request(Now);
                 dirty = true;
                 next = 0;
+                RecordState("ShowRequested");
             }
 
             internal void Tick(UIApplication ui)
@@ -177,12 +214,18 @@ namespace VKiPT.Utilities.Loader
                     bool shown = exists && ui.GetDockablePane(Id).IsShown();
                     bool ready = shown && pages.IsReady;
                     bool documentOpen = ui.ActiveUIDocument != null;
+                    lastExists = exists;
+                    lastShown = shown;
+                    lastReady = ready;
+                    lastDocumentOpen = documentOpen;
+                    RecordState("IdlingTick");
 
                     if (request.Pending)
                     {
                         switch (request.Step(Now, registered, exists, shown, ready, documentOpen))
                         {
                             case PaneDecision.Show:
+                                RecordState("DockablePane.Show");
                                 ui.GetDockablePane(Id).Show();
                                 return;
 
@@ -222,6 +265,7 @@ namespace VKiPT.Utilities.Loader
                 }
                 catch (Exception ex)
                 {
+                    RecordState("TickException:" + ex.GetType().Name);
                     if (request.Pending) ReportFailure(ex);
                     else
                     {
@@ -239,6 +283,7 @@ namespace VKiPT.Utilities.Loader
             {
                 request.Complete();
                 dirty = false;
+                RecordState("ReportFailure:" + ex.GetType().Name);
                 Log(ex);
                 try
                 {
@@ -254,7 +299,7 @@ namespace VKiPT.Utilities.Loader
             {
                 disposed = true;
                 request.Complete();
-                foreach (var suffix in new[] { ".Show", ".Refresh", ".Registered", ".Factory", ".RefreshView", ".ResetContent", ".Log" })
+                foreach (var suffix in new[] { ".Show", ".Refresh", ".Registered", ".Factory", ".RefreshView", ".ResetContent", ".Log", ".Diagnostics" })
                     AppDomain.CurrentDomain.SetData(key + suffix, null);
             }
         }

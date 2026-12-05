@@ -1,8 +1,8 @@
 {
   "repository": "avdeev-dev/Revit_WSAFTools-public",
-  "commit": "526fa050f4a2d6da80f75652750fed5c2165f6ac",
-  "branch": "dev/update-2.1-panehost-4.5.24",
-  "run": 47564298024,
-  "artifact": "Tools-4.5.24-LOCAL-UPDATE-Revit",
-  "version": "4.5.24"
+  "commit": "8f044f7e503ed3ea6fd7e90c5e773d0547514b12",
+  "branch": "dev/update-2.1-panehost-4.5.25",
+  "run": 47567350985,
+  "artifact": "Tools-4.5.25-LOCAL-UPDATE-Revit",
+  "version": "4.5.25"
 }
