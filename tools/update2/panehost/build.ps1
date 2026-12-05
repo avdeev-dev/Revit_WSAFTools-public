@@ -3,11 +3,11 @@ $ErrorActionPreference='Stop'
 Set-Location (Join-Path $PSScriptRoot '../../..')
 $p=Get-Content tools/update2/panehost/baseline.json -Raw | ConvertFrom-Json
 $v=(Get-Content VERSION.txt -Raw).Trim()
-if($v -ne '4.5.23' -or (Get-Content src/Loader/VERSION.txt -Raw).Trim() -ne $v -or $env:GITHUB_REPOSITORY -cne $p.repository){throw 'Wrong target'}
+if($v -ne '4.5.24' -or (Get-Content src/Loader/VERSION.txt -Raw).Trim() -ne $v -or $env:GITHUB_REPOSITORY -cne $p.repository){throw 'Wrong target'}
 $raw=gh api "repos/$($p.repository)/actions/runs/$($p.run)"
 if($LASTEXITCODE -ne 0){throw 'Baseline CI unavailable'}
 $r=$raw | ConvertFrom-Json
-if($r.head_sha -cne $p.commit -or $r.head_branch -cne 'dev/update-2.1-tasks-docking' -or $r.status -ne 'completed' -or $r.conclusion -ne 'success'){throw 'Baseline run mismatch'}
+if($r.head_sha -cne $p.commit -or $r.head_branch -cne 'dev/update-2.1-panehost-4.5.23' -or $r.status -ne 'completed' -or $r.conclusion -ne 'success'){throw 'Baseline run mismatch'}
 gh run download $p.run --repo $p.repository --name "$($p.artifact)$Year" --dir tasks-baseline-input
 if($LASTEXITCODE -ne 0){throw 'Baseline artifact unavailable'}
 if($Year -eq '2024'){

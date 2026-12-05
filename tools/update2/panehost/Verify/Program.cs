@@ -16,7 +16,7 @@ static class Program
   string stem=ReleaseDescriptor.AssetStem("WFAS_Tools",year,Version.Parse(a[3]));
   var desc=ReleaseDescriptor.Decode(File.ReadAllBytes(Path.Combine(a[1],stem+"-release.txt")));
   var y=desc.Identity;
-  Check(x.Product==y.Product&&x.Product=="WFAS_Tools"&&x.RevitYear==year&&y.RevitYear==year&&x.Version==new Version(4,5,22)&&y.Version==Version.Parse(a[3])&&desc.Commit==a[4]&&x.Channel==Channel.Alpha&&y.Channel==Channel.Alpha,"pinned source and candidate identity");
+  Check(x.Product==y.Product&&x.Product=="WFAS_Tools"&&x.RevitYear==year&&y.RevitYear==year&&x.Version==new Version(4,5,23)&&y.Version==Version.Parse(a[3])&&desc.Commit==a[4]&&x.Channel==Channel.Alpha&&y.Channel==Channel.Alpha,"pinned source and candidate identity");
   PackageVerifier.Verify(File.ReadAllBytes(Path.Combine(a[0],"seed.zip")),x,l);
   PackageVerifier.Verify(File.ReadAllBytes(Path.Combine(a[1],stem+".zip")),y,l);
   Check(x.BootstrapHash==y.BootstrapHash&&x.DependencyHash==y.DependencyHash&&x.LoaderHash!=y.LoaderHash&&x.CoreHash!=y.CoreHash,"exact Bootstrap and manifest; changed Loader/Core");

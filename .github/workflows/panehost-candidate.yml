@@ -1,7 +1,7 @@
-name: Tools PaneHost 4.5.23 candidate
+name: Tools PaneHost 4.5.24 candidate
 on:
   push:
-    branches: ['dev/update-2.1-panehost-4.5.23']
+    branches: ['dev/update-2.1-panehost-4.5.24']
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,7 +30,7 @@ jobs:
         run: ./tools/update2/panehost/build.ps1 -Year '${{ matrix.year }}'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Tools-4.5.23-LOCAL-UPDATE-Revit${{ matrix.year }}
+          name: Tools-4.5.24-LOCAL-UPDATE-Revit${{ matrix.year }}
           path: tasks-output/
           if-no-files-found: error
           retention-days: 30
