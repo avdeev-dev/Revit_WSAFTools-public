@@ -137,7 +137,7 @@ namespace VKiPT.Utilities.Loader
                     }
                     bool exists = registered && DockablePane.PaneExists(Id);
                     bool shown = exists && ui.GetDockablePane(Id).IsShown();
-                    bool ready = shown && page.IsLoaded && page.IsVisible;
+                    bool ready = shown && page.IsLoaded && page.IsVisible && (page.HasContent || Factory() != null);
                     if (request.Pending)
                     {
                         switch (request.Step(Now, registered, exists, shown, ready))
@@ -222,7 +222,7 @@ namespace VKiPT.Utilities.Loader
             void ReportFailure(Exception ex)
             {
                 request.Complete(); dirty = false; Log(ex);
-                TaskDialog.Show(title, "Не удалось открыть интерфейс: " + ex.Message);
+                try { TaskDialog.Show(title, "Не удалось открыть интерфейс: " + ex.Message); } catch (Exception dialogError) { Log(dialogError); }
             }
             public void Dispose()
             {

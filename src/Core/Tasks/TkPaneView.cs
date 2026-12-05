@@ -139,9 +139,8 @@ namespace VKiPT.Utilities
             _init = true;
 
             // при стыковке Revit переносит содержимое (Loaded/Unloaded) — здесь только отложенный запрос, без перестройки дерева
-            Loaded += (s, e) => RequestReload();
             Unloaded += (s, e) => { ++_gen; };
-            IsVisibleChanged += (s, e) => { ++_gen; if (IsVisible) RequestReload(); };
+            IsVisibleChanged += (s, e) => { ++_gen; };
         }
 
         void UpdateFilter()

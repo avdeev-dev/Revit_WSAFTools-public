@@ -3,4 +3,5 @@
  <ItemGroup><Compile Include="../../../src/Bootstrap/UI/UpdateWindow.cs" Link="UpdateWindow.cs"/></ItemGroup>
  <ItemGroup Condition="'$(TargetFramework)' == 'net48'"><PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="[1.0.3]" PrivateAssets="all"/></ItemGroup>
  <ItemGroup><Compile Include="../../../src/Loader/TasksPanePage.cs" Link="TasksPanePage.cs"/></ItemGroup>
+ <ItemGroup><Compile Include="../../../src/Loader/DeferredPaneOpen.cs" Link="DeferredPaneOpen.cs"/></ItemGroup>
 </Project>
