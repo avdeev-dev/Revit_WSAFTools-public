@@ -1,0 +1,3 @@
+# Candidate 4.5.22 — Tasks docking
+
+Reproduced after moving a visible pane with a document open, closing blank host, and reopening: GetDockablePane throws native not-created ArgumentException. A new persistent Page via FrameworkElement, no manual reparenting, guarded native lookup, deferred view mutation only while loaded/visible. Retain Tasks data and session service, GUID unchanged. Visibility pane unchanged. Version 4.5.22 avoids collision with test-only 4.5.19–21. This is a hypothesis-based repair, not proof native issue fixed. Requires changed Loader, next-start update, exact existing Bootstrap and manifest; no production publication.

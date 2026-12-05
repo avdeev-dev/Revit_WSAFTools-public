@@ -40,6 +40,7 @@ static class Program
             Assert(!selector.IsEnabled,"busy locks channel selector");
             Assert(Walk<ProgressBar>(window).Single().Visibility==Visibility.Visible,"busy indicator");
         }finally{window.Close();}
+        TasksPaneSmoke.Run();
         Console.WriteLine("PASS "+checks+" WPF UI state assertions; no live Revit or network.");
         return 0;
     }

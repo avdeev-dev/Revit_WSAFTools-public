@@ -139,6 +139,8 @@ namespace VKiPT.Utilities
 
             // при стыковке Revit переносит содержимое (Loaded/Unloaded) — здесь только отложенный запрос, без перестройки дерева
             Loaded += (s, e) => RequestReload();
+            Unloaded += (s, e) => { ++_gen; };
+            IsVisibleChanged += (s, e) => { ++_gen; if (IsVisible) RequestReload(); };
         }
 
         void UpdateFilter()
@@ -155,14 +157,14 @@ namespace VKiPT.Utilities
 
         public void RequestReload()
         {
-            if (_pending || _detached) return;
+            if (_pending || _detached || !IsLoaded || !IsVisible) return;
             _pending = true;
             try
             {
-                Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
                 {
                     _pending = false;
-                    if (!_detached) Safe(StartLoad, "обновление");
+                    if (!_detached && IsLoaded && IsVisible) Safe(StartLoad, "обновление");
                 }));
             }
             catch { _pending = false; }
@@ -190,7 +192,7 @@ namespace VKiPT.Utilities
                 {
                     Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
                     {
-                        if (gen == _gen && !_detached) Safe(() => Apply(tasks, problem), "показ списка");
+                        if (gen == _gen && !_detached && IsLoaded && IsVisible) Safe(() => Apply(tasks, problem), "показ списка");
                     }));
                 }
                 catch { }

@@ -211,7 +211,7 @@ namespace VKiPT.Utilities
             try
             {
                 _paneRegistered = AppDomain.CurrentDomain.GetData(PaneHostKey + ".Registered") is bool reg && reg;
-                if (!_paneRegistered) return;                   // панель не зарегистрирована — работаем отдельным окном
+                if (!_paneRegistered) return;
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", (Func<System.Windows.FrameworkElement>)CreatePaneView);
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".Log", (Action<Exception>)(ex => CrashLog.Write(ex, "задачи: создание панели")));
                 if (AppDomain.CurrentDomain.GetData(PaneHostKey + ".Refresh") is Action refresh) { refresh(); return; }
@@ -253,10 +253,26 @@ namespace VKiPT.Utilities
         /// <summary>Единый закрепляемый список; не переключаться молча на старую форму.</summary>
         public void ShowFromCommand(UIApplication app)
         {
-            if (_disposed) throw new ObjectDisposedException(nameof(TkApp));
-            if (!_paneRegistered) throw new InvalidOperationException("Панель не зарегистрирована. Требуется перезапуск Revit.");
-            app.GetDockablePane(new DockablePaneId(PaneGuid)).Show();
-            (AppDomain.CurrentDomain.GetData(PaneHostKey + ".Refresh") as Action)?.Invoke();
+            if (_disposed) return;
+            var id = new DockablePaneId(PaneGuid);
+            try {
+                bool registered = DockablePane.PaneIsRegistered(id);
+                bool exists = registered && DockablePane.PaneExists(id);
+                if (!exists) {
+                    string detail = !registered ? "Панель задач не зарегистрирована." :
+                        app.ActiveUIDocument == null ? "Откройте модель для доступа к панели задач." :
+                        "Revit не восстановил закрепляемую панель задач. Переключите активный вид и попробуйте снова. Если это не поможет, перезапустите Revit.";
+                    CrashLog.Write(new InvalidOperationException("Tasks pane: registered=" + registered + "; exists=" + exists + "; documentOpen=" + (app.ActiveUIDocument != null)), "задачи: открытие панели");
+                    TaskDialog.Show("Задачи ВКиПТ", detail);
+                    return;
+                }
+                app.GetDockablePane(id).Show();
+                (AppDomain.CurrentDomain.GetData(PaneHostKey + ".Refresh") as Action)?.Invoke();
+                _pane?.RequestReload();
+            } catch (Autodesk.Revit.Exceptions.ArgumentException ex) {
+                CrashLog.Write(ex, "задачи: панель исчезла при открытии");
+                TaskDialog.Show("Задачи ВКиПТ", "Revit не смог открыть панель задач. Переключите активный вид и повторите попытку. Данные задач сохранены.");
+            }
         }
 
         /// <summary>Отдельное окно со списком (если панель недоступна).</summary>
