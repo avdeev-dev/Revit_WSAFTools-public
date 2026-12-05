@@ -1,0 +1,5 @@
+{
+  "next": "4.5.17",
+  "coreProject": "src/Core/VKiPT.Utilities.Core.csproj",
+  "coreOutput": "src/Core/bin/Release"
+}
