@@ -33,8 +33,9 @@ namespace VKiPT.Utilities
         bool _detached, _dirty = true;
         string _message;
 
-        static void Safe(Action a, string where)
+        void Safe(Action a, string where)
         {
+            if (_detached) return;
             try { a(); } catch (Exception ex) { CrashLog.Write(ex, "видимость (панель): " + where); }
         }
 
@@ -78,11 +79,12 @@ namespace VKiPT.Utilities
             Grid.SetRow(scroll, 4); Children.Add(scroll);
 
             _debounce = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(350) };
-            _debounce.Tick += (s, e) => Safe(() => { _debounce.Stop(); if (!_detached && IsVisible) { _dirty = false; _svc.Refresh(); } }, "обновление");
+            _debounce.Tick += (s, e) => Safe(() => { _debounce.Stop(); if (!_detached && IsLoaded && IsVisible) { _dirty = false; _svc.Refresh(); } }, "обновление");
 
             // при стыковке Revit переносит содержимое — только отложенный запрос
-            Loaded += (s, e) => RequestRefresh();
-            IsVisibleChanged += (s, e) => { if (IsVisible && _dirty) RequestRefresh(); };
+            // PaneHost schedules refresh on Revit Idling; the visual events only mark dirty.
+            Unloaded += (s, e) => { _dirty = true; };
+            IsVisibleChanged += (s, e) => { _dirty = true; };
             Render();
         }
 
@@ -117,6 +119,7 @@ namespace VKiPT.Utilities
         public void Apply(VisSnapshot snap, string message)
         {
             if (_detached) return;
+            if (!IsLoaded || !IsVisible) { _dirty = true; return; }
             _snap = snap ?? new VisSnapshot();
             _message = message;
             Render();

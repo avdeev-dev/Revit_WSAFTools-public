@@ -42,8 +42,9 @@ namespace VKiPT.Utilities
         TasksSettings S => _app.Settings;
         string CurrentPath => _app.PathFor(S.Shared);
 
-        static void Safe(Action a, string where)
+        void Safe(Action a, string where)
         {
+            if (_detached) return;
             try { a(); } catch (Exception ex) { CrashLog.Write(ex, "задачи (панель): " + where); }
         }
 

@@ -14,6 +14,8 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
 
     <RevitVersion Condition="'$(RevitVersion)' == ''">2024</RevitVersion>
+    <WFASRevitApiPackageVersion Condition="'$(RevitVersion)' == '2024'">[2024.3.10]</WFASRevitApiPackageVersion>
+    <WFASRevitApiPackageVersion Condition="'$(WFASRevitApiPackageVersion)' == ''">$(RevitVersion).*</WFASRevitApiPackageVersion>
     <TargetFramework Condition="'$(RevitVersion)' == '2024'">net48</TargetFramework>
     <TargetFramework Condition="'$(RevitVersion)' == '2025' Or '$(RevitVersion)' == '2026'">net8.0-windows</TargetFramework>
     <TargetFramework Condition="'$(RevitVersion)' == '2027'">net10.0-windows</TargetFramework>
@@ -67,7 +69,7 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(UseLocalRevitApi)' != 'true'">
-    <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="$(RevitVersion).*" ExcludeAssets="runtime" />
-    <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="$(RevitVersion).*" ExcludeAssets="runtime" />
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="$(WFASRevitApiPackageVersion)" ExcludeAssets="runtime" />
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="$(WFASRevitApiPackageVersion)" ExcludeAssets="runtime" />
   </ItemGroup>
 </Project>

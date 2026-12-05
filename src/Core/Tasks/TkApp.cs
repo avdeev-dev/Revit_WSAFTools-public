@@ -107,7 +107,7 @@ namespace VKiPT.Utilities
             _disposed = true;
             try { AppDomain.CurrentDomain.SetData(QatActionKey, null); } catch { }
             try { _pane?.Detach(); } catch { }
-            try { AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", null); AppDomain.CurrentDomain.SetData(PaneHostKey + ".Log", null); } catch { }
+            try { AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", null); AppDomain.CurrentDomain.SetData(PaneHostKey + ".Log", null); AppDomain.CurrentDomain.SetData(PaneHostKey + ".RefreshView", null); } catch { }
             try { _remindTimer.Stop(); _remindTimer.Dispose(); } catch { }
             try { _firstTimer.Stop(); _firstTimer.Dispose(); } catch { }
             foreach (var f in _forms.ToList()) try { f.Close(); } catch { }
@@ -211,17 +211,11 @@ namespace VKiPT.Utilities
         {
             try
             {
-                _paneRegistered = AppDomain.CurrentDomain.GetData(PaneHostKey + ".Registered") is bool reg && reg;
-                if (!_paneRegistered) return;
+                _paneRegistered = AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action<bool>;
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", (Func<System.Windows.FrameworkElement>)CreatePaneView);
-                AppDomain.CurrentDomain.SetData(PaneHostKey + ".Log", (Action<Exception>)(ex => CrashLog.Write(ex, "задачи: создание панели")));
-                if (AppDomain.CurrentDomain.GetData(PaneHostKey + ".Refresh") is Action refresh) { refresh(); return; }
-                if (AppDomain.CurrentDomain.GetData(PaneHostKey) is System.Windows.Controls.Panel host)
-                {
-                    foreach (var old in host.Children.OfType<TkPaneView>()) old.Detach();
-                    host.Children.Clear();
-                    host.Children.Add(CreatePaneView());
-                }
+                AppDomain.CurrentDomain.SetData(PaneHostKey + ".Log", (Action<Exception>)(ex => CrashLog.Write(ex, "задачи: PaneHost")));
+                AppDomain.CurrentDomain.SetData(PaneHostKey + ".RefreshView", (Action)(() => _pane?.RequestReload()));
+                (AppDomain.CurrentDomain.GetData(PaneHostKey + ".Refresh") as Action)?.Invoke();
             }
             catch (Exception ex) { CrashLog.Write(ex, "задачи: панель"); }
         }
@@ -255,25 +249,13 @@ namespace VKiPT.Utilities
         public void ShowFromCommand(UIApplication app)
         {
             if (_disposed) return;
-            var id = new DockablePaneId(PaneGuid);
-            try {
-                bool registered = DockablePane.PaneIsRegistered(id);
-                bool exists = registered && DockablePane.PaneExists(id);
-                if (!exists) {
-                    string detail = !registered ? "Панель задач не зарегистрирована." :
-                        app.ActiveUIDocument == null ? "Откройте модель для доступа к панели задач." :
-                        "Revit не восстановил закрепляемую панель задач. Переключите активный вид и попробуйте снова. Если это не поможет, перезапустите Revit.";
-                    CrashLog.Write(new InvalidOperationException("Tasks pane: registered=" + registered + "; exists=" + exists + "; documentOpen=" + (app.ActiveUIDocument != null)), "задачи: открытие панели");
-                    TaskDialog.Show("Задачи ВКиПТ", detail);
-                    return;
-                }
-                app.GetDockablePane(id).Show();
-                (AppDomain.CurrentDomain.GetData(PaneHostKey + ".Refresh") as Action)?.Invoke();
-                _pane?.RequestReload();
-            } catch (Autodesk.Revit.Exceptions.ArgumentException ex) {
-                CrashLog.Write(ex, "задачи: панель исчезла при открытии");
-                TaskDialog.Show("Задачи ВКиПТ", "Revit не смог открыть панель задач. Переключите активный вид и повторите попытку. Данные задач сохранены.");
+            if (!(AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action<bool> show))
+            {
+                TaskDialog.Show("Задачи ВКиПТ", "PaneHost недоступен. Требуется перезапуск Revit.");
+                return;
             }
+            bool floating = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Shift) != 0;
+            show(floating);
         }
 
         /// <summary>Отдельное окно со списком (если панель недоступна).</summary>

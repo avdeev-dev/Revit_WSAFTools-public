@@ -345,6 +345,8 @@ namespace VKiPT.Utilities.Loader
 
         public Result OnShutdown(UIControlledApplication app)
         {
+            TasksPane.Shutdown();
+            app.Idling -= StartTasksOnce;
             app.Idling -= HotUpdateQueue.OnIdle;
             app.Idling -= Update2Boundary.OnIdle;
             Update2Boundary.Unregister();

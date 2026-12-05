@@ -79,7 +79,7 @@ namespace VKiPT.Utilities
             try { _uiapp.Application.DocumentChanged -= _onDoc; } catch { }
             try { _view?.Detach(); } catch { }
             try { Bridge.Dispose(); } catch (Exception ex) { CrashLog.Write(ex, "видимость: освобождение ExternalEvent"); }
-            try { AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", null); } catch { }
+            try { AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", null); AppDomain.CurrentDomain.SetData(PaneHostKey + ".RefreshView", null); AppDomain.CurrentDomain.SetData(PaneHostKey + ".Log", null); } catch { }
         }
 
         bool _paneRegistered, _dark;
@@ -89,34 +89,38 @@ namespace VKiPT.Utilities
         {
             try
             {
-                _paneRegistered = AppDomain.CurrentDomain.GetData(PaneHostKey + ".Registered") is bool reg && reg;
-                if (!_paneRegistered) return;
+                _paneRegistered = AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action<bool>;
                 _dark = FluentTheme.RevitDark();
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", (Func<System.Windows.FrameworkElement>)CreateView);
-                if (AppDomain.CurrentDomain.GetData(PaneHostKey) is System.Windows.Controls.Panel host)
-                {
-                    foreach (var old in host.Children.OfType<VisPaneView>()) old.Detach();
-                    host.Children.Clear();
-                    host.Children.Add(CreateView());
-                }
+                AppDomain.CurrentDomain.SetData(PaneHostKey + ".Log", (Action<Exception>)(ex => CrashLog.Write(ex, "видимость: PaneHost")));
+                AppDomain.CurrentDomain.SetData(PaneHostKey + ".RefreshView", (Action)(() => _view?.RequestRefresh()));
+                (AppDomain.CurrentDomain.GetData(PaneHostKey + ".Refresh") as Action)?.Invoke();
             }
             catch (Exception ex) { CrashLog.Write(ex, "видимость: панель"); }
         }
 
         System.Windows.FrameworkElement CreateView()
         {
-            try { _view?.Detach(); } catch { }
-            _view = new VisPaneView(this, _dark);
-            return _view;
+            if (_disposed) throw new ObjectDisposedException(nameof(VisApp));
+            var next = new VisPaneView(this, _dark);
+            var old = _view;
+            _view = next;
+            old?.Detach();
+            return next;
         }
 
         public bool HasPane => _paneRegistered;
 
         public void ShowPane(UIApplication app)
         {
-            if (!_paneRegistered) { TaskDialog.Show("Фильтры и видимость", "Панель не зарегистрирована. Перезапустите Revit после установки плагина."); return; }
-            try { app.GetDockablePane(new DockablePaneId(PaneGuid)).Show(); } catch (Exception ex) { CrashLog.Write(ex, "видимость: показ панели"); }
-            _view?.RequestRefresh();
+            if (_disposed) return;
+            if (!(AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action<bool> show))
+            {
+                TaskDialog.Show("Фильтры и видимость", "PaneHost недоступен. Требуется перезапуск Revit.");
+                return;
+            }
+            bool floating = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Shift) != 0;
+            show(floating);
         }
 
         /// <summary>Прочитать состояние вида и показать в панели.</summary>
