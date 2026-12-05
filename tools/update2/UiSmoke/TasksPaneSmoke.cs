@@ -28,6 +28,11 @@ static class TasksPaneSmoke
         var second=new TextBlock{Text="restored"};
         factory=()=>{calls++;return second;};
         Check(page.TryPopulate()&&calls==2&&host.Children.Count==1&&ReferenceEquals(host.Children[0],second),"detached WPF child is recreated in stable host");
+        page.ResetContent();
+        Check(!page.HasContent&&host.Children.Count==1,"new core session resets old view to placeholder");
+        var third=new TextBlock{Text="new session"};
+        factory=()=>{calls++;return third;};
+        Check(page.TryPopulate()&&calls==3&&ReferenceEquals(host.Children[0],third),"new core session creates a fresh WPF view");
 
         var r=new DeferredPaneOpen();
         r.Request(0);

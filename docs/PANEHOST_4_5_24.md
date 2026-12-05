@@ -7,6 +7,7 @@ Base: the exact 4.5.23 Alpha local-update artifact from workflow run 47561003126
 - Remove automatic switch to a separate WPF window. A timeout or registration failure now reports a visible error; it never silently opens a window that cannot be docked.
 - Match the pyRevit lifecycle pattern: wait for Revit's native pane to exist, call Show once, and let the WPF view initialize after Loaded. Use a bounded 60-second wait; no WPF IsVisible gate before Show completes.
 - Keep the registered native FrameworkElement stable for the Revit session. Before reusing cached child content, verify it is still attached to the permanent host; recreate only a detached child and never steal a live visual from another parent.
+- When a versioned Core service is re-created during a permitted hot activation, explicitly clear its previous detached view from the stable host before registering the new factory. The host retains its placeholder until the new view is created.
 - Restore delayed task-list reload and visibility snapshot refresh on the child view's own Loaded/visible transitions. In-flight task reads are invalidated on Unloaded and restarted after rehosting, preventing the previous generation guard from discarding the only initial load.
 - Keep both original pane GUIDs and existing task/visibility storage formats.
 

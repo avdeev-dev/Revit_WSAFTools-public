@@ -128,6 +128,7 @@ namespace VKiPT.Utilities.Loader
                 AppDomain.CurrentDomain.SetData(key + ".Registered", registered);
                 AppDomain.CurrentDomain.SetData(key + ".Show", (Action)Request);
                 AppDomain.CurrentDomain.SetData(key + ".Refresh", (Action)MarkDirty);
+                AppDomain.CurrentDomain.SetData(key + ".ResetContent", (Action)page.ResetContent);
             }
 
             public void SetupDockablePane(DockablePaneProviderData data)
@@ -238,7 +239,7 @@ namespace VKiPT.Utilities.Loader
             {
                 disposed = true;
                 request.Complete();
-                foreach (var suffix in new[] { ".Show", ".Refresh", ".Registered", ".Factory", ".RefreshView", ".Log" })
+                foreach (var suffix in new[] { ".Show", ".Refresh", ".Registered", ".Factory", ".RefreshView", ".ResetContent", ".Log" })
                     AppDomain.CurrentDomain.SetData(key + suffix, null);
             }
         }

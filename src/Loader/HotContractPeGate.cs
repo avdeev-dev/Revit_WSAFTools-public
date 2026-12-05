@@ -139,9 +139,10 @@ internal static class HotContractPeGate
             throw new InvalidDataException("Core identity, version or unified contract mismatch.");
         if(product=="WFAS_Tools")
         {
-            if(string.IsNullOrEmpty(expectedFingerprint) || value.ToolsContract!=expectedFingerprint ||
-                expectedFingerprint.Split('\n').Count(x=>x.StartsWith("Revit=",StringComparison.Ordinal))!=1 ||
-                !expectedFingerprint.Split('\n').Contains("Revit="+year,StringComparer.Ordinal))
+            string fingerprint=expectedFingerprint ?? string.Empty;
+            if(fingerprint.Length==0 || value.ToolsContract!=fingerprint ||
+                fingerprint.Split('\n').Count(x=>x.StartsWith("Revit=",StringComparison.Ordinal))!=1 ||
+                !fingerprint.Split('\n').Contains("Revit="+year,StringComparer.Ordinal))
                 throw new InvalidDataException("Tools fingerprint mismatch.");
         }
         else if(value.PbContract!="2") throw new InvalidDataException("PBCord protocol mismatch.");

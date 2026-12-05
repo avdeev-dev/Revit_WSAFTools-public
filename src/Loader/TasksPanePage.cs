@@ -29,6 +29,17 @@ namespace VKiPT.Utilities.Loader
             ReferenceEquals(content.Parent, host) &&
             ReferenceEquals(VisualTreeHelper.GetParent(content), host);
 
+        internal void ResetContent()
+        {
+            Dispatcher.VerifyAccess();
+            if (content != null && host.Children.Contains(content))
+                host.Children.Remove(content);
+            content = null;
+            notice.Text = "Загрузка…";
+            if (!host.Children.Contains(notice))
+                host.Children.Add(notice);
+        }
+
         internal bool TryPopulate()
         {
             Dispatcher.VerifyAccess();

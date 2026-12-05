@@ -215,6 +215,7 @@ namespace VKiPT.Utilities
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", (Func<System.Windows.FrameworkElement>)CreatePaneView);
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".Log", (Action<Exception>)(ex => CrashLog.Write(ex, "задачи: PaneHost")));
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".RefreshView", (Action)(() => _pane?.RequestReload()));
+                (AppDomain.CurrentDomain.GetData(PaneHostKey + ".ResetContent") as Action)?.Invoke();
                 (AppDomain.CurrentDomain.GetData(PaneHostKey + ".Refresh") as Action)?.Invoke();
             }
             catch (Exception ex) { CrashLog.Write(ex, "задачи: панель"); }

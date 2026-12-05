@@ -94,6 +94,7 @@ namespace VKiPT.Utilities
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", (Func<System.Windows.FrameworkElement>)CreateView);
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".Log", (Action<Exception>)(ex => CrashLog.Write(ex, "видимость: PaneHost")));
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".RefreshView", (Action)(() => _view?.RequestRefresh()));
+                (AppDomain.CurrentDomain.GetData(PaneHostKey + ".ResetContent") as Action)?.Invoke();
                 (AppDomain.CurrentDomain.GetData(PaneHostKey + ".Refresh") as Action)?.Invoke();
             }
             catch (Exception ex) { CrashLog.Write(ex, "видимость: панель"); }
