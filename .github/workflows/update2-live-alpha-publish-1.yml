@@ -1,0 +1,25 @@
+name: Publish first approved live Alpha test
+on:
+  push:
+    branches: ['dev/update-2.0-live-alpha-publish-1']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: wfas-live-alpha-1
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify pinned CI packages and publish ONLY acceptance prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/update2/live-alpha/publish-first.py
