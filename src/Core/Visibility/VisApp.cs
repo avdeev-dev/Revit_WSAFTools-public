@@ -45,6 +45,9 @@ namespace VKiPT.Utilities
         readonly EventHandler<DocumentChangedEventArgs> _onDoc;
         VisPaneView _view;
         bool _disposed;
+        bool _stripDirty=true;
+        VisSnapshot _stripSnapshot;
+        internal void InvalidateStrip() { _stripDirty=true; _stripSnapshot=null; }
 
         public static VisApp Ensure(UIApplication app)
         {
@@ -64,8 +67,8 @@ namespace VKiPT.Utilities
         {
             _uiapp = app;
             Bridge = TasksBridge.Create();
-            _onView = (s, e) => _view?.RequestRefresh();
-            _onDoc = (s, e) => _view?.RequestRefresh();
+            _onView = (s, e) => { _stripDirty=true; if(!CommandStripSession.Enabled)_view?.RequestRefresh(); };
+            _onDoc = (s, e) => { _stripDirty=true; if(!CommandStripSession.Enabled)_view?.RequestRefresh(); };
             try { app.ViewActivated += _onView; } catch { }
             try { app.Application.DocumentChanged += _onDoc; } catch { }
             AttachPane();
@@ -111,12 +114,36 @@ namespace VKiPT.Utilities
             return next;
         }
 
-        internal VisPaneView CreateStripView(int group)
+        internal void PrepareStrip(UIApplication app)
+        {
+            if(_disposed)return;
+            var doc=app.ActiveUIDocument?.Document;
+            var view=ActiveView(app);
+            if(!_stripDirty&&_stripSnapshot!=null&&
+                Equals(_stripSnapshot.SourceDocument,doc)&&_stripSnapshot.SourceViewUid==view?.UniqueId)return;
+            // Read only in Idling / command API context, never in mouse hover.
+            _stripDirty=false;
+            var snap=Snapshot(app);
+            _stripSnapshot=snap;
+            _view?.Apply(snap,null);
+        }
+        internal VisPaneView CreateStripView(int group, bool full, double width, double height,
+            System.Windows.Media.Brush surface,System.Windows.Media.Brush ink,System.Windows.Media.Brush muted,
+            System.Windows.Media.Brush accent,System.Windows.Media.Brush selected,System.Windows.Media.Brush border)
         {
             if(_disposed||!Permissions.Allowed("VisPane"))throw new InvalidOperationException("Видимость недоступна.");
-            var next=(VisPaneView)CreateView();
+            var next=new VisPaneView(this,FluentTheme.RevitDark(),true,full,width,height,surface,ink,muted,accent,selected,border);
+            _view?.Detach();_view=next;
             next.SelectStripGroup(group);
+            next.SeedStrip(_stripDirty?new VisSnapshot{Problem="Обновление вида…"}:_stripSnapshot);
             return next;
+        }
+        internal void ShowStripSettings(System.Windows.Forms.IWin32Window owner)
+        {
+            var snap=_stripSnapshot;
+            if(snap==null||_stripDirty)return;
+            if(VisSettings.ShowDialog(owner,snap.Links.Select(x=>x.Name),snap.Model.Select(x=>x.Name),snap.Annot.Select(x=>x.Name)))
+                _stripDirty=true;
         }
         internal void ReleaseStripView(VisPaneView view)
         {
@@ -129,7 +156,7 @@ namespace VKiPT.Utilities
         public void ShowPane(UIApplication app)
         {
             if (_disposed) return;
-            if(CommandStripSession.Enabled){CommandStripSession.Show(app);return;}
+            if(CommandStripSession.Enabled){CommandStripSession.Show(app,false);return;}
             if (!(AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action show))
             {
                 TaskDialog.Show("Фильтры и видимость", "PaneHost недоступен. Требуется перезапуск Revit.");
@@ -162,30 +189,34 @@ namespace VKiPT.Utilities
                 try
                 {
                     var doc = app.ActiveUIDocument?.Document;
-                    var active = doc?.ActiveView;
+                    var active = ActiveView(app);
                     if (expected == null || !expected.ViewOk || doc == null || active == null ||
                         expected.SourceDocument == null || !expected.SourceDocument.Equals(doc) ||
                         !string.Equals(expected.SourceViewUid, active.UniqueId, StringComparison.Ordinal))
                         msg = "Активная модель или вид изменились. Список обновлён; повторите действие.";
+                    else if (!Permissions.Allowed("VisPane")) msg="Недостаточно прав.";
                     else msg = action(app);
                 }
                 catch (Exception ex) { msg = ex.Message; CrashLog.Write(ex, "видимость: действие"); }
                 var snap = Snapshot(app);
+                if(CommandStripSession.Enabled){_stripSnapshot=snap;_stripDirty=false;}
                 var view = _view;
                 view?.Post(() => view.Apply(snap, msg));
+                if(CommandStripSession.Enabled)StripLocal.Log("VIS action "+(msg==null?"OK":"rejected/error")+" viewId="+(ActiveView(app)?.Id.Value.ToString()??"none"));
             }, out var reason)) Reject(reason);
         }
 
         void Reject(string reason)
         {
             // Drop stale rows; a fresh snapshot is required before another model action.
+            _stripDirty=true;
             var view = _view;
             view?.Post(() => { if (!_disposed) view.Apply(new VisSnapshot { Problem = reason }, null); });
         }
 
         // ------------------------------------------------------------ чтение состояния
 
-        static View ActiveView(UIApplication app) => app.ActiveUIDocument?.Document?.ActiveView;
+        static View ActiveView(UIApplication app) => app.ActiveUIDocument?.ActiveGraphicalView;
 
         static bool Supported(View v) =>
             v != null && !v.IsTemplate && (v is ViewPlan || v is ViewSection || v is View3D || v.ViewType == ViewType.Elevation || v.ViewType == ViewType.Detail);
@@ -196,9 +227,10 @@ namespace VKiPT.Utilities
             try
             {
                 var doc = app.ActiveUIDocument?.Document;
-                var v = doc?.ActiveView;
+                var v = ActiveView(app);
                 if (doc == null || v == null) { s.Problem = "Нет открытой модели."; return s; }
                 s.ViewName = v.Name;
+                s.SourceDocument=doc;s.SourceViewUid=v.UniqueId;
                 if (!Supported(v)) { s.Problem = "Откройте план, разрез, фасад или 3D-вид."; return s; }
                 s.SourceDocument = doc; s.SourceViewUid = v.UniqueId;
                 s.ViewOk = true;
@@ -250,7 +282,7 @@ namespace VKiPT.Utilities
                     s.Filters.Add(it);
                 }
             }
-            catch (Exception ex) { s.Problem = "Не удалось прочитать вид: " + ex.Message; CrashLog.Write(ex, "видимость: чтение вида"); }
+            catch (Exception ex) { s.ViewOk=false; s.Problem = "Не удалось прочитать вид: " + ex.Message; CrashLog.Write(ex, "видимость: чтение вида"); }
             return s;
         }
 
@@ -259,18 +291,22 @@ namespace VKiPT.Utilities
         static string InView(UIApplication app, string name, Action<Document, View> change)
         {
             var doc = app.ActiveUIDocument?.Document;
-            var v = doc?.ActiveView;
+            var v = ActiveView(app);
             if (doc == null || !Supported(v)) return "Откройте план, разрез, фасад или 3D-вид.";
             using (var t = new Transaction(doc, name))
             {
-                t.Start();
-                try { change(doc, v); t.Commit(); return null; }
+                try
+                {
+                    if(t.Start()!=TransactionStatus.Started)return "Не удалось начать транзакцию на виде «"+v.Name+"».";
+                    change(doc,v);
+                    var status=t.Commit();
+                    return status==TransactionStatus.Committed?null:"Изменение не подтверждено: "+status;
+                }
                 catch (Exception ex)
                 {
-                    t.RollBack();
-                    return v.ViewTemplateId != ElementId.InvalidElementId
-                        ? $"Видимостью управляет шаблон вида «{doc.GetElement(v.ViewTemplateId)?.Name}». Измените шаблон или отключите его у вида."
-                        : "Не удалось изменить: " + ex.Message;
+                    if(t.GetStatus()==TransactionStatus.Started)t.RollBack();
+                    CrashLog.Write(ex,"видимость: транзакция");
+                    return "Вид «"+v.Name+"»: "+ex.Message;
                 }
             }
         }
@@ -330,7 +366,7 @@ namespace VKiPT.Utilities
         {
             var uidoc=app.ActiveUIDocument;
             var doc=uidoc?.Document;
-            var view=doc?.ActiveView;
+            var view=uidoc?.ActiveGraphicalView;
             if(view==null)return "Нет активного вида.";
             var source=TempOf(view);
             if(source==null)return "Активный вид не является прежним временным видом.";

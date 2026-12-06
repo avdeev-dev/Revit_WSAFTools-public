@@ -24,7 +24,11 @@ namespace VKiPT.Utilities
         readonly WrapPanel _sub;
         readonly TextBox _search;
         readonly TextBlock _banner;
-        readonly StackPanel _items;
+        readonly Panel _items;
+        readonly bool _strip, _full;
+        readonly double _maxWidth, _maxHeight;
+        readonly ScrollViewer _scroll;
+        readonly Brush _stripBorder;
         readonly DispatcherTimer _debounce;
         VisSnapshot _snap = new VisSnapshot();
         int _tab;             // 0 — связи, 1 — модель
@@ -39,12 +43,14 @@ namespace VKiPT.Utilities
             try { a(); } catch (Exception ex) { CrashLog.Write(ex, "видимость (панель): " + where); }
         }
 
-        public VisPaneView(VisApp svc, bool dark)
+        public VisPaneView(VisApp svc, bool dark, bool strip=false, bool full=false, double maxWidth=350, double maxHeight=280,
+            Brush surface=null,Brush ink=null,Brush muted=null,Brush accent=null,Brush selected=null,Brush border=null)
         {
-            _svc = svc;
+            _svc = svc; _strip=strip; _full=full; _maxWidth=maxWidth; _maxHeight=maxHeight; _stripBorder=border;
             _pal = PanePalette.Make(dark);
             _bg = _pal.Bg; _fg = _pal.Text; _fg2 = _pal.Text2; _red = _pal.Red;
             _on = _pal.Sel; _onText = _pal.SelText; _tabOn = _pal.Accent;
+            if(strip){_bg=surface;_fg=ink;_fg2=muted;_on=selected;_onText=ink;_tabOn=accent;FontFamily=new FontFamily("Segoe UI");FontSize=12;}
             Background = _bg; ClipToBounds=true;
             for (int i = 0; i < 4; i++) RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -63,34 +69,39 @@ namespace VKiPT.Utilities
             top.Children.Add(_tabModel); top.Children.Add(_tabLinks); top.Children.Add(_settings);
             top.Children.Add(TabButton("⟳", RequestRefresh)); top.Children.Add(_legacy);
             Grid.SetRow(top, 0); Children.Add(top);
+            if(strip)top.Visibility=Visibility.Collapsed;
 
             _sub = new WrapPanel { Margin = new Thickness(6, 2, 6, 2) };
             Grid.SetRow(_sub, 1); Children.Add(_sub);
+            if(strip)_sub.Visibility=Visibility.Collapsed;
 
             var row2 = new StackPanel { Margin = new Thickness(6, 2, 6, 2) };
             _search = _pal.SearchBox("Поиск по короткому, полному имени или рабочему набору");
+            if(strip){_search.Background=_bg;_search.Foreground=_fg;_search.CaretBrush=_fg;_search.BorderBrush=_stripBorder;}
             _search.TextChanged += (s, e) => Safe(RenderList, "поиск");
             _banner = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 4, 2, 2), Foreground = _fg2 };
             row2.Children.Add(_search); row2.Children.Add(_banner);
             Grid.SetRow(row2, 2); Children.Add(row2);
 
-            _items = new StackPanel { Margin = new Thickness(4, 2, 4, 4) };
-            var scroll = new ScrollViewer { Content = _items, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-            Grid.SetRow(scroll, 4); Children.Add(scroll);
+            _items = strip&&full?(Panel)new System.Windows.Controls.Primitives.UniformGrid{Columns=1}:new StackPanel();
+            _items.Margin=new Thickness(4,2,4,4);
+            _scroll = new ScrollViewer { Content = _items, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+            Grid.SetRow(_scroll, 4); Children.Add(_scroll);
+            if(strip){Width=Math.Min(350,maxWidth);MaxHeight=maxHeight;Height=double.NaN;RowDefinitions[4].Height=GridLength.Auto;_scroll.MaxHeight=Math.Max(80,maxHeight-112);}
 
             _debounce = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(350) };
             _debounce.Tick += (s, e) => Safe(() => { _debounce.Stop(); if (!_detached && IsLoaded && IsVisible) _svc.Refresh(); }, "обновление");
 
             // Revit can unload/reload the child view while rehosting. Refresh only
             // after WPF has completed the new visual attachment.
-            Loaded += (s, e) => ScheduleRefresh();
+            Loaded += (s, e) => {if(!_strip)ScheduleRefresh();};
             Unloaded += (s, e) =>
             {
                 _debounce.Stop();
             };
             IsVisibleChanged += (s, e) =>
             {
-                if (IsVisible) ScheduleRefresh();
+                if (IsVisible&&!_strip) ScheduleRefresh();
                 else _debounce.Stop();
             };
             Render();
@@ -109,6 +120,7 @@ namespace VKiPT.Utilities
             else {_tab=0;_linkMode=group==4?0:1;}
             Render();
         }
+        internal void SeedStrip(VisSnapshot snap){_snap=snap??new VisSnapshot{Problem="Обновление вида…"};Render();}
         public void Detach()
         {
             _detached = true;
@@ -160,14 +172,14 @@ namespace VKiPT.Utilities
             _legacy.Visibility=_snap.IsTemp?Visibility.Visible:Visibility.Collapsed;
 
             _sub.Children.Clear();
-            if (_tab == 0)
+            if (!_strip && _tab == 0)
             {
                 _sub.Children.Add(SubButton("РН связи", _linkMode == 0, () => { _linkMode = 0; Render(); },
                     "Подсвечены связи, рабочий набор которых включён на виде; щелчок — включить/выключить рабочий набор"));
                 _sub.Children.Add(SubButton("Видимость", _linkMode == 1, () => { _linkMode = 1; Render(); },
                     "Подсвечены связи, видимые на виде; щелчок — показать/скрыть связь"));
             }
-            else
+            else if(!_strip)
             {
                 _sub.Children.Add(SubButton("Элементы", _section == 0, () => { _section = 0; Render(); }, "Категории модели"));
                 _sub.Children.Add(SubButton("Аннотации", _section == 1, () => { _section = 1; Render(); }, "Категории аннотаций"));
@@ -176,7 +188,8 @@ namespace VKiPT.Utilities
 
             var lines = new List<string>();
             _banner.ToolTip=string.Join("\n",new[]{"Вид: "+_snap.ViewName,string.IsNullOrEmpty(_snap.Template)?"":"Шаблон: "+_snap.Template+" — может управлять видимостью."}.Where(x=>x.Length>0));
-            if (!string.IsNullOrEmpty(_snap.Template)) lines.Add("Видимость зависит от шаблона.");
+            if(_strip)lines.Add("Вид: "+(string.IsNullOrEmpty(_snap.ViewName)?"—":_snap.ViewName));
+            if (!string.IsNullOrEmpty(_snap.Template)) lines.Add("Шаблон: "+_snap.Template+" (может ограничивать видимость).");
             if(_snap.IsTemp)lines.Add("Временный вид старой версии.");
             if (!string.IsNullOrEmpty(_snap.Problem)) lines.Add(_snap.Problem);
             if (_tab == 0 && _linkMode == 0 && _snap.ViewOk && !_snap.Workshared) lines.Add("Модель без рабочих наборов.");
@@ -256,6 +269,13 @@ namespace VKiPT.Utilities
                 }
                 if (list.Count == 0) _items.Children.Add(Note(_section == 2 ? "На виде нет фильтров." : "Нет категорий."));
             }
+            if(_strip&&_full&&_items is System.Windows.Controls.Primitives.UniformGrid grid)
+            {
+                int rows=Math.Max(1,(int)((_maxHeight-112)/26));
+                int cols=Math.Max(1,Math.Min(5,Math.Min((int)(_maxWidth/230),(int)Math.Ceiling(_items.Children.Count/(double)rows))));
+                grid.Columns=cols;
+                Width=Math.Min(_maxWidth,Math.Max(300,cols*230));
+            }
         }
 
         UIElement Note(string text) => new TextBlock { Text = text, Foreground = _fg2, Margin = new Thickness(6, 6, 6, 6), TextWrapping = TextWrapping.Wrap };
@@ -264,7 +284,7 @@ namespace VKiPT.Utilities
         UIElement Item(string name, string sub, bool on, bool enabled, Action toggle,string details=null,bool compact=false)
         {
             var sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = name, TextWrapping = compact?TextWrapping.NoWrap:TextWrapping.Wrap, TextTrimming=compact?TextTrimming.CharacterEllipsis:TextTrimming.None, Foreground = on ? _onText : _fg2, FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal });
+            sp.Children.Add(new TextBlock { Text = name, TextWrapping = compact||_strip?TextWrapping.NoWrap:TextWrapping.Wrap, TextTrimming=compact||_strip?TextTrimming.CharacterEllipsis:TextTrimming.None, Foreground = on ? _onText : _fg2, FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal });
             if (!string.IsNullOrEmpty(sub))
                 sp.Children.Add(new TextBlock { Text = sub, FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = on ? _onText : _fg2 });
             var b = new Border
@@ -273,6 +293,14 @@ namespace VKiPT.Utilities
                 CornerRadius = new CornerRadius(3), Cursor = enabled ? Cursors.Hand : Cursors.Arrow,
                 ToolTip = (details??name)+(enabled?"\n"+(on ? "Включено на виде — щелчок, чтобы выключить" : "Выключено на виде — щелчок, чтобы включить"):"")
             };
+            if(_strip)
+            {
+                b.Height=24;b.Padding=new Thickness(6,2,6,2);b.Margin=new Thickness(1);
+                b.BorderBrush=_stripBorder;b.BorderThickness=new Thickness(1);
+                sp.Children.Clear();
+                sp.Children.Add(new TextBlock{Text=(on?"✓  ":"○  ")+name,Foreground=enabled?_fg:_fg2,
+                    TextTrimming=TextTrimming.CharacterEllipsis,TextWrapping=TextWrapping.NoWrap,VerticalAlignment=VerticalAlignment.Center});
+            }
             if (enabled)
                 b.PreviewMouseLeftButtonDown += (s, e) =>      // по нажатию: в откреплённой панели отпускание мыши перехватывает Revit
                 {

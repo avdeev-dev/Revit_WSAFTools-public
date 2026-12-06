@@ -27,6 +27,8 @@ namespace VKiPT.Utilities
         private readonly Stopwatch settle=Stopwatch.StartNew();
         private bool disposed, changedRow, changedSpan, addedRow, addedView;
         private string lastGeometry="";
+        private bool placedTop;
+        private int assignedDocRow;
         internal bool CloseRequested {get;private set;}
 
         private EmbeddedStrip(Grid grid,FrameworkElement pane,FrameworkElement header,
@@ -74,17 +76,19 @@ namespace VKiPT.Utilities
             {
                 // Only change two attached layout properties, retaining their original
                 // local values (including UnsetValue for template-provided values).
-                grid.RowDefinitions.Insert(1,session.stripRow);
+                session.placedTop=content.AtTop;
+                grid.RowDefinitions.Insert(session.placedTop?1:2,session.stripRow);
                 session.addedRow=true;
-                Grid.SetRow(document,2);
+                session.assignedDocRow=session.placedTop?2:1;
+                Grid.SetRow(document,session.assignedDocRow);
                 session.changedRow=true;
                 Grid.SetRowSpan(background,3);
                 session.changedSpan=true;
-                Grid.SetRow(session.view,1);
+                Grid.SetRow(session.view,session.placedTop?1:2);
                 grid.Children.Add(session.view);
                 session.addedView=true;
                 session.settle.Restart();
-                StripLocal.Log("EMBED attach: verified two-row document pane; row inserted; density="+session.view.StripHeight);
+                StripLocal.Log("EMBED attach: verified two-row document pane; row inserted; top="+session.placedTop+"; density="+session.view.StripHeight);
                 return session;
             }
             catch {session.Dispose();throw;}
@@ -123,10 +127,10 @@ namespace VKiPT.Utilities
         {
             return grid.IsLoaded&&grid.IsVisible&&ReferenceEquals(VisualTreeHelper.GetParent(grid),pane)
                 && grid.RowDefinitions.Count==3&&ReferenceEquals(grid.RowDefinitions[0],headerRow)
-                && ReferenceEquals(grid.RowDefinitions[1],stripRow)&&ReferenceEquals(grid.RowDefinitions[2],documentRow)
+                && ReferenceEquals(grid.RowDefinitions[placedTop?1:2],stripRow)&&ReferenceEquals(grid.RowDefinitions[placedTop?2:1],documentRow)
                 && grid.Children.Count==4&&grid.Children.Contains(view)&&grid.Children.Contains(header)
                 && grid.Children.Contains(background)&&grid.Children.Contains(document)
-                && Grid.GetRow(view)==1&&Grid.GetRow(document)==2&&Grid.GetRowSpan(background)==3
+                && Grid.GetRow(view)==(placedTop?1:2)&&Grid.GetRow(document)==assignedDocRow&&Grid.GetRowSpan(background)==3
                 && Grid.GetRow(header)==0&&Grid.GetRowSpan(header)==1;
         }
         internal bool Check(UIApplication ui)
@@ -135,6 +139,20 @@ namespace VKiPT.Utilities
             if(StripNative.IsIconic(ui.MainWindowHandle)){view.CloseMenu();settle.Restart();return true;}
             if(ui.ActiveUIDocument==null||!IsIntact())
             {StripLocal.Log("EMBED detach requested: no document or layout changed");return false;}
+            if(placedTop!=view.AtTop)
+            {
+                // In Idling only, no visual removal, native reparenting or forced layout.
+                grid.RowDefinitions.Remove(stripRow);
+                grid.RowDefinitions.Insert(view.AtTop?1:2,stripRow);
+                int row=view.AtTop?2:1;
+                Grid.SetRow(document,row);
+                assignedDocRow=row;
+                Grid.SetRow(view,view.AtTop?1:2);
+                placedTop=view.AtTop;
+                settle.Restart();
+                StripLocal.Log("EMBED reposition top="+placedTop);
+                return true;
+            }
             view.Pulse();
             if(settle.ElapsedMilliseconds<800)return true;
             var host=FindValidHost(document);
@@ -155,8 +173,12 @@ namespace VKiPT.Utilities
             var hostTop=host.PointToScreen(new Point(0,0));
             string geometry=$"strip={a.X:0},{a.Y:0},{b.X:0},{b.Y:0} host=0x{hwnd.ToInt64():X} native={native.Left},{native.Top},{native.Right},{native.Bottom} tabsBottom={tabs.Y:0} documentTop={documentTop.Y:0} hostTop={hostTop.Y:0}";
             if(geometry!=lastGeometry){StripLocal.Log("EMBED geometry "+geometry);lastGeometry=geometry;}
-            if(!StripGeometryGuard.IsSeparated(a.X,a.Y,b.X,b.Y,tabs.Y,documentTop.Y,hostTop.Y,
-                native.Left,native.Top,native.Right,native.Bottom))
+            var documentBottom=document.PointToScreen(new Point(0,document.ActualHeight));
+            var hostBottom=host.PointToScreen(new Point(0,host.ActualHeight));
+            bool separated=placedTop
+                ?StripGeometryGuard.IsSeparated(a.X,a.Y,b.X,b.Y,tabs.Y,documentTop.Y,hostTop.Y,native.Left,native.Top,native.Right,native.Bottom)
+                :StripGeometryGuard.IsSeparatedBottom(a.X,a.Y,b.X,b.Y,tabs.Y,documentBottom.Y,hostBottom.Y,native.Left,native.Top,native.Right,native.Bottom);
+            if(!separated)
             {StripLocal.Log("EMBED validation failed: strip overlaps native host or tabs");return false;}
 
             return true;
@@ -177,7 +199,7 @@ namespace VKiPT.Utilities
             Attempt("dispose view",()=>view.Dispose());
             Attempt("remove view",()=>{if(addedView&&grid.Children.Contains(view))grid.Children.Remove(view);});
             Attempt("remove row",()=>{if(addedRow&&grid.RowDefinitions.Contains(stripRow))grid.RowDefinitions.Remove(stripRow);});
-            Attempt("restore document row",()=>{if(changedRow&&grid.Children.Contains(document))Restore(document,Grid.RowProperty,originalRow,2);});
+            Attempt("restore document row",()=>{if(changedRow&&grid.Children.Contains(document))Restore(document,Grid.RowProperty,originalRow,assignedDocRow);});
             Attempt("restore background span",()=>{if(changedSpan&&grid.Children.Contains(background))Restore(background,Grid.RowSpanProperty,originalSpan,3);});
             StripLocal.Log("EMBED detached; rollback attempted");
         }

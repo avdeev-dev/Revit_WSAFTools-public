@@ -23,15 +23,15 @@ namespace VKiPT.Utilities
             }
             catch{}
         }
-        private static string Read(string name){try{return File.ReadAllText(Path.Combine(Folder,name)).Trim();}catch{return "";}}
-        private static void Save(string name,string value){try{Directory.CreateDirectory(Folder);File.WriteAllText(Path.Combine(Folder,name),value);}catch(Exception ex){Log("Settings: "+ex.GetType().Name);}}
+        internal static string Read(string name){try{return File.ReadAllText(Path.Combine(Folder,name)).Trim();}catch{return "";}}
+        internal static void Save(string name,string value){try{Directory.CreateDirectory(Folder);File.WriteAllText(Path.Combine(Folder,name),value);}catch(Exception ex){Log("Settings: "+ex.GetType().Name);}}
         internal static StripDensity LoadDensity()
         {
             var value=Read("command-strip-density.txt");
             return value=="Standard"?StripDensity.Standard:value=="Minimal"?StripDensity.Minimal:StripDensity.Compact;
         }
         internal static void SaveDensity(StripDensity value)=>Save("command-strip-density.txt",value.ToString());
-        internal static bool LoadTop()=>Read("command-strip-position.txt")=="top";
+        internal static bool LoadTop()=>Read("command-strip-position.txt")!="bottom";
         internal static void SaveTop(bool value)=>Save("command-strip-position.txt",value?"top":"bottom");
     }
     // Session-pinned services: no new global handlers, no update while strip is live.
@@ -43,27 +43,32 @@ namespace VKiPT.Utilities
         private readonly TkApp tasks;
         private readonly VisApp visibility;
         private EmbeddedStrip embedded;
+        private StripView content;
+        private bool showTasks,showVisibility;
         private StripWindow window;
         private readonly Stopwatch clock=Stopwatch.StartNew();
         private long next;
         private bool disposed,subscribed;
-        private CommandStripSession(UIApplication app)
+        private CommandStripSession(UIApplication app,bool tasksSection)
         {
             ui=app;
             if(Permissions.Allowed("Tasks"))tasks=TkApp.Ensure(app);
             if(Permissions.Allowed("VisPane"))visibility=VisApp.Ensure(app);
+            showTasks=tasksSection&&tasks!=null;showVisibility=!tasksSection&&visibility!=null;
         }
-        internal static void Show(UIApplication app)
+        internal static void Show(UIApplication app,bool tasksSection)
         {
             if(!Enabled)return;
-            if(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession existing&&!existing.disposed)return;
+            if(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession existing&&!existing.disposed)
+            {existing.ToggleSection(tasksSection,app);return;}
             if(AppDomain.CurrentDomain.GetData(Key) is IDisposable old)old.Dispose();
             if(app.ActiveUIDocument==null)
             {TaskDialog.Show("ВКиПТ","Откройте модель для командной строки.");return;}
             CommandStripSession session=null;
             try
             {
-                session=new CommandStripSession(app);
+                session=new CommandStripSession(app,tasksSection);
+                if(!session.showTasks&&!session.showVisibility){session.Dispose();return;}
                 AppDomain.CurrentDomain.SetData(Key,session);
                 session.Open();
             }
@@ -74,18 +79,29 @@ namespace VKiPT.Utilities
                 TaskDialog.Show("ВКиПТ","Не удалось открыть командную строку. См. журнал.");
             }
         }
-        private StripView Create(bool native)=>new StripView(ui.MainWindowHandle,FluentTheme.RevitDark(),native,tasks,visibility);
+        private void ToggleSection(bool tasksSection,UIApplication app)
+        {
+            if(tasksSection&&tasks!=null)showTasks=!showTasks;
+            if(!tasksSection&&visibility!=null)showVisibility=!showVisibility;
+            if(!showTasks&&!showVisibility){Dispose();return;}
+            if(showTasks)tasks?.RefreshStripTasks();
+            if(showVisibility)visibility?.PrepareStrip(app);
+            content?.SetSections(showTasks,showVisibility);
+            StripLocal.Log("Sections tasks="+showTasks+" visibility="+showVisibility);
+        }
+        private StripView Create(bool native)=>new StripView(ui.MainWindowHandle,FluentTheme.RevitDark(),native,tasks,visibility,showTasks,showVisibility);
         private void Open()
         {
-            StripLocal.Log("START 4.6.0; component 0.4.0; Revit="+ui.Application.VersionNumber+" "+ui.Application.VersionBuild);
-            tasks?.RefreshStripTasks();
-            var content=Create(true);
+            StripLocal.Log("START 4.6.1; component 0.4.1; Revit="+ui.Application.VersionNumber+" "+ui.Application.VersionBuild);
+            if(showTasks)tasks?.RefreshStripTasks();
+            if(showVisibility)visibility?.PrepareStrip(ui);
+            content=Create(true);
             try{embedded=EmbeddedStrip.Attach(ui,content);}
             catch(Exception ex)
             {
                 content.Dispose();
                 StripLocal.Log("Embedded rejected; fallback: "+ex.GetType().Name);
-                var fallback=Create(false);
+                var fallback=Create(false);content=fallback;
                 try
                 {
                     window=new StripWindow(ui.MainWindowHandle,fallback);
@@ -104,6 +120,7 @@ namespace VKiPT.Utilities
             next=clock.ElapsedMilliseconds+250;
             try
             {
+                if(showVisibility)visibility?.PrepareStrip(app);
                 if(embedded!=null){if(!embedded.Check(app))Dispose();}
                 else if(window!=null)Place(app);
                 else Dispose();
@@ -115,7 +132,7 @@ namespace VKiPT.Utilities
             if(window==null)return;
             var uidoc=app.ActiveUIDocument;
             if(uidoc==null||StripNative.IsIconic(app.MainWindowHandle)){window.Suspend();return;}
-            var id=uidoc.ActiveView?.Id;
+            var id=uidoc.ActiveGraphicalView?.Id;
             var views=uidoc.GetOpenUIViews();
             try
             {
@@ -141,7 +158,8 @@ namespace VKiPT.Utilities
             try{embedded?.Dispose();}catch(Exception ex){CrashLog.Write(ex,"командная строка: отключение");}
             embedded=null;
             try{window?.Close();}catch(Exception ex){CrashLog.Write(ex,"командная строка: окно");}
-            window=null;
+            window=null;content=null;
+            visibility?.InvalidateStrip();
             if(ReferenceEquals(AppDomain.CurrentDomain.GetData(Key),this))AppDomain.CurrentDomain.SetData(Key,null);
             StripLocal.Log("STOP");
         }

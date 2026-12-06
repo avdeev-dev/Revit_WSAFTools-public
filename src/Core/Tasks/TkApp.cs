@@ -251,7 +251,7 @@ namespace VKiPT.Utilities
         public void ShowFromCommand(UIApplication app)
         {
             if (_disposed) return;
-            if(CommandStripSession.Enabled){CommandStripSession.Show(app);return;}
+            if(CommandStripSession.Enabled){CommandStripSession.Show(app,true);return;}
             if (!(AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action show))
             {
                 TaskDialog.Show("Задачи ВКиПТ", "PaneHost недоступен. Требуется перезапуск Revit.");

@@ -17,6 +17,12 @@ static class Program
     [STAThread]
     static int Main()
     {
+        Assert(VKiPT.Utilities.StripGeometryGuard.IsSeparated(0,304,2058,359,304,359,361,2,361,2055,1515),"strip top separated");
+        Assert(!VKiPT.Utilities.StripGeometryGuard.IsSeparated(0,304,2058,359,304,350,350,2,350,2055,1515),"strip top overlap rejected");
+        Assert(VKiPT.Utilities.StripGeometryGuard.IsSeparatedBottom(0,1460,2058,1515,304,1460,1458,2,306,2055,1458),"strip bottom separated");
+        Assert(!VKiPT.Utilities.StripGeometryGuard.IsSeparatedBottom(0,1460,2058,1515,304,1470,1470,2,306,2055,1470),"strip bottom overlap rejected");
+        Assert(!VKiPT.Utilities.StripGeometryGuard.IsSeparatedBottom(0,1460,2058,1515,304,1460,1460,2,306,2055,1464),"strip bottom native overlap rejected");
+        Assert(!VKiPT.Utilities.StripGeometryGuard.IsSeparatedBottom(0,1460,2058,1515,304,1460,1460,2200,306,2300,1460),"strip bottom disjoint rejected");
         int checkedCount=0,installed=0,changed=0;
         var state=new UpdateViewState("WFAS_Tools","4.5.16","Stable","4.5.17","Доступно","12 / 50 МиБ","Сегодня",false,true,true);
         var window=new UpdateWindow(IntPtr.Zero,()=>state,()=>{
