@@ -179,7 +179,7 @@ namespace VKiPT.Utilities
                 p=Path.GetFullPath(p);
             }
             catch(Exception ex){Warn("Некорректный путь: "+ex.Message);return;}
-            if(_favorites.Any(x=>string.Equals(x.TrimEnd('\\\\','/'),p.TrimEnd('\\\\','/'),StringComparison.OrdinalIgnoreCase)))return;
+            if(_favorites.Any(x=>string.Equals(x.TrimEnd('\\','/'),p.TrimEnd('\\','/'),StringComparison.OrdinalIgnoreCase)))return;
             _favorites.Add(p);_lb.Items.Add(p);_lb.SelectedIndex=_lb.Items.Count-1;
         }
         void DelFav()

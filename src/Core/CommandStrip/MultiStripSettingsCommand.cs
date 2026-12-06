@@ -41,7 +41,7 @@ namespace VKiPT.Utilities
                 f.Controls.Add(new Label{Text="Кнопки ленты видимости",Left=256,Top=123,Width=220});
                 var tasks=new CheckedListBox{Left=14,Top=145,Width=230,Height=255,CheckOnClick=true};
                 var vis=new CheckedListBox{Left=256,Top=145,Width=230,Height=255,CheckOnClick=true};
-                var keys=options.Keys.ToArray();
+                var keys=new[]{"mine","late","today","chips","new","all","refresh","Аннотации","Элементы","Связи","РН связей","Фильтры","vis-settings"};
                 for(int i=0;i<keys.Length;i++)
                 {
                     var list=i<7?tasks:vis;
