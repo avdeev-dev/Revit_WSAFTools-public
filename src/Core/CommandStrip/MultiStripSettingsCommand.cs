@@ -23,10 +23,10 @@ namespace VKiPT.Utilities
             var options=new Dictionary<string,string>{
                 {"mine","Мои задачи"},{"late","Просрочено"},{"today","Сегодня"},
                 {"chips","Карточки со сроками"},{"new","Новая задача"},{"all","Все задачи"},{"refresh","Обновить задачи"},
-                {"Аннотации","Аннотации"},{"Элементы","Элементы"},{"Связи","Связи"},{"РН связей","РН связей"},{"Фильтры","Фильтры"},{"vis-settings","Настройки видимости"}
+                {"Аннотации","Аннотации"},{"Элементы","Элементы"},{"Связи","Видимость связи"},{"РН связей","РН связей"},{"Фильтры","Фильтры"},{"vis-settings","Настройки видимости"}
             };
             var hidden=new HashSet<string>(StripLocal.Read("command-strip-hidden.txt").Split(new[]{'|'},StringSplitOptions.RemoveEmptyEntries),StringComparer.Ordinal);
-            using(var f=new Form{Text="Мультилента — настройки",Font=new Font("Segoe UI",9f),ClientSize=new Size(500,510),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false,AutoScaleMode=AutoScaleMode.Font})
+            using(var f=new Form{Text="Мультилента — настройки",Font=new Font("Segoe UI",9f),ClientSize=new Size(500,544),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false,AutoScaleMode=AutoScaleMode.Font})
             {
                 ComboBox Choice(string title,int y,string[] values,int index)
                 {
@@ -35,12 +35,13 @@ namespace VKiPT.Utilities
                     c.Items.AddRange(values);c.SelectedIndex=index;f.Controls.Add(c);return c;
                 }
                 var density=Choice("Высота",14,new[]{"Стандартный","Компактный","Минимальный"},(int)StripLocal.LoadDensity());
-                var position=Choice("Расположение",48,new[]{"Сверху","Снизу"},StripLocal.LoadTop()?0:1);
-                var lists=Choice("Списки видимости",82,new[]{"Полный","Компактный"},StripLocal.Read("command-strip-list.txt")=="compact"?1:0);
-                f.Controls.Add(new Label{Text="Кнопки ленты задач",Left=14,Top=123,Width=220});
-                f.Controls.Add(new Label{Text="Кнопки ленты видимости",Left=256,Top=123,Width=220});
-                var tasks=new CheckedListBox{Left=14,Top=145,Width=230,Height=255,CheckOnClick=true};
-                var vis=new CheckedListBox{Left=256,Top=145,Width=230,Height=255,CheckOnClick=true};
+                var taskPosition=Choice("Лента задач",48,new[]{"Сверху","Снизу"},StripLocal.LoadTop(true)?0:1);
+                var visPosition=Choice("Лента видимости",82,new[]{"Сверху","Снизу"},StripLocal.LoadTop(false)?0:1);
+                var lists=Choice("Списки видимости",116,new[]{"Полный","Компактный"},StripLocal.Read("command-strip-list.txt")=="compact"?1:0);
+                f.Controls.Add(new Label{Text="Кнопки ленты задач",Left=14,Top=157,Width=220});
+                f.Controls.Add(new Label{Text="Кнопки ленты видимости",Left=256,Top=157,Width=220});
+                var tasks=new CheckedListBox{Left=14,Top=179,Width=230,Height=255,CheckOnClick=true};
+                var vis=new CheckedListBox{Left=256,Top=179,Width=230,Height=255,CheckOnClick=true};
                 var keys=new[]{"mine","late","today","chips","new","all","refresh","Аннотации","Элементы","Связи","РН связей","Фильтры","vis-settings"};
                 for(int i=0;i<keys.Length;i++)
                 {
@@ -48,9 +49,9 @@ namespace VKiPT.Utilities
                     list.Items.Add(options[keys[i]],!hidden.Contains(keys[i]));
                 }
                 f.Controls.Add(tasks);f.Controls.Add(vis);
-                f.Controls.Add(new Label{Text="Изменения применяются к открытым лентам. Закрытые ленты не открываются автоматически.",Left=14,Top=415,Width=470,Height=40});
-                var ok=new Button{Text="Применить",Left=280,Top=466,Width=100,Height=30,DialogResult=DialogResult.OK};
-                var cancel=new Button{Text="Отмена",Left=386,Top=466,Width=100,Height=30,DialogResult=DialogResult.Cancel};
+                f.Controls.Add(new Label{Text="Изменения применяются к открытым лентам. Закрытые ленты не открываются автоматически.",Left=14,Top=449,Width=470,Height=40});
+                var ok=new Button{Text="Применить",Left=280,Top=500,Width=100,Height=30,DialogResult=DialogResult.OK};
+                var cancel=new Button{Text="Отмена",Left=386,Top=500,Width=100,Height=30,DialogResult=DialogResult.Cancel};
                 f.Controls.AddRange(new Control[]{ok,cancel});f.AcceptButton=ok;f.CancelButton=cancel;
                 FluentTheme.Apply(f);
                 if(f.ShowDialog(new WindowWrapper(data.Application.MainWindowHandle))!=DialogResult.OK)return Result.Cancelled;
@@ -60,7 +61,8 @@ namespace VKiPT.Utilities
                     if(selected)hidden.Remove(keys[i]);else hidden.Add(keys[i]);
                 }
                 StripLocal.SaveDensity((StripDensity)density.SelectedIndex);
-                StripLocal.SaveTop(position.SelectedIndex==0);
+                StripLocal.SaveTop(true,taskPosition.SelectedIndex==0);
+                StripLocal.SaveTop(false,visPosition.SelectedIndex==0);
                 StripLocal.Save("command-strip-list.txt",lists.SelectedIndex==0?"full":"compact");
                 StripLocal.Save("command-strip-hidden.txt",string.Join("|",hidden.OrderBy(x=>x)));
                 CommandStripSession.ReloadSettings();

@@ -21,30 +21,32 @@ namespace VKiPT.Utilities
         private readonly Grid grid;
         private readonly FrameworkElement pane, header, background, document;
         private readonly RowDefinition headerRow, documentRow;
-        private readonly RowDefinition stripRow=new RowDefinition{Height=GridLength.Auto};
+        private readonly RowDefinition topRow=new RowDefinition{Height=GridLength.Auto}, bottomRow=new RowDefinition{Height=GridLength.Auto};
         private readonly object originalRow, originalSpan;
-        private readonly StripView view;
+        private readonly StripView[] views;
         private readonly Stopwatch settle=Stopwatch.StartNew();
-        private bool disposed, changedRow, changedSpan, addedRow, addedView;
-        private string lastGeometry="";
-        private bool placedTop;
-        private int assignedDocRow;
-        internal bool CloseRequested {get;private set;}
+        private bool disposed, changedRow, changedSpan;
+        private readonly Dictionary<StripView,string> lastGeometry=new Dictionary<StripView,string>();
+        private int assignedDocRow, assignedSpan;
+        private bool HasTop=>views.Any(v=>v.AtTop);
+        private bool HasBottom=>views.Any(v=>!v.AtTop);
 
         private EmbeddedStrip(Grid grid,FrameworkElement pane,FrameworkElement header,
-            FrameworkElement background,FrameworkElement document,StripView content)
+            FrameworkElement background,FrameworkElement document,StripView[] contents)
         {
             this.grid=grid;this.pane=pane;this.header=header;this.background=background;this.document=document;
             headerRow=grid.RowDefinitions[0];documentRow=grid.RowDefinitions[1];
             originalRow=ReadRestorable(document,Grid.RowProperty);
             originalSpan=ReadRestorable(background,Grid.RowSpanProperty);
-            view=content;
-            view.CloseRequested+=()=>CloseRequested=true;
-            view.LayoutChanged+=()=>settle.Restart();
+            views=contents;
+            foreach(var v in views)v.LayoutChanged+=()=>settle.Restart();
         }
 
-        internal static EmbeddedStrip Attach(UIApplication ui, StripView content)
+        internal static EmbeddedStrip Attach(UIApplication ui, StripView content)=>Attach(ui,new[]{content});
+        internal static EmbeddedStrip Attach(UIApplication ui, StripView[] contents)
         {
+            if(contents==null||contents.Length<1||contents.Length>2||contents.Any(v=>v==null)||contents.Select(v=>v.AtTop).Distinct().Count()!=contents.Length)
+                throw new ArgumentException("Ожидалась одна лента на каждую сторону.",nameof(contents));
             if(ui.Application.VersionNumber!="2024" || ui.Application.VersionBuild!="20241105_1515(x64)")
             {
                 // Some Revit API builds return the numeric build instead of timestamp.
@@ -71,24 +73,27 @@ namespace VKiPT.Utilities
             if(header==null||background==null||document==null||children.Any(x=>Grid.GetColumn(x)!=0||Grid.GetColumnSpan(x)!=1)
                 || FindValidHost(document)==null)
                 throw new InvalidOperationException("Контейнер документа или действительный MFC HWND не найден.");
-            var session=new EmbeddedStrip(grid,pane,header,background,document,content);
+            var session=new EmbeddedStrip(grid,pane,header,background,document,contents);
             try
             {
-                // Only change two attached layout properties, retaining their original
-                // local values (including UnsetValue for template-provided values).
-                session.placedTop=content.AtTop;
-                grid.RowDefinitions.Insert(session.placedTop?1:2,session.stripRow);
-                session.addedRow=true;
-                session.assignedDocRow=session.placedTop?2:1;
+                // One owner controls both inserted rows. Never attach a second
+                // independent host to an already modified Revit grid.
+                if(session.HasTop)grid.RowDefinitions.Insert(1,session.topRow);
+                if(session.HasBottom)grid.RowDefinitions.Add(session.bottomRow);
+                session.assignedDocRow=session.HasTop?2:1;
+                session.assignedSpan=2+contents.Length;
                 Grid.SetRow(document,session.assignedDocRow);
                 session.changedRow=true;
-                Grid.SetRowSpan(background,3);
+                Grid.SetRowSpan(background,session.assignedSpan);
                 session.changedSpan=true;
-                Grid.SetRow(session.view,session.placedTop?1:2);
-                grid.Children.Add(session.view);
-                session.addedView=true;
+                foreach(var v in contents)
+                {
+                    v.UseHostBackground(header);
+                    Grid.SetRow(v,v.AtTop?1:session.assignedDocRow+1);
+                    grid.Children.Add(v);
+                }
                 session.settle.Restart();
-                StripLocal.Log("EMBED attach: verified two-row document pane; row inserted; top="+session.placedTop+"; density="+session.view.StripHeight);
+                StripLocal.Log("EMBED attach: verified two-row document pane; top="+session.HasTop+"; bottom="+session.HasBottom);
                 return session;
             }
             catch {session.Dispose();throw;}
@@ -126,61 +131,56 @@ namespace VKiPT.Utilities
         private bool IsIntact()
         {
             return grid.IsLoaded&&grid.IsVisible&&ReferenceEquals(VisualTreeHelper.GetParent(grid),pane)
-                && grid.RowDefinitions.Count==3&&ReferenceEquals(grid.RowDefinitions[0],headerRow)
-                && ReferenceEquals(grid.RowDefinitions[placedTop?1:2],stripRow)&&ReferenceEquals(grid.RowDefinitions[placedTop?2:1],documentRow)
-                && grid.Children.Count==4&&grid.Children.Contains(view)&&grid.Children.Contains(header)
+                && grid.RowDefinitions.Count==assignedSpan&&ReferenceEquals(grid.RowDefinitions[0],headerRow)
+                && ReferenceEquals(grid.RowDefinitions[assignedDocRow],documentRow)
+                && (!HasTop||ReferenceEquals(grid.RowDefinitions[1],topRow))
+                && (!HasBottom||ReferenceEquals(grid.RowDefinitions[assignedDocRow+1],bottomRow))
+                && grid.Children.Count==3+views.Length&&grid.Children.Contains(header)
                 && grid.Children.Contains(background)&&grid.Children.Contains(document)
-                && Grid.GetRow(view)==(placedTop?1:2)&&Grid.GetRow(document)==assignedDocRow&&Grid.GetRowSpan(background)==3
+                && views.All(v=>grid.Children.Contains(v)&&Grid.GetRow(v)==(v.AtTop?1:assignedDocRow+1))
+                && Grid.GetRow(document)==assignedDocRow&&Grid.GetRowSpan(background)==assignedSpan
                 && Grid.GetRow(header)==0&&Grid.GetRowSpan(header)==1;
         }
         internal bool Check(UIApplication ui)
         {
-            if(disposed||CloseRequested)return false;
-            if(StripNative.IsIconic(ui.MainWindowHandle)){view.CloseMenu();settle.Restart();return true;}
-            if(ui.ActiveUIDocument==null||!IsIntact())
-            {StripLocal.Log("EMBED detach requested: no document or layout changed");return false;}
-            if(placedTop!=view.AtTop)
+            if(disposed)return false;
+            if(StripNative.IsIconic(ui.MainWindowHandle))
             {
-                // In Idling only, no visual removal, native reparenting or forced layout.
-                grid.RowDefinitions.Remove(stripRow);
-                grid.RowDefinitions.Insert(view.AtTop?1:2,stripRow);
-                int row=view.AtTop?2:1;
-                Grid.SetRow(document,row);
-                assignedDocRow=row;
-                Grid.SetRow(view,view.AtTop?1:2);
-                placedTop=view.AtTop;
+                foreach(var v in views)v.CloseMenu();
                 settle.Restart();
-                StripLocal.Log("EMBED reposition top="+placedTop);
                 return true;
             }
-            view.Pulse();
+            if(ui.ActiveUIDocument==null||!IsIntact())
+            {StripLocal.Log("EMBED detach requested: no document or layout changed");return false;}
+            foreach(var v in views){v.UseHostBackground(header);v.Pulse();}
             if(settle.ElapsedMilliseconds<800)return true;
             var host=FindValidHost(document);
-            if(host==null||!view.IsLoaded||!view.IsVisible||view.ActualHeight<view.StripHeight-1)
+            if(host==null||views.Any(v=>!v.IsLoaded||!v.IsVisible||v.ActualHeight<v.StripHeight-1))
             {StripLocal.Log("EMBED validation failed: host or strip size");return false;}
-            // Browser selection need not correspond to an open graphical view.
-            // Validate the actual visible native host, not ActiveView identity.
             var hwnd=host.Handle;
             StripNative.GetWindowThreadProcessId(hwnd,out var hostPid);
             StripNative.GetWindowThreadProcessId(ui.MainWindowHandle,out var mainPid);
             if(hostPid==0||hostPid!=mainPid||!StripNative.GetWindowRect(hwnd,out var native)
                 ||native.Right<=native.Left||native.Bottom<=native.Top)
             {StripLocal.Log("EMBED validation failed: native host rectangle unavailable");return false;}
-            var a=view.PointToScreen(new Point(0,0));
-            var b=view.PointToScreen(new Point(view.ActualWidth,view.ActualHeight));
             var tabs=header.PointToScreen(new Point(0,header.ActualHeight));
             var documentTop=document.PointToScreen(new Point(0,0));
             var hostTop=host.PointToScreen(new Point(0,0));
-            string geometry=$"strip={a.X:0},{a.Y:0},{b.X:0},{b.Y:0} host=0x{hwnd.ToInt64():X} native={native.Left},{native.Top},{native.Right},{native.Bottom} tabsBottom={tabs.Y:0} documentTop={documentTop.Y:0} hostTop={hostTop.Y:0}";
-            if(geometry!=lastGeometry){StripLocal.Log("EMBED geometry "+geometry);lastGeometry=geometry;}
             var documentBottom=document.PointToScreen(new Point(0,document.ActualHeight));
             var hostBottom=host.PointToScreen(new Point(0,host.ActualHeight));
-            bool separated=placedTop
-                ?StripGeometryGuard.IsSeparated(a.X,a.Y,b.X,b.Y,tabs.Y,documentTop.Y,hostTop.Y,native.Left,native.Top,native.Right,native.Bottom)
-                :StripGeometryGuard.IsSeparatedBottom(a.X,a.Y,b.X,b.Y,tabs.Y,documentBottom.Y,hostBottom.Y,native.Left,native.Top,native.Right,native.Bottom);
-            if(!separated)
-            {StripLocal.Log("EMBED validation failed: strip overlaps native host or tabs");return false;}
-
+            foreach(var v in views)
+            {
+                var a=v.PointToScreen(new Point(0,0));
+                var b=v.PointToScreen(new Point(v.ActualWidth,v.ActualHeight));
+                string geometry=$"strip={a.X:0},{a.Y:0},{b.X:0},{b.Y:0} host=0x{hwnd.ToInt64():X} native={native.Left},{native.Top},{native.Right},{native.Bottom}";
+                if(!lastGeometry.TryGetValue(v,out var previous)||previous!=geometry)
+                {StripLocal.Log("EMBED geometry "+geometry);lastGeometry[v]=geometry;}
+                bool separated=v.AtTop
+                    ?StripGeometryGuard.IsSeparated(a.X,a.Y,b.X,b.Y,tabs.Y,documentTop.Y,hostTop.Y,native.Left,native.Top,native.Right,native.Bottom)
+                    :StripGeometryGuard.IsSeparatedBottom(a.X,a.Y,b.X,b.Y,tabs.Y,documentBottom.Y,hostBottom.Y,native.Left,native.Top,native.Right,native.Bottom);
+                if(!separated)
+                {StripLocal.Log("EMBED validation failed: strip overlaps native host or tabs");return false;}
+            }
             return true;
         }
 
@@ -196,11 +196,15 @@ namespace VKiPT.Utilities
             if(disposed)return;
             disposed=true;
             // Each undo is independent so failure in one cannot prevent the others.
-            Attempt("dispose view",()=>view.Dispose());
-            Attempt("remove view",()=>{if(addedView&&grid.Children.Contains(view))grid.Children.Remove(view);});
-            Attempt("remove row",()=>{if(addedRow&&grid.RowDefinitions.Contains(stripRow))grid.RowDefinitions.Remove(stripRow);});
+            foreach(var v in views)
+            {
+                Attempt("dispose view",()=>v.Dispose());
+                Attempt("remove view",()=>{if(grid.Children.Contains(v))grid.Children.Remove(v);});
+            }
+            Attempt("remove bottom row",()=>{if(grid.RowDefinitions.Contains(bottomRow))grid.RowDefinitions.Remove(bottomRow);});
+            Attempt("remove top row",()=>{if(grid.RowDefinitions.Contains(topRow))grid.RowDefinitions.Remove(topRow);});
             Attempt("restore document row",()=>{if(changedRow&&grid.Children.Contains(document))Restore(document,Grid.RowProperty,originalRow,assignedDocRow);});
-            Attempt("restore background span",()=>{if(changedSpan&&grid.Children.Contains(background))Restore(background,Grid.RowSpanProperty,originalSpan,3);});
+            Attempt("restore background span",()=>{if(changedSpan&&grid.Children.Contains(background))Restore(background,Grid.RowSpanProperty,originalSpan,assignedSpan);});
             StripLocal.Log("EMBED detached; rollback attempted");
         }
         private static void Attempt(string label,Action action)

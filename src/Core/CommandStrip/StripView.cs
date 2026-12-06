@@ -16,13 +16,18 @@ namespace VKiPT.Utilities
         private static Brush B(string hex) => (Brush)new BrushConverter().ConvertFromString(hex);
         private readonly Brush PopupSurface;
         private readonly ControlTemplate buttonTemplate;
-        private readonly Brush Surface=B("#F8FAFC"), Ink=B("#172435"), Muted=B("#52647A"),
+        private Brush Surface=B("#E5E8EB"), ButtonFill;
+        private readonly bool darkTheme;
+        private readonly Brush Ink=B("#172435"), Muted=B("#52647A"),
             BorderBrushSoft=B("#D9E1E9"), Accent=B("#1766BF"), BlueBg=B("#E6F0FC"),
             Red=B("#A92432"), RedBg=B("#FDE9EC"), Amber=B("#855000"), AmberBg=B("#FFF1D6");
         private readonly IntPtr owner;
         internal event Action CloseRequested;
         internal event Action LayoutChanged;
+        internal event Action<bool> MoveRequested;
         internal bool AtTop => top;
+        internal bool HasTasks=>showTasks;
+        internal bool HasVisibility=>showVisibility;
         private readonly StackPanel root, tasksRow, visibilityRow;
         private readonly ScrollViewer taskScroll, visibilityScroll;
         private readonly Popup flyout;
@@ -48,9 +53,9 @@ namespace VKiPT.Utilities
             ["РН связей"]=4, ["Фильтры"]=2
         };
         private readonly Dictionary<Button,Func<FrameworkElement>> menus=new Dictionary<Button,Func<FrameworkElement>>();
-        internal StripView(IntPtr owner, bool dark, bool embedded, TkApp taskService, VisApp visService,bool showTasks,bool showVisibility)
+        internal StripView(IntPtr owner, bool dark, bool embedded, TkApp taskService, VisApp visService,bool showTasks,bool showVisibility,bool? atTop=null)
         {
-            this.owner=owner; this.taskService=taskService; this.visService=visService; top=StripLocal.LoadTop(); density=StripLocal.LoadDensity();
+            this.owner=owner; this.taskService=taskService; this.visService=visService; top=atTop??StripLocal.LoadTop(); density=StripLocal.LoadDensity();darkTheme=dark;
             this.showTasks=showTasks;this.showVisibility=showVisibility;
             fullLists=StripLocal.Read("command-strip-list.txt")!="compact";
             hiddenButtons=new HashSet<string>(StripLocal.Read("command-strip-hidden.txt").Split(new[]{'|'},StringSplitOptions.RemoveEmptyEntries),StringComparer.Ordinal);
@@ -61,13 +66,15 @@ namespace VKiPT.Utilities
                 Red=B("#FFD2D7");RedBg=B("#733B45");Amber=B("#FFE3A5");AmberBg=B("#624D2F");
             }
             var palette=FluentTheme.Make(dark);
-            Surface=StripFluentStyle.BrushOf(palette.Bg);
+            Surface=SystemParameters.HighContrast?SystemColors.ControlBrush:B(dark?"#414D5E":"#E5E8EB");
+            ButtonFill=StripFluentStyle.SubtleFill(Surface,dark);
             PopupSurface=StripFluentStyle.BrushOf(palette.Card);
             Ink=StripFluentStyle.BrushOf(palette.Text);
             Muted=StripFluentStyle.BrushOf(palette.Text2);
             BorderBrushSoft=StripFluentStyle.BrushOf(palette.CtlBorder);
             Accent=StripFluentStyle.BrushOf(palette.Accent);
             BlueBg=StripFluentStyle.BrushOf(palette.Sel);
+            if(SystemParameters.HighContrast){Ink=SystemColors.ControlTextBrush;Muted=SystemColors.ControlTextBrush;BorderBrushSoft=SystemColors.ControlTextBrush;}
             buttonTemplate=StripFluentStyle.ButtonTemplate(Accent);
             Background=Surface;
             Foreground=Ink;
@@ -78,7 +85,7 @@ namespace VKiPT.Utilities
             SnapsToDevicePixels=true;
 
             root=new StackPanel { Margin=new Thickness(5,1,5,1) };
-            var chrome=new Border { BorderBrush=BorderBrushSoft,BorderThickness=new Thickness(1),Background=Surface,Child=root };
+            var chrome=new Border { BorderBrush=BorderBrushSoft,BorderThickness=new Thickness(0),Background=Surface,Child=root };
             Content=chrome;
             var topGrid=new Grid();
             topGrid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
@@ -89,21 +96,22 @@ namespace VKiPT.Utilities
             service=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
             Grid.SetColumn(service,1); topGrid.Children.Add(service);
             var move=Button("⇅",Muted,Surface);move.ToolTip="Переместить вверх / вниз";
-            move.Click+=(s,e)=>{CloseMenu();top=!top;StripLocal.SaveTop(top);StripLocal.Log("Position "+(top?"top":"bottom"));LayoutChanged?.Invoke();};
-            move.ToolTip="Закрепить сверху / снизу";
+            move.Click+=(s,e)=>{CloseMenu();if(MoveRequested!=null)MoveRequested(!top);else{top=!top;StripLocal.SaveTop(top);LayoutChanged?.Invoke();}};
+            move.ToolTip=showTasks&&showVisibility?"Переместить обе ленты; раздельное положение — в настройках":"Переместить эту ленту вверх / вниз";
             service.Children.Add(move);
             densityButton=Button("Размер",Muted,Surface);
             densityButton.Click+=(s,e)=>{
                 CloseMenu();
                 density=density==StripDensity.Standard?StripDensity.Compact:
                     density==StripDensity.Compact?StripDensity.Minimal:StripDensity.Standard;
-                ApplyDensity();
                 StripLocal.SaveDensity(density);
+                ApplyDensity();
+                CommandStripSession.ReloadSettings();
                 StripLocal.Log("Density "+density);
             };
             service.Children.Add(densityButton);
             AddMenu(service,"⚙",Muted,Surface,SettingsMenu);
-            var exit=Button("×",Muted,Surface);exit.ToolTip="Закрыть командную строку";
+            var exit=Button("×",Muted,Surface);exit.ToolTip=showTasks&&showVisibility?"Закрыть обе ленты":"Закрыть эту ленту";
             exit.Click+=(s,e)=>CloseRequested?.Invoke();service.Children.Add(exit);
             root.Children.Add(topGrid);
             visibilityRow=new StackPanel{Orientation=Orientation.Horizontal};
@@ -125,6 +133,29 @@ namespace VKiPT.Utilities
             Unloaded+=(s,e)=>CloseMenu();
             ApplyDensity();
             StripLocal.Log("Strip initialized; density="+density);
+        }
+        internal void UseHostBackground(FrameworkElement header)
+        {
+            if(closed||SystemParameters.HighContrast)return;
+            // Read only opaque brushes from the already inspected document-tab header and its ancestors.
+            for(DependencyObject node=header;node!=null;node=VisualTreeHelper.GetParent(node))
+            {
+                Brush brush=node is Panel p?p.Background:node is Border b?b.Background:node is Control c?c.Background:null;
+                if(!(brush is SolidColorBrush solid)||solid.Color.A!=255||solid.Opacity<0.99)continue;
+                var color=solid.Color;
+                double luminance=(0.2126*color.R+0.7152*color.G+0.0722*color.B)/255.0;
+                if((luminance<0.5)!=darkTheme)continue;
+                if(Surface is SolidColorBrush existing&&existing.Color==color)return;
+                CloseMenu();
+                var oldFill=ButtonFill;
+                var newSurface=new SolidColorBrush(color);newSurface.Freeze();
+                Surface=newSurface;ButtonFill=StripFluentStyle.SubtleFill(Surface,darkTheme);
+                Background=Surface;
+                if(Content is Border chrome)chrome.Background=Surface;
+                foreach(var button in service.Children.OfType<Button>())if(ReferenceEquals(button.Background,oldFill))button.Background=ButtonFill;
+                ApplyDensity();
+                return;
+            }
         }
         internal int StripHeight => density==StripDensity.Minimal?26:showTasks&&showVisibility?(density==StripDensity.Standard?60:44):(density==StripDensity.Standard?32:24);
         private void SizeStripButton(Button b)
@@ -176,7 +207,7 @@ namespace VKiPT.Utilities
         }
         private Button Button(string label,Brush fg,Brush bg)
         {
-            var b=new Button{Content=label,Foreground=fg,Background=bg,BorderBrush=BorderBrushSoft,BorderThickness=new Thickness(1),Padding=new Thickness(8,3,8,3),Margin=new Thickness(2,2,2,2),MinHeight=27,Cursor=Cursors.Hand};
+            var b=new Button{Content=label,Foreground=fg,Background=ReferenceEquals(bg,Surface)?ButtonFill:bg,BorderBrush=BorderBrushSoft,BorderThickness=new Thickness(1),Padding=new Thickness(8,3,8,3),Margin=new Thickness(2,2,2,2),MinHeight=27,Cursor=Cursors.Hand};
             b.Template=buttonTemplate;
             return b;
         }
@@ -201,9 +232,10 @@ namespace VKiPT.Utilities
             text=(text??"").Replace("\r"," ").Replace("\n"," ");
             return text.Length<=limit?text:text.Substring(0,limit-1)+"…";
         }
-        private void AddAction(StackPanel row,string title,Action action)
+        private void AddAction(StackPanel row,string title,Action action,string tooltip=null)
         {
             var button=Button(title,Accent,Surface);
+            if(tooltip!=null)button.ToolTip=tooltip;
             SizeStripButton(button);
             button.Click+=(s,e)=>CrashLog.Safe(()=>{CloseMenu();action();},"командная строка");
             row.Children.Add(button);
@@ -260,9 +292,9 @@ namespace VKiPT.Utilities
             foreach(var group in groups)
             {
                 string key=group.Key;
-                if(!hiddenButtons.Contains(key))AddMenu(row,key+" ▾",Ink,Surface,()=>VisibilityMenu(key));
+                if(!hiddenButtons.Contains(key))AddMenu(row,(key=="Связи"?"Видимость связи":key)+" ▾",Ink,Surface,()=>VisibilityMenu(key));
             }
-            if(!hiddenButtons.Contains("vis-settings"))AddAction(row,"⚙ Видимость",()=>visService.ShowStripSettings(new WindowWrapper(owner)));
+            if(!hiddenButtons.Contains("vis-settings"))AddAction(row,"⚙",()=>visService.ShowStripSettings(new WindowWrapper(owner)),"Настройки видимости");
         }
         private StackPanel MenuHeader(string title)
         {
@@ -313,6 +345,16 @@ namespace VKiPT.Utilities
         private FrameworkElement SettingsMenu()
         {
             var stack=MenuHeader("Настройки командной строки");
+            void PositionChoice(bool taskSection,string label)
+            {
+                bool position=StripLocal.LoadTop(taskSection);
+                var choice=Button(label+": "+(position?"сверху":"снизу"),Ink,Surface);
+                choice.ToolTip="Изменить положение этой ленты";
+                choice.Click+=(s,e)=>{StripLocal.SaveTop(taskSection,!position);CloseMenu();CommandStripSession.ReloadSettings();};
+                stack.Children.Add(choice);
+            }
+            if(showTasks)PositionChoice(true,"Задачи");
+            if(showVisibility)PositionChoice(false,"Видимость");
             var mode=Button(fullLists?"Список: полный":"Список: компактный",Accent,Surface);
             mode.Click+=(s,e)=>{
                 fullLists=!fullLists;StripLocal.Save("command-strip-list.txt",fullLists?"full":"compact");
@@ -328,7 +370,7 @@ namespace VKiPT.Utilities
             }
             if(showVisibility)
             {
-                foreach(var key in groups.Keys)choices[key]=key;
+                foreach(var key in groups.Keys)choices[key]=key=="Связи"?"Видимость связи":key;
                 choices["vis-settings"]="Настройки видимости";
             }
             var draft=new HashSet<string>(hiddenButtons,StringComparer.Ordinal);
@@ -341,7 +383,12 @@ namespace VKiPT.Utilities
                 stack.Children.Add(box);
             }
             var apply=Button("Применить",Accent,BlueBg);
-            apply.Click+=(s,e)=>{hiddenButtons.Clear();hiddenButtons.UnionWith(draft);StripLocal.Save("command-strip-hidden.txt",string.Join("|",hiddenButtons.OrderBy(x=>x)));CloseMenu();ApplyDensity();};
+            apply.Click+=(s,e)=>{
+                var saved=new HashSet<string>(StripLocal.Read("command-strip-hidden.txt").Split(new[]{'|'},StringSplitOptions.RemoveEmptyEntries),StringComparer.Ordinal);
+                foreach(var key in choices.Keys){if(draft.Contains(key))saved.Add(key);else saved.Remove(key);}
+                StripLocal.Save("command-strip-hidden.txt",string.Join("|",saved.OrderBy(x=>x)));
+                CloseMenu();CommandStripSession.ReloadSettings();
+            };
             stack.Children.Add(apply);
             return new ScrollViewer{Content=stack,MaxHeight=600,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         }
@@ -406,7 +453,7 @@ namespace VKiPT.Utilities
             closed=true;
             CloseMenu();
             openTimer.Stop();closeTimer.Stop();
-            CloseRequested=null;LayoutChanged=null;
+            CloseRequested=null;LayoutChanged=null;MoveRequested=null;
         }
     }
 }

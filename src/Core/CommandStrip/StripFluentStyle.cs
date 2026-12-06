@@ -15,6 +15,14 @@ namespace VKiPT.Utilities
         {
             var b=new SolidColorBrush(Color.FromArgb(c.A,c.R,c.G,c.B));b.Freeze();return b;
         }
+        internal static Brush SubtleFill(Brush surface,bool dark)
+        {
+            if(SystemParameters.HighContrast)return SystemColors.ControlBrush;
+            if(!(surface is SolidColorBrush solid))return surface;
+            var c=solid.Color;double amount=dark?0.10:0.065;int target=dark?255:0;
+            byte Mix(byte value)=>(byte)System.Math.Round(value+(target-value)*amount);
+            var brush=new SolidColorBrush(Color.FromRgb(Mix(c.R),Mix(c.G),Mix(c.B)));brush.Freeze();return brush;
+        }
         private static Binding Parent(string name)=>new Binding(name){RelativeSource=new RelativeSource(RelativeSourceMode.TemplatedParent)};
         internal static ControlTemplate ButtonTemplate(Brush accent)
         {
@@ -29,10 +37,10 @@ namespace VKiPT.Utilities
             body.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
             frame.AppendChild(body);
             var template=new ControlTemplate(typeof(Button)){VisualTree=frame};
-            foreach(var property in new[]{UIElement.IsMouseOverProperty,UIElement.IsKeyboardFocusedProperty})
-            {
-                var t=new Trigger{Property=property,Value=true};t.Setters.Add(new Setter(Control.BorderBrushProperty,accent));template.Triggers.Add(t);
-            }
+            var hover=new Trigger{Property=UIElement.IsMouseOverProperty,Value=true};
+            hover.Setters.Add(new Setter(UIElement.OpacityProperty,0.86));template.Triggers.Add(hover);
+            var focus=new Trigger{Property=UIElement.IsKeyboardFocusedProperty,Value=true};
+            focus.Setters.Add(new Setter(Control.BorderBrushProperty,accent));template.Triggers.Add(focus);
             var press=new Trigger{Property=ButtonBase.IsPressedProperty,Value=true};press.Setters.Add(new Setter(UIElement.OpacityProperty,0.82));template.Triggers.Add(press);
             var disabled=new Trigger{Property=UIElement.IsEnabledProperty,Value=false};disabled.Setters.Add(new Setter(UIElement.OpacityProperty,0.5));template.Triggers.Add(disabled);
             return template;

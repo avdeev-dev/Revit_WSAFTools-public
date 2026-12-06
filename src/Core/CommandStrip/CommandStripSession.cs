@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.Windows.Interop;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Events;
@@ -33,6 +34,13 @@ namespace VKiPT.Utilities
         internal static void SaveDensity(StripDensity value)=>Save("command-strip-density.txt",value.ToString());
         internal static bool LoadTop()=>Read("command-strip-position.txt")!="bottom";
         internal static void SaveTop(bool value)=>Save("command-strip-position.txt",value?"top":"bottom");
+        private static string PositionFile(bool tasks)=>tasks?"command-strip-tasks-position.txt":"command-strip-visibility-position.txt";
+        internal static bool LoadTop(bool tasks)
+        {
+            var value=Read(PositionFile(tasks));
+            return value=="top"?true:value=="bottom"?false:LoadTop();
+        }
+        internal static void SaveTop(bool tasks,bool value)=>Save(PositionFile(tasks),value?"top":"bottom");
     }
     // Session-pinned services: no new global handlers, no update while strip is live.
     internal sealed class CommandStripSession : IDisposable
@@ -43,9 +51,10 @@ namespace VKiPT.Utilities
         private readonly TkApp tasks;
         private readonly VisApp visibility;
         private EmbeddedStrip embedded;
-        private StripView content;
+        private readonly List<StripView> contents=new List<StripView>();
         private bool showTasks,showVisibility;
-        private StripWindow window;
+        private readonly List<StripWindow> windows=new List<StripWindow>();
+        private bool dirty, rebuilding, dark;
         private readonly Stopwatch clock=Stopwatch.StartNew();
         private long next;
         private bool disposed,subscribed;
@@ -82,42 +91,89 @@ namespace VKiPT.Utilities
         internal static void ReloadSettings()
         {
             if(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession current&&!current.disposed)
-                current.content?.ReloadSettings();
+                current.dirty=true;
         }
         private void ToggleSection(bool tasksSection,UIApplication app)
         {
             if(tasksSection&&tasks!=null)showTasks=!showTasks;
             if(!tasksSection&&visibility!=null)showVisibility=!showVisibility;
-            if(!showTasks&&!showVisibility){Dispose();return;}
-            if(showTasks)tasks?.RefreshStripTasks();
-            if(showVisibility)visibility?.PrepareStrip(app);
-            content?.SetSections(showTasks,showVisibility);
+            dirty=true;
             StripLocal.Log("Sections tasks="+showTasks+" visibility="+showVisibility);
         }
-        private StripView Create(bool native)=>new StripView(ui.MainWindowHandle,FluentTheme.RevitDark(),native,tasks,visibility,showTasks,showVisibility);
+        private void RequestClose(bool taskSection,bool visibilitySection)
+        {
+            if(disposed||rebuilding)return;
+            if(taskSection)showTasks=false;
+            if(visibilitySection)showVisibility=false;
+            dirty=true;
+        }
+        private StripView Create(bool native,bool taskSection,bool visibilitySection,bool atTop)
+        {
+            var v=new StripView(ui.MainWindowHandle,dark,native,tasks,visibility,taskSection,visibilitySection,atTop);
+            v.CloseRequested+=()=>RequestClose(taskSection,visibilitySection);
+            v.MoveRequested+=position=>{
+                if(taskSection)StripLocal.SaveTop(true,position);
+                if(visibilitySection)StripLocal.SaveTop(false,position);
+                dirty=true;
+            };
+            return v;
+        }
+        private void CreateContents(bool native)
+        {
+            bool taskTop=StripLocal.LoadTop(true),visTop=StripLocal.LoadTop(false);
+            if(showTasks&&showVisibility&&taskTop==visTop)contents.Add(Create(native,true,true,taskTop));
+            else
+            {
+                if(showTasks)contents.Add(Create(native,true,false,taskTop));
+                if(showVisibility)contents.Add(Create(native,false,true,visTop));
+            }
+        }
         private void Open()
         {
-            StripLocal.Log("START 4.6.3; component 0.4.3; Revit="+ui.Application.VersionNumber+" "+ui.Application.VersionBuild);
-            if(showTasks)tasks?.RefreshStripTasks();
-            if(showVisibility)visibility?.PrepareStrip(ui);
-            content=Create(true);
-            try{embedded=EmbeddedStrip.Attach(ui,content);}
-            catch(Exception ex)
-            {
-                content.Dispose();
-                StripLocal.Log("Embedded rejected; fallback: "+ex.GetType().Name);
-                var fallback=Create(false);content=fallback;
-                try
-                {
-                    window=new StripWindow(ui.MainWindowHandle,fallback);
-                    new WindowInteropHelper(window).Owner=ui.MainWindowHandle;
-                    window.Closed+=(s,e)=>{window=null;Dispose();};
-                    Place(ui);
-                }
-                catch{fallback.Dispose();throw;}
-            }
+            StripLocal.Log("START command strip independent positions; Revit="+ui.Application.VersionNumber+" "+ui.Application.VersionBuild);
+            Rebuild(ui);
             ui.Idling+=Idle;
             subscribed=true;
+        }
+        private void CloseHosts()
+        {
+            try{embedded?.Dispose();}catch(Exception ex){CrashLog.Write(ex,"командная строка: отключение");}
+            embedded=null;
+            foreach(var w in windows.ToArray())
+                try{w.Close();}catch(Exception ex){CrashLog.Write(ex,"командная строка: окно");}
+            windows.Clear();
+            foreach(var v in contents.ToArray())
+                try{v.Dispose();}catch(Exception ex){CrashLog.Write(ex,"командная строка: содержимое");}
+            contents.Clear();
+        }
+        private void Rebuild(UIApplication app)
+        {
+            rebuilding=true;
+            try
+            {
+                CloseHosts();
+                dark=FluentTheme.RevitDark();
+                if(showTasks)tasks?.RefreshStripTasks();
+                if(showVisibility)visibility?.PrepareStrip(app);
+                CreateContents(true);
+                try{embedded=EmbeddedStrip.Attach(app,contents.ToArray());}
+                catch(Exception ex)
+                {
+                    StripLocal.Log("Embedded rejected; fallback: "+ex.GetType().Name);
+                    CloseHosts();
+                    CreateContents(false);
+                    foreach(var v in contents)
+                    {
+                        var w=new StripWindow(app.MainWindowHandle,v,false);
+                        new WindowInteropHelper(w).Owner=app.MainWindowHandle;
+                        windows.Add(w);
+                        w.Closed+=(s,e)=>RequestClose(v.HasTasks,v.HasVisibility);
+                    }
+                    Place(app);
+                }
+                dirty=false;
+            }
+            finally{rebuilding=false;}
         }
         private void Idle(object sender,IdlingEventArgs e)
         {
@@ -125,32 +181,46 @@ namespace VKiPT.Utilities
             next=clock.ElapsedMilliseconds+250;
             try
             {
+                if(!showTasks&&!showVisibility){Dispose();return;}
+                if(embedded!=null&&!embedded.Check(app)){Dispose();return;}
+                if(dirty||dark!=FluentTheme.RevitDark())
+                {
+                    if(app.ActiveUIDocument==null){Dispose();return;}
+                    if(StripNative.IsIconic(app.MainWindowHandle))return;
+                    Rebuild(app);
+                    return;
+                }
                 if(showVisibility)visibility?.PrepareStrip(app);
-                if(embedded!=null){if(!embedded.Check(app))Dispose();}
-                else if(window!=null)Place(app);
-                else Dispose();
+                if(embedded==null&&windows.Count>0)Place(app);
+                else if(embedded==null)Dispose();
             }
             catch(Exception ex){StripLocal.Log("Check failed: "+ex.GetType().Name);CrashLog.Write(ex,"командная строка: проверка");Dispose();}
         }
+        private void SuspendWindows(){foreach(var w in windows)w.Suspend();}
         private void Place(UIApplication app)
         {
-            if(window==null)return;
+            if(windows.Count==0)return;
             var uidoc=app.ActiveUIDocument;
-            if(uidoc==null||StripNative.IsIconic(app.MainWindowHandle)){window.Suspend();return;}
+            if(uidoc==null||StripNative.IsIconic(app.MainWindowHandle)){SuspendWindows();return;}
             var id=uidoc.ActiveGraphicalView?.Id;
             var views=uidoc.GetOpenUIViews();
             try
             {
                 var matches=views.Where(v=>v.ViewId==id).ToArray();
-                if(matches.Length!=1){window.Suspend();return;}
+                if(matches.Length!=1){SuspendWindows();return;}
                 using(var drawing=app.DrawingAreaExtents)
                 using(var rect=matches[0].GetWindowRectangle())
                 {
-                    if(!StripNative.GetWindowRect(app.MainWindowHandle,out var main)){window.Suspend();return;}
-                    window.Place(Math.Max(main.Left,Math.Max(drawing.Left,rect.Left)),
-                        Math.Max(main.Top,Math.Max(drawing.Top,rect.Top)),
-                        Math.Min(main.Right,Math.Min(drawing.Right,rect.Right)),
-                        Math.Min(main.Bottom,Math.Min(drawing.Bottom,rect.Bottom)));
+                    if(!StripNative.GetWindowRect(app.MainWindowHandle,out var main)){SuspendWindows();return;}
+                    int l=Math.Max(main.Left,Math.Max(drawing.Left,rect.Left));
+                    int t=Math.Max(main.Top,Math.Max(drawing.Top,rect.Top));
+                    int r=Math.Min(main.Right,Math.Min(drawing.Right,rect.Right));
+                    int b=Math.Min(main.Bottom,Math.Min(drawing.Bottom,rect.Bottom));
+                    uint dpi=StripNative.GetDpiForWindow(app.MainWindowHandle);
+                    if(dpi==0)dpi=96;
+                    int reserved=contents.Sum(v=>v.StripHeight+24);
+                    if(b-t<Math.Max(160,(int)Math.Ceiling((reserved+64)*dpi/96.0))){SuspendWindows();return;}
+                    foreach(var w in windows)w.Place(l,t,r,b);
                 }
             }
             finally{foreach(var v in views)v.Dispose();}
@@ -160,10 +230,7 @@ namespace VKiPT.Utilities
             if(disposed)return;
             disposed=true;
             if(subscribed){try{ui.Idling-=Idle;}catch(Exception ex){StripLocal.Log("Unsubscribe: "+ex.GetType().Name);}subscribed=false;}
-            try{embedded?.Dispose();}catch(Exception ex){CrashLog.Write(ex,"командная строка: отключение");}
-            embedded=null;
-            try{window?.Close();}catch(Exception ex){CrashLog.Write(ex,"командная строка: окно");}
-            window=null;content=null;
+            CloseHosts();
             visibility?.InvalidateStrip();
             if(ReferenceEquals(AppDomain.CurrentDomain.GetData(Key),this))AppDomain.CurrentDomain.SetData(Key,null);
             StripLocal.Log("STOP");

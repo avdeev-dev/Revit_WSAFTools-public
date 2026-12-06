@@ -10,7 +10,7 @@ namespace VKiPT.Utilities
         private readonly StripView view;
         private string lastPlacement="";
         private bool closed;
-        internal StripWindow(IntPtr owner,StripView content)
+        internal StripWindow(IntPtr owner,StripView content,bool closeOnRequest=true)
         {
             this.owner=owner;
             Title="ВКиПТ — командная строка";
@@ -24,7 +24,7 @@ namespace VKiPT.Utilities
             Background=view.Background;
             Content=view;
             Width=780;Height=view.StripHeight;
-            view.CloseRequested+=Close;
+            if(closeOnRequest)view.CloseRequested+=Close;
             view.LayoutChanged+=()=>lastPlacement="";
             Closed+=(s,e)=>{closed=true;view.Dispose();};
         }
