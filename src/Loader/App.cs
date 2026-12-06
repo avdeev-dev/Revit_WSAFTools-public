@@ -21,6 +21,7 @@ namespace VKiPT.Utilities.Loader
             try { app.CreateRibbonTab(TabName); } catch { /* вкладка уже есть */ }
             string asm = Assembly.GetExecutingAssembly().Location;
 
+            bool commandStrip = app.ControlledApplication.VersionNumber == "2024";
             Dark = IsDarkTheme();
             try { app.SelectionChanged += (s, e) => ModifyTabButton.OnSelection(e); } catch { /* Revit без события выделения */ }
             try { app.ThemeChanged += (s, e) => OnThemeChanged(app); } catch { /* Revit без событий темы — значки светлые */ }
@@ -30,7 +31,7 @@ namespace VKiPT.Utilities.Loader
 
             // ===== Вид: видимость, подсветка, разрезы (построить и вернуть), связи
             RibbonPanel vw = app.CreateRibbonPanel(TabName, "Вид");
-            vw.AddItem(Button("VKiPT_VisPane", "Фильтры и\nвидимость", asm, typeof(VisPaneCommand), "vispane",
+            if (!commandStrip) vw.AddItem(Button("VKiPT_VisPane", "Фильтры и\nвидимость", asm, typeof(VisPaneCommand), "vispane",
                     "Панель: связи (рабочие наборы и видимость на виде), категории элементов и аннотаций, фильтры вида — включённое подсвечено, " + "щелчок включает/выключает. «Полупрозрачность» — временный вид: связи полупрозрачные, сети — цветом своей системы."));
             var hlSplit = vw.AddItem(new SplitButtonData("VKiPT_HighlightSplit", "Подсветка")) as SplitButton;
             if (hlSplit != null)
@@ -132,34 +133,14 @@ namespace VKiPT.Utilities.Loader
 
             // ===== Экспорт вида: PDF и DWG — одним щелчком; папки и настройки — в списке
             RibbonPanel ex = app.CreateRibbonPanel(TabName, "Экспорт вида");
-            var folders = new PulldownButtonData("VKiPT_ExpFolders", "Папка экспорта")
-            {
-                ToolTip = "Избранные папки экспорта: выберите — следующая выгрузка пойдёт туда. Здесь же — «Настройки экспорта».",
-                LargeImage = Icon("exportfolder32.png"), Image = Icon("exportfolder16.png")
-            };
-            IconOf["VKiPT_ExpFolders"] = "exportfolder";
-            var exItems = ex.AddStackedItems(
+            ex.AddStackedItems(
                 Button("VKiPT_ViewPdf", "PDF вида", asm, typeof(ViewPdfCommand), "exportpdf",
-                    "Выгрузить активный вид в PDF без размещения на листе (выделенные в диспетчере проекта виды — в один PDF) по настройкам экспорта. " +
-                    "Перед выгрузкой — окно выбора папки назначения."),
+                    "Экспорт выбранных видов: один PDF с заданным именем или отдельный файл для каждого вида. Папка и избранное — в окне экспорта."),
                 Button("VKiPT_ViewDwg", "DWG вида", asm, typeof(ViewDwgCommand), "exportdwg",
-                    "Выгрузить активный вид в DWG без размещения на листе (выделенные в диспетчере проекта виды — каждый своим файлом) по настройке экспорта DWG проекта. " +
-                    "Перед выгрузкой — окно выбора папки назначения."),
-                folders);
-            if (exItems != null && exItems.Count > 2 && exItems[2] is PulldownButton fpd)
-            {
-                fpd.AddPushButton(Button("VKiPT_ViewExportSettings", "Настройки экспорта…", asm, typeof(ViewExportSettingsCommand), "settings",
-                    "Папка, маска имени файла, бумага, масштаб и цвет PDF, настройка экспорта DWG."));
-                var folderTypes = new[] { typeof(ExportFolder1Command), typeof(ExportFolder2Command), typeof(ExportFolder3Command), typeof(ExportFolder4Command),
-                                          typeof(ExportFolder5Command), typeof(ExportFolder6Command), typeof(ExportFolder7Command), typeof(ExportFolder8Command) };
-                for (int k = 0; k < folderTypes.Length; k++)
-                {
-                    RegisterButton("VKiPT_ExpFolder" + (k + 1), folderTypes[k]);
-                    var fb = fpd.AddPushButton(new PushButtonData("VKiPT_ExpFolder" + (k + 1), k == 0 ? "Избранных папок нет — добавьте в настройках (★)" : "—", asm, folderTypes[k].FullName));
-                    if (fb != null && k > 0) { fb.Enabled = false; try { fb.Visible = false; } catch { } }
-                }
-            }
-
+                    "Экспорт выбранных видов в отдельные DWG. Папка и избранное — в окне экспорта."),
+                Button("VKiPT_ViewExportSettings", "Настройки", asm, typeof(ViewExportSettingsCommand), "settings",
+                    "Настройки PDF/DWG, папки, имена файлов и избранное."));
+ 
             // ===== Выравнивание: виды — в списке; поворот элементов — отдельной кнопкой
             RibbonPanel va = app.CreateRibbonPanel(TabName, "Выравнивание");
             var vaMenu = va.AddItem(new PulldownButtonData("VKiPT_ViewAlignMenu", "Выровнять\nвид")
@@ -289,7 +270,24 @@ namespace VKiPT.Utilities.Loader
 
 
             // --- Блок 14: Задачи (окно внутри Revit)
-            RibbonPanel tk = app.CreateRibbonPanel(TabName, "Задачи");
+            RibbonPanel tk = app.CreateRibbonPanel(TabName, commandStrip?"Мультилента":"Задачи");
+            if(commandStrip)
+            {
+                var multi=tk.AddItem(new PulldownButtonData("VKiPT_MultiStrip","Мультилента")
+                {
+                    ToolTip="Независимое включение и выключение лент задач и видимости; общие настройки.",
+                    LargeImage=Icon("tasks32.png"),Image=Icon("tasks16.png")
+                }) as PulldownButton;
+                IconOf["VKiPT_MultiStrip"]="tasks";
+                if(multi!=null)
+                {
+                    multi.AddPushButton(Button("VKiPT_Tasks","Лента задач",asm,typeof(TasksCommand),"tasks","Включить / выключить ленту задач."));
+                    multi.AddPushButton(Button("VKiPT_VisPane","Лента видимости",asm,typeof(VisPaneCommand),"vispane","Включить / выключить ленту видимости."));
+                    multi.AddPushButton(Button("VKiPT_MultiStripSettings","Настройки мультиленты",asm,typeof(MultiStripSettingsCommand),"settings","Размер, положение, режим списков и видимые кнопки обеих лент."));
+                }
+            }
+            else
+            {
             tk.AddItem(Button("VKiPT_Tasks", "Задачи", asm, typeof(TasksCommand), "tasks",
                 "Личные и общие задачи бюро со сроками, временем, напоминаниями и привязкой к видам, листам и элементам модели. " +
                 "Закрепляемая панель Revit (к краю области видов или вкладкой рядом со «Свойствами»); задачи хранятся в файлах, модель не меняется."));
@@ -310,9 +308,9 @@ namespace VKiPT.Utilities.Loader
                     if (b != null && i > 0) b.Enabled = false;
                 }
             }
+            }
             // 2024: Command Strip replaces registration of the two problematic native panes.
             // Other Revit years retain the previous behavior pending live acceptance.
-            bool commandStrip = app.ControlledApplication.VersionNumber == "2024";
             AppDomain.CurrentDomain.SetData("VKiPT.CommandStrip.Enabled",commandStrip);
             if (!commandStrip)
             {
@@ -879,6 +877,9 @@ namespace VKiPT.Utilities.Loader
 
     [Transaction(TransactionMode.Manual)]
     public class TaskSlot10Command : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.TaskSlot10Command"; }
+
+    [Transaction(TransactionMode.Manual)]
+    public class MultiStripSettingsCommand : ProxyCommand { protected override string TargetType => "VKiPT.Utilities.MultiStripSettingsCommand"; }
 
     [Transaction(TransactionMode.Manual)]
     public class TasksCommand : ProxyCommand

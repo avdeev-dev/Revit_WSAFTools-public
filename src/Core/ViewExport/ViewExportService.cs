@@ -17,6 +17,8 @@ namespace VKiPT.Utilities
         public bool OpenFolder = true;
         public bool AskFolder = true;             // перед выгрузкой — окно выбора папки назначения (окно проводника)
         // PDF
+        public bool PdfCombine = true;
+        internal string PdfCombinedName; // per invocation, never persisted by the public-field settings serializer
         public string Paper = "Default";          // имя значения ExportPaperFormat (Default — по размеру вида)
         public int Orientation;                   // 0 — авто, 1 — книжная, 2 — альбомная
         public bool FitToPage;                    // false — масштаб 100 %
@@ -24,7 +26,7 @@ namespace VKiPT.Utilities
         public bool HideCrop = true, HideScope = true, HideRefPlanes = true, HideUnrefTags = true;
         public bool ThinLines;                    // PDF только тонкими линиями (на время выгрузки — толщины = 1, затем откат)
         public bool DeletePcp = true;             // DWG: удалять файлы .pcp, созданные выгрузкой
-        public List<string> Favorites = new List<string>();   // избранные папки (до 8 — быстрый список на ленте)
+        public List<string> Favorites = new List<string>();   // избранные папки PDF/DWG
         // DWG
         public string DwgSetup = "";              // настройка экспорта DWG проекта; пусто — по умолчанию
         // оптимизация размера
@@ -87,7 +89,7 @@ namespace VKiPT.Utilities
             var doc = uidoc.Document;
             var sel = uidoc.Selection.GetElementIds().Select(doc.GetElement).OfType<View>().Where(v => !v.IsTemplate && v.CanBePrinted).ToList();
             if (sel.Count > 0) return sel;
-            var a = doc.ActiveView;
+            var a = uidoc.ActiveGraphicalView;
             return a != null && !a.IsTemplate && a.CanBePrinted ? new List<View> { a } : new List<View>();
         }
 
@@ -135,12 +137,24 @@ namespace VKiPT.Utilities
             catch { return new[] { "Default" }; }
         }
 
-        public static string ExportPdf(Document doc, List<View> views, ViewExportOptions o)
+        public static string DefaultPdfName(Document doc,IList<View> views,ViewExportOptions o)
+            => PdfOutputNames.Generated(FileName(doc,views[0],o.Mask),views.Count);
+
+        // Keep the older public entry point for callers; new commands report every file.
+        public static string ExportPdf(Document doc,List<View> views,ViewExportOptions o)
+            => ExportPdfFiles(doc,views,o).FirstOrDefault();
+
+        public static List<string> ExportPdfFiles(Document doc,List<View> views,ViewExportOptions o)
         {
+            if(views==null||views.Count==0)return new List<string>();
+            string combinedName=null;
+            if(o.PdfCombine&&!PdfOutputNames.TryCombinedName(o.PdfCombinedName??DefaultPdfName(doc,views,o),out combinedName))
+                throw new ArgumentException("Недопустимое имя PDF.");
             Directory.CreateDirectory(o.Folder);
-            string name = views.Count == 1 ? FileName(doc, views[0], o.Mask) : FileName(doc, views[0], o.Mask) + $" (+{views.Count - 1})";
             string stage=ExportDirectory(o.Folder,"PDF");
-            var opt = new PDFExportOptions { FileName = name, Combine = true };
+            var opt = new PDFExportOptions { Combine = true };
+            // Single-view export with Combine=true is intentional: it preserves the
+            // existing filename mask for separate files without Revit auto-naming.
             Set(opt, "PaperFormat", string.IsNullOrWhiteSpace(o.Paper) ? "Default" : o.Paper);
             Set(opt, "PaperOrientation", o.Orientation == 1 ? "Portrait" : o.Orientation == 2 ? "Landscape" : "Auto");
             Set(opt, "ZoomType", o.FitToPage ? "FitToPage" : "Zoom");
@@ -156,18 +170,51 @@ namespace VKiPT.Utilities
             if (o.PdfSize == 1) { Set(opt, "RasterQuality", "Medium"); Set(opt, "ExportQuality", "DPI300"); }
             else if (o.PdfSize == 2) { Set(opt, "RasterQuality", "Low"); Set(opt, "ExportQuality", "DPI144"); }
             else { Set(opt, "RasterQuality", "High"); Set(opt, "ExportQuality", "DPI600"); }
-            var ids = views.Select(v => v.Id).ToList();
+            var jobs=new List<KeyValuePair<string,List<ElementId>>>();
+            if(o.PdfCombine)jobs.Add(new KeyValuePair<string,List<ElementId>>(combinedName,views.Select(v=>v.Id).ToList()));
+            else
+            {
+                var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach(var v in views)
+                {
+                    var name=DocumentationSafety.UniqueName(FileName(doc,v,o.Mask),n=>names.Contains(n));
+                    names.Add(name);
+                    jobs.Add(new KeyValuePair<string,List<ElementId>>(name,new List<ElementId>{v.Id}));
+                }
+            }
             Action change = null;
             if (o.ThinLines || o.PdfNoLinks)
                 change = () => { if (o.ThinLines) ThinAll(doc, views); if (o.PdfNoLinks) HideLinks(doc, views); };
-            bool ok = WithTemp(doc, "Экспорт PDF", change, () => doc.Export(stage, ids, opt));
-            string temp=Path.Combine(stage,name+".pdf");
-            if(!ok||!Produced(temp))return null;
-            string path=Path.Combine(o.Folder,DocumentationSafety.UniqueName(name,n=>File.Exists(Path.Combine(o.Folder,n+".pdf")))+".pdf");
-            File.Move(temp,path); // no overwrite, including concurrent exports
+            try
+            {
+                WithTemp(doc,"Экспорт PDF",change,()=>
+                {
+                    foreach(var job in jobs)
+                    {
+                        opt.FileName=job.Key;
+                        if(!doc.Export(stage,job.Value,opt)||!Produced(Path.Combine(stage,job.Key+".pdf")))
+                            throw new InvalidOperationException("Revit не выгрузил PDF: "+job.Key);
+                    }
+                    return true;
+                });
+            }
+            catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
+            catch(Autodesk.Revit.Exceptions.OperationCanceledException){throw;}
+            catch(Exception ex){throw new InvalidOperationException("Экспорт PDF не завершён. Промежуточные файлы: "+stage+"\n"+ex.Message,ex);}
+            var paths=new List<string>();
+            try
+            {
+                foreach(var job in jobs)
+                {
+                    string path=Path.Combine(o.Folder,DocumentationSafety.UniqueName(job.Key,n=>File.Exists(Path.Combine(o.Folder,n+".pdf"))||Directory.Exists(Path.Combine(o.Folder,n+".pdf")))+".pdf");
+                    File.Move(Path.Combine(stage,job.Key+".pdf"),path); // never overwrite
+                    paths.Add(path);
+                }
+            }
+            catch(Exception ex){throw new InvalidOperationException("Сохранено PDF: "+paths.Count+" из "+jobs.Count+". Остальные файлы: "+stage+"\n"+ex.Message,ex);}
             if(!Directory.EnumerateFileSystemEntries(stage).Any())Directory.Delete(stage);
-            o.LastPdf=SizeText(new[]{path});o.Save();
-            return path;
+            o.LastPdf=SizeText(paths);o.Save();
+            return paths;
         }
 
         /// <summary>Выполнить экспорт с временными изменениями модели (в группе транзакций, затем откат — модель и история отмены не меняются).</summary>

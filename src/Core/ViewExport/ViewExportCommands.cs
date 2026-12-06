@@ -31,11 +31,11 @@ namespace VKiPT.Utilities
                 var views = ViewExportService.TargetViews(uidoc);
                 if (views.Count == 0) { TaskDialog.Show(title, "Активный вид нельзя напечатать. Откройте план, разрез, фасад, 3D-вид или чертёжный вид."); return Result.Cancelled; }
                 // окно проводника: куда выгружать (можно отключить в настройках экспорта)
-                if (!ViewExportFolderPicker.Ask(data.Application, o, title, views)) return Result.Cancelled;
-                var path = ViewExportService.ExportPdf(uidoc.Document, views, o);
-                if (path == null) { TaskDialog.Show(title, "Revit не выгрузил PDF."); return Result.Failed; }
-                if (o.OpenFolder) ViewExportService.OpenFolder(path);
-                else TaskDialog.Show(title, $"Выгружено ({views.Count} вид.): {path}");
+                if (!ViewExportFolderPicker.Ask(data.Application, o, title, views,true)) return Result.Cancelled;
+                var paths = ViewExportService.ExportPdfFiles(uidoc.Document, views, o);
+                if (paths.Count == 0) { TaskDialog.Show(title, "Revit не выгрузил PDF."); return Result.Failed; }
+                if (o.OpenFolder) ViewExportService.OpenFolder(paths[0]);
+                else TaskDialog.Show(title, $"Выгружено PDF: {paths.Count} ({views.Count} вид.) — {System.IO.Path.GetDirectoryName(paths[0])}");
                 return Result.Succeeded;
             }
             catch (Exception ex) { message = ex.Message; TaskDialog.Show(title + " — ошибка", ex.Message); return Result.Failed; }
@@ -93,7 +93,7 @@ namespace VKiPT.Utilities
                 var br = new Button { Text = "Обзор…", Left = 368, Top = 10, Width = 76, Height = 27 };
                 var addFav = new Button { Text = "★", Left = 448, Top = 10, Width = 48, Height = 27 };
                 var delFav = new Button { Text = "✕", Left = 500, Top = 10, Width = 50, Height = 27 };
-                UiTips.New().SetToolTip(addFav, "Добавить папку в избранное (быстрый список «Папка экспорта» на ленте, до 8)");
+                UiTips.New().SetToolTip(addFav, "Добавить папку в общий список избранного PDF/DWG");
                 UiTips.New().SetToolTip(delFav, "Убрать папку из избранного");
                 addFav.Click += (s, e) =>
                 {
@@ -118,9 +118,9 @@ namespace VKiPT.Utilities
                 var tbMask = new TextBox { Left = 94, Top = 44, Width = 456, Text = o.Mask };
                 f.Controls.Add(new Label { Text = "{view} — имя вида, {project} — модель, {scale} — масштаб, {date}, {time}", Left = 94, Top = 70, Width = 456, ForeColor = SystemColors.GrayText });
                 var cbOpen = new CheckBox { Text = "Открыть папку после выгрузки", Left = 10, Top = 96, Width = 250, Checked = o.OpenFolder };
-                var cbAsk = new CheckBox { Text = "Спрашивать папку назначения перед каждой выгрузкой (окно проводника)", Left = 266, Top = 96, Width = 284, Checked = o.AskFolder };
+                var cbAsk = new CheckBox { Text = "Спрашивать папку назначения при экспорте DWG", Left = 266, Top = 96, Width = 284, Checked = o.AskFolder };
                 f.Controls.Add(cbAsk);
-                UiTips.New().SetToolTip(cbAsk, "Перед выгрузкой PDF/DWG появляется окно с выбором папки (обзор папок, избранные папки). " +
+                UiTips.New().SetToolTip(cbAsk, "PDF всегда показывает выбор формата и папки. Для DWG можно отключить диалог. " +
                                                "В том же окне галку можно снять — тогда всегда используется папка выше.");
 
                 var gp = new GroupBox { Text = "PDF", Left = 8, Top = 126, Width = 544, Height = 288 };
@@ -154,7 +154,7 @@ namespace VKiPT.Utilities
                 var cbPdfLinks = new CheckBox { Text = "Не выводить связанные модели (на время выгрузки, затем откат)", Left = 10, Top = 232, Width = 524, Checked = o.PdfNoLinks };
                 gp.Controls.Add(new Label
                 {
-                    Text = "«По размеру вида» — лист по границам вида в его масштабе. Несколько видов, выделенных в диспетчере проекта, — в один PDF.",
+                    Text = "«По размеру вида» — лист по границам вида в его масштабе. Режим объединения и имя общего PDF выбираются перед выгрузкой.",
                     Left = 10, Top = 256, Width = 524, Height = 28, ForeColor = SystemColors.GrayText
                 });
                 gp.Controls.AddRange(new Control[] { cmbPaper, cmbOr, cmbZoom, cmbColor, cbCrop, cbScope, cbRef, cbTags, cbThin, lblPdfSize, cmbPdfSize, lblLastPdf, cbVector, cbPdfLinks });
@@ -195,7 +195,7 @@ namespace VKiPT.Utilities
                 o.PdfSize = cmbPdfSize.SelectedIndex; o.PdfVector = cbVector.Checked; o.PdfNoLinks = cbPdfLinks.Checked;
                 o.DwgLinks = cmbDwgLinks.SelectedIndex; o.DwgCompact = cbCompact.Checked;
                 o.Save();
-                ViewExportRibbon.Update(data.Application);       // быстрый список «Папка экспорта» на ленте
+
             }
             return Result.Succeeded;
         }

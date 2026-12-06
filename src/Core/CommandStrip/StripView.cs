@@ -135,6 +135,14 @@ namespace VKiPT.Utilities
             Height=StripHeight;
             LayoutChanged?.Invoke();
         }
+        internal void ReloadSettings()
+        {
+            CloseMenu();top=StripLocal.LoadTop();density=StripLocal.LoadDensity();
+            fullLists=StripLocal.Read("command-strip-list.txt")!="compact";
+            hiddenButtons.Clear();
+            hiddenButtons.UnionWith(StripLocal.Read("command-strip-hidden.txt").Split(new[]{'|'},StringSplitOptions.RemoveEmptyEntries));
+            ApplyDensity();
+        }
         internal void SetSections(bool tasks,bool visibility)
         {
             CloseMenu();showTasks=tasks;showVisibility=visibility;ApplyDensity();

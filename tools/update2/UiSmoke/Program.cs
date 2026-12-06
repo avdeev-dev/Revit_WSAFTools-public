@@ -23,6 +23,14 @@ static class Program
         Assert(!VKiPT.Utilities.StripGeometryGuard.IsSeparatedBottom(0,1460,2058,1515,304,1470,1470,2,306,2055,1470),"strip bottom overlap rejected");
         Assert(!VKiPT.Utilities.StripGeometryGuard.IsSeparatedBottom(0,1460,2058,1515,304,1460,1460,2,306,2055,1464),"strip bottom native overlap rejected");
         Assert(!VKiPT.Utilities.StripGeometryGuard.IsSeparatedBottom(0,1460,2058,1515,304,1460,1460,2200,306,2300,1460),"strip bottom disjoint rejected");
+        Assert(VKiPT.Utilities.PdfOutputNames.TryCombinedName("Комплект ВК.pdf",out var pdfName)&&pdfName=="Комплект ВК","PDF custom name and extension");
+        Assert(VKiPT.Utilities.PdfOutputNames.TryCombinedName("Планы ВК",out pdfName)&&pdfName=="Планы ВК","PDF custom name without extension");
+        Assert(!VKiPT.Utilities.PdfOutputNames.TryCombinedName("..\\\\escape.pdf",out pdfName),"PDF rejects path traversal");
+        Assert(!VKiPT.Utilities.PdfOutputNames.TryCombinedName("CON.pdf",out pdfName),"PDF rejects reserved Windows name");
+        Assert(!VKiPT.Utilities.PdfOutputNames.TryCombinedName("bad:name.pdf",out pdfName),"PDF rejects invalid character");
+        Assert(!VKiPT.Utilities.PdfOutputNames.TryCombinedName(".pdf",out pdfName),"PDF rejects empty name");
+        Assert(!VKiPT.Utilities.PdfOutputNames.TryCombinedName(new string('x',121),out pdfName),"PDF rejects oversized name");
+        Assert(VKiPT.Utilities.PdfOutputNames.Generated(new string('x',120),3).Length<=120,"PDF default combined name bounded");
         int checkedCount=0,installed=0,changed=0;
         var state=new UpdateViewState("WFAS_Tools","4.5.16","Stable","4.5.17","Доступно","12 / 50 МиБ","Сегодня",false,true,true);
         var window=new UpdateWindow(IntPtr.Zero,()=>state,()=>{
