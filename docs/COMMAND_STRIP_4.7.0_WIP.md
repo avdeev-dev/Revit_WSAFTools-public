@@ -27,3 +27,5 @@ Base: 4.6.3, `1fecd6e7b01ff270fd04fc797ca8f091fe36be9d`. This is a source-only d
 - Visibility and Command Strip settings migrated to owned WPF dialogs with shared Fluent title bars, controls, responsive scrolling, and original persisted keys. Linked-file settings now use a full-surface themed tab control. Other WinForms dialogs use the improved shared theme; Windows 10 native caption color remains OS-limited. No live visual acceptance yet.
 - Removed Highlight core and dedicated assets, obsolete task pane view and loader pane host. Old standalone regression helpers are excluded from the production loader compilation. User-created model filters/overrides and old local history files are not changed.
 - Experimental callbacks remain blocked even during rapid mode re-entry until the prior session teardown completes.
+
+- CI exposed shared filtering DTO and rule dependencies in the remaining view-filter/legacy height forms. Extracted these into Common/FilterGraphicsService and FilterGraphicsModel, removed standalone highlight apply and history. No change to existing model overrides.

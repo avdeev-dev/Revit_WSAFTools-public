@@ -48,7 +48,7 @@ namespace VKiPT.Utilities
             _doc = _uidoc.Document;
             _ls = LinkSettings.Load();
             _links = LinkService.ReadLinks(_doc, _ls);
-            _patterns = HighlightService.Patterns(_doc);
+            _patterns = FilterGraphicsService.Patterns(_doc);
             _presets = VfStore.Load();
             _views = ViewPicker.GraphicViews(_doc, true);
             _allCats = new List<(long, string)>();
@@ -303,7 +303,7 @@ namespace VKiPT.Utilities
             _rbByWs = new RadioButton { Text = "По рабочему набору", Left = 310, Top = 22, Width = 280 };
             g1.Controls.AddRange(new Control[] { _rbByCat, _rbByWs });
             L(g1, "Категория:", 10, 54, 100); _cmbCat = Cmb(g1, 112, 50, 478);
-            foreach (var c in HighlightService.UsedCategories(_doc)) _cmbCat.Items.Add(c);
+            foreach (var c in FilterGraphicsService.UsedCategories(_doc)) _cmbCat.Items.Add(c);
             L(g1, "Семейство:", 10, 84, 100); _cmbFam = Cmb(g1, 112, 80, 478);
             L(g1, "Типоразмер:", 10, 114, 100); _cmbType = Cmb(g1, 112, 110, 478);
             _cbParam = new CheckBox { Text = "и параметр:", Left = 10, Top = 144, Width = 100 };
@@ -394,7 +394,7 @@ namespace VKiPT.Utilities
             _cmbFam.Items.Add("<любое>");
             foreach (var f in _famTypes.Keys) _cmbFam.Items.Add(f);
             _cmbFam.SelectedIndex = 0;
-            foreach (var p in HighlightService.FilterableParams(_doc, c.Id)) _cmbParam.Items.Add(p);
+            foreach (var p in FilterGraphicsService.FilterableParams(_doc, c.Id)) _cmbParam.Items.Add(p);
             if (_cmbParam.Items.Count > 0) _cmbParam.SelectedIndex = 0;
             Cursor = Cursors.Default;
         }
@@ -413,7 +413,7 @@ namespace VKiPT.Utilities
             string keep = _cmbVal.Text;
             _cmbVal.Items.Clear();
             if (_cmbCat.SelectedItem is HlCategory c && _cmbParam.SelectedItem is HlParam p)
-                try { foreach (var v in HighlightService.Values(_doc, c.Id, HlCond.Param, p)) _cmbVal.Items.Add(v); } catch { }
+                try { foreach (var v in FilterGraphicsService.Values(_doc, c.Id, HlCond.Param, p)) _cmbVal.Items.Add(v); } catch { }
             _cmbVal.Text = keep;
         }
 

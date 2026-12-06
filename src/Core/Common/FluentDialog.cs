@@ -92,7 +92,7 @@ namespace VKiPT.Utilities
         }
         internal void SetActions(string save,Func<bool> commit)
         {
-            var cancel=MakeButton("Отмена");cancel.IsCancel=true;cancel.Click+=(s,e)=>Close();footer.Children.Add(cancel);
+            var cancel=MakeButton("Отмена");cancel.IsCancel=true;footer.Children.Add(cancel);
             var ok=MakeButton(save,true);ok.IsDefault=true;ok.Click+=(s,e)=>{if(commit())DialogResult=true;};footer.Children.Add(ok);
         }
     }

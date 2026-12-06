@@ -66,7 +66,7 @@ namespace VKiPT.Utilities
             hint.Margin=new Thickness(4,0,4,8);DockPanel.SetDock(hint,Dock.Top);layout.Children.Add(hint);
             var tabs=new FluentChoice(d,new[]{"Связи","Элементы","Аннотации"},0);
             DockPanel.SetDock(tabs,Dock.Top);layout.Children.Add(tabs);
-            var host=new ContentControl();layout.Children.Add(host);
+            var host=new ContentControl{HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};layout.Children.Add(host);
             var linkRows=new List<Tuple<string,CheckBox,TextBox>>();
             var linkList=new StackPanel();
             Grid Columns()

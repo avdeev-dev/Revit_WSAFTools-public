@@ -70,9 +70,9 @@ namespace VKiPT.Utilities
                     if (sp.Type.Length > 0) rules.Add(ParameterFilterRuleFactory.CreateEqualsRule(new ElementId(BuiltInParameter.ALL_MODEL_TYPE_NAME), sp.Type));
                     if (sp.ParamRule != null)
                     {
-                        var pid = HighlightService.ResolveParamId(doc, sp.ParamRule);
+                        var pid = FilterGraphicsService.ResolveParamId(doc, sp.ParamRule);
                         if (pid == null) throw new InvalidOperationException($"Параметр «{sp.ParamRule.ParamName}» не найден у категории.");
-                        rules.Add(HighlightService.MakeRule(doc, sp.ParamRule, pid));
+                        rules.Add(FilterGraphicsService.MakeRule(doc, sp.ParamRule, pid));
                     }
                 }
 
@@ -82,7 +82,7 @@ namespace VKiPT.Utilities
                 {
                     var pid = r.GetRuleParameter();
                     if (!filterable.Contains(pid))
-                        throw new InvalidOperationException($"По параметру «{HighlightService.ParamName(doc, pid) ?? pid.ToString()}» нельзя фильтровать выбранные категории.");
+                        throw new InvalidOperationException($"По параметру «{FilterGraphicsService.ParamName(doc, pid) ?? pid.ToString()}» нельзя фильтровать выбранные категории.");
                 }
 
                 string name = sp.Name();
@@ -139,7 +139,7 @@ namespace VKiPT.Utilities
         {
             var ws = new ElementId(BuiltInParameter.ELEM_PARTITION_PARAM);
             var res = new List<HlCategory>();
-            foreach (var c in HighlightService.UsedCategories(doc))
+            foreach (var c in FilterGraphicsService.UsedCategories(doc))
             {
                 try
                 {
@@ -156,7 +156,7 @@ namespace VKiPT.Utilities
             var d = new SortedDictionary<string, SortedSet<string>>(NaturalComparer.Instance);
             foreach (Element e in new FilteredElementCollector(doc).OfCategoryId(cat).WhereElementIsNotElementType())
             {
-                string f = HighlightService.FamilyName(doc, e) ?? "", t = HighlightService.TypeName(doc, e) ?? "";
+                string f = FilterGraphicsService.FamilyName(doc, e) ?? "", t = FilterGraphicsService.TypeName(doc, e) ?? "";
                 if (f.Length == 0) continue;
                 if (!d.TryGetValue(f, out var set)) d[f] = set = new SortedSet<string>(NaturalComparer.Instance);
                 if (t.Length > 0) set.Add(t);

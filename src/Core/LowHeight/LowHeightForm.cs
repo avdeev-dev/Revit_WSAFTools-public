@@ -47,7 +47,7 @@ namespace VKiPT.Utilities
         {
             _doc = doc;
             _textTypes = SystemLegendService.TextTypes(doc);
-            _patterns = HighlightService.Patterns(doc);
+            _patterns = FilterGraphicsService.Patterns(doc);
             var ls = LinkSettings.Load();
             _sources = new List<LhSource>
             {
