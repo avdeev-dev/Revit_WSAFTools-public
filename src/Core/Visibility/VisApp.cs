@@ -91,6 +91,7 @@ namespace VKiPT.Utilities
             {
                 _paneRegistered = AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action;
                 _dark = FluentTheme.RevitDark();
+                if(CommandStripSession.Enabled)return;
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", (Func<System.Windows.FrameworkElement>)CreateView);
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".Log", (Action<Exception>)(ex => CrashLog.Write(ex, "видимость: PaneHost")));
                 AppDomain.CurrentDomain.SetData(PaneHostKey + ".RefreshView", (Action)(() => _view?.RequestRefresh()));
@@ -110,11 +111,25 @@ namespace VKiPT.Utilities
             return next;
         }
 
-        public bool HasPane => _paneRegistered;
+        internal VisPaneView CreateStripView(int group)
+        {
+            if(_disposed||!Permissions.Allowed("VisPane"))throw new InvalidOperationException("Видимость недоступна.");
+            var next=(VisPaneView)CreateView();
+            next.SelectStripGroup(group);
+            return next;
+        }
+        internal void ReleaseStripView(VisPaneView view)
+        {
+            if(view==null)return;
+            view.Detach();
+            if(ReferenceEquals(_view,view))_view=null;
+        }
+        public bool HasPane => _paneRegistered||CommandStripSession.Enabled;
 
         public void ShowPane(UIApplication app)
         {
             if (_disposed) return;
+            if(CommandStripSession.Enabled){CommandStripSession.Show(app);return;}
             if (!(AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action show))
             {
                 TaskDialog.Show("Фильтры и видимость", "PaneHost недоступен. Требуется перезапуск Revit.");

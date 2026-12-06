@@ -209,6 +209,7 @@ namespace VKiPT.Utilities
         /// </summary>
         void AttachPane()
         {
+            if(CommandStripSession.Enabled)return;
             try
             {
                 _paneRegistered = AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action;
@@ -250,6 +251,7 @@ namespace VKiPT.Utilities
         public void ShowFromCommand(UIApplication app)
         {
             if (_disposed) return;
+            if(CommandStripSession.Enabled){CommandStripSession.Show(app);return;}
             if (!(AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action show))
             {
                 TaskDialog.Show("Задачи ВКиПТ", "PaneHost недоступен. Требуется перезапуск Revit.");
@@ -338,6 +340,38 @@ namespace VKiPT.Utilities
 
         /// <summary>Что сейчас показано в списке «Мои задачи» на ленте (по порядку пунктов).</summary>
         public List<MyTask> RibbonTasks = new List<MyTask>();
+        // UI-thread publication of the full sorted personal/assigned open task list.
+        internal List<MyTask> StripTasks { get; private set; }
+        internal void RefreshStripTasks() => CheckReminders();
+        internal void OpenStripTask(MyTask reference)
+        {
+            if (_disposed || reference == null || !Permissions.Allowed("Tasks")) return;
+            var id=reference.Task.Id;
+            var path=reference.Path;
+            bool shared=reference.Shared;
+            RunBackground(() =>
+            {
+                var fresh=TaskStore.Load(path).FirstOrDefault(t=>t.Id==id);
+                Post(() =>
+                {
+                    if(fresh==null)
+                    {
+                        CheckReminders();
+                        MessageBox.Show(Owner,"Задача недоступна или удалена. Обновите список.","Задачи ВКиПТ");
+                        return;
+                    }
+                    // Shared task must still belong to the current user as in LoadMine.
+                    if(shared && !string.Equals(fresh.Assignee,User,StringComparison.OrdinalIgnoreCase) &&
+                        !(string.IsNullOrEmpty(fresh.Assignee)&&string.Equals(fresh.Author,User,StringComparison.OrdinalIgnoreCase)))
+                    {
+                        CheckReminders();
+                        MessageBox.Show(Owner,"Назначение задачи изменилось. Обновите список.","Задачи ВКиПТ");
+                        return;
+                    }
+                    OpenEditor(path,shared,fresh,null);
+                });
+            });
+        }
         string _ribbonSig;
 
         /// <summary>Задачи пользователя: все личные + общие, где он исполнитель (или автор без исполнителя), по всем проектам общей папки.</summary>
@@ -405,6 +439,7 @@ namespace VKiPT.Utilities
                 .ThenBy(m => m.Task.DueAt ?? DateTime.MaxValue)
                 .ThenByDescending(m => m.Task.Priority)
                 .ThenBy(m => m.Task.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
+            StripTasks = open;
             int over = open.Count(m => m.Task.Overdue), today = open.Count(m => m.Task.DueDate?.Date == DateTime.Today);
             var top = open.Take(10).ToList();
 

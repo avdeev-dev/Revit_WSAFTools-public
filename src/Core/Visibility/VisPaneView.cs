@@ -103,6 +103,12 @@ namespace VKiPT.Utilities
             return b;
         }
 
+        internal void SelectStripGroup(int group)
+        {
+            if(group>=0&&group<=2){_tab=1;_section=group;}
+            else {_tab=0;_linkMode=group==4?0:1;}
+            Render();
+        }
         public void Detach()
         {
             _detached = true;

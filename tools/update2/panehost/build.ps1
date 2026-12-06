@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 Set-Location (Join-Path $PSScriptRoot '../../..')
 $p=Get-Content tools/update2/panehost/baseline.json -Raw | ConvertFrom-Json
 $v=(Get-Content VERSION.txt -Raw).Trim()
-if($v -ne '4.5.26' -or (Get-Content src/Loader/VERSION.txt -Raw).Trim() -ne $v -or $env:GITHUB_REPOSITORY -cne $p.repository){throw 'Wrong target'}
+if($v -ne '4.6.0' -or (Get-Content src/Loader/VERSION.txt -Raw).Trim() -ne $v -or $env:GITHUB_REPOSITORY -cne $p.repository){throw 'Wrong target'}
 $raw=gh api "repos/$($p.repository)/actions/runs/$($p.run)"
 if($LASTEXITCODE -ne 0){throw 'Baseline CI unavailable'}
 $r=$raw | ConvertFrom-Json
@@ -35,4 +35,4 @@ $ui="tools/update2/UiSmoke/bin/Release/$uiTf"
 if($uiTf -eq 'net48'){& "$ui/UiSmoke.exe" | Tee-Object -FilePath "tasks-output/UI_SMOKE.txt"}
 else{dotnet "$ui/UiSmoke.dll" | Tee-Object -FilePath "tasks-output/UI_SMOKE.txt"}
 if($LASTEXITCODE -ne 0){throw 'WPF smoke failed'}
-"Candidate only; no native Revit docking test. Bootstrap unchanged; full update on next Revit startup. Source=$env:GITHUB_SHA; Revit=$Year; Version=$v" | Set-Content tasks-output/REPORT.txt -Encoding ascii
+"Candidate only; no live Command Strip or Revit docking test. Bootstrap unchanged; full update on next Revit startup. Source=$env:GITHUB_SHA; Revit=$Year; Version=$v" | Set-Content tasks-output/REPORT.txt -Encoding ascii

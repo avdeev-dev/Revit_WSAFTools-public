@@ -28,6 +28,7 @@ namespace VKiPT.Utilities.Loader
         {
             get
             {
+                if(AppDomain.CurrentDomain.GetData("VKiPT.CommandStrip.Session") is IDisposable)return true;
                 foreach (var pane in Sessions)
                     if (pane.Busy) return true;
                 return false;

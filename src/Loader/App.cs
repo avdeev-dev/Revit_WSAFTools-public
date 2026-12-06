@@ -310,8 +310,15 @@ namespace VKiPT.Utilities.Loader
                     if (b != null && i > 0) b.Enabled = false;
                 }
             }
-            if (CanUse("Tasks")) TasksPane.Register(app);      // закрепляемая панель «Задачи ВКиПТ» (регистрация возможна только при запуске)
-            if (CanUse("VisPane")) TasksPane.RegisterVisibility(app);   // закрепляемая панель «Фильтры и видимость»
+            // 2024: Command Strip replaces registration of the two problematic native panes.
+            // Other Revit years retain the previous behavior pending live acceptance.
+            bool commandStrip = app.ControlledApplication.VersionNumber == "2024";
+            AppDomain.CurrentDomain.SetData("VKiPT.CommandStrip.Enabled",commandStrip);
+            if (!commandStrip)
+            {
+                if (CanUse("Tasks")) TasksPane.Register(app);
+                if (CanUse("VisPane")) TasksPane.RegisterVisibility(app);
+            }
             _tasksApp = app;
             app.Idling += StartTasksOnce;
             if(!Update2Boundary.Active) app.Idling += HotUpdateQueue.OnIdle;
@@ -345,6 +352,13 @@ namespace VKiPT.Utilities.Loader
 
         public Result OnShutdown(UIControlledApplication app)
         {
+            try { (AppDomain.CurrentDomain.GetData("VKiPT.CommandStrip.Session") as IDisposable)?.Dispose(); }
+            catch(Exception ex) { System.Diagnostics.Trace.WriteLine("VKiPT command strip shutdown: "+ex); }
+            finally
+            {
+                AppDomain.CurrentDomain.SetData("VKiPT.CommandStrip.Session",null);
+                AppDomain.CurrentDomain.SetData("VKiPT.CommandStrip.Enabled",null);
+            }
             TasksPane.Shutdown();
             app.Idling -= StartTasksOnce;
             app.Idling -= HotUpdateQueue.OnIdle;
