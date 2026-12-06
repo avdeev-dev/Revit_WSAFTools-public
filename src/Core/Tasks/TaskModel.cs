@@ -132,6 +132,58 @@ namespace VKiPT.Utilities
             catch { return new List<TaskItem>(); }
         }
 
+        // Quick actions must not recreate removed tasks or overwrite concurrent edits.
+        // Acquire the same exclusive file lock as Save; reject malformed storage.
+        internal static TaskItem EditExisting(string path,string id,string expectedModified,bool shared,string user,
+            bool complete,DateTime today)
+        {
+            FileStream fs=null;
+            for(int attempt=0;;attempt++)
+            {
+                try{fs=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None);break;}
+                catch(FileNotFoundException){throw;}
+                catch(DirectoryNotFoundException){throw;}
+                catch(IOException) when(attempt<25){Thread.Sleep(120);}
+            }
+            using(fs)
+            {
+                var serializer=new DataContractJsonSerializer(typeof(List<TaskItem>));
+                using(var original=new MemoryStream())
+                {
+                    fs.CopyTo(original);original.Position=0;
+                    var all=(List<TaskItem>)serializer.ReadObject(original);
+                    if(all==null)throw new InvalidDataException("Файл задач недоступен или повреждён.");
+                    var task=all.SingleOrDefault(t=>t.Id==id);
+                    if(task==null||task.Deleted||task.Done)throw new InvalidOperationException("Задача уже закрыта или удалена.");
+                    if(!string.Equals(task.Modified??"",expectedModified??"",StringComparison.Ordinal))
+                        throw new InvalidOperationException("Задача была изменена. Повторите действие после обновления списка.");
+                    if(shared&&!string.Equals(task.Assignee,user,StringComparison.OrdinalIgnoreCase)&&
+                        !(string.IsNullOrEmpty(task.Assignee)&&string.Equals(task.Author,user,StringComparison.OrdinalIgnoreCase)))
+                        throw new InvalidOperationException("Задача больше не назначена вам.");
+                    if(complete){task.Done=true;task.DoneAt=TaskItem.Now();}
+                    else
+                    {
+                        var date=task.DueDate?.Date??today.Date;
+                        task.Due=(date>today.Date?date:today.Date).AddDays(1).ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
+                    }
+                    task.Modified=TaskItem.Now();
+                    using(var output=new MemoryStream())
+                    {
+                        serializer.WriteObject(output,all);
+                        output.Position=0;
+                        try{fs.Position=0;output.CopyTo(fs);fs.SetLength(fs.Position);fs.Flush();}
+                        catch
+                        {
+                            try{original.Position=0;fs.Position=0;original.CopyTo(fs);fs.SetLength(fs.Position);fs.Flush();}
+                            catch{/* Original recovery is best effort; propagate the write failure. */}
+                            throw;
+                        }
+                    }
+                    return task;
+                }
+            }
+        }
+
         /// <summary>Записать изменённые задачи (с блокировкой и слиянием). Возвращает актуальный список.</summary>
         public static List<TaskItem> Save(string path, IEnumerable<TaskItem> changed)
         {

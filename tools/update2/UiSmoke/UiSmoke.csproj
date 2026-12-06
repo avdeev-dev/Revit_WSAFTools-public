@@ -9,4 +9,6 @@
  <ItemGroup><Compile Include="../../../src/Loader/DeferredPaneOpen.cs" Link="DeferredPaneOpen.cs"/></ItemGroup>
  <ItemGroup><Compile Include="../../../src/Core/CommandStrip/StripGeometryGuard.cs" Link="StripGeometryGuard.cs"/></ItemGroup>
  <ItemGroup><Compile Include="../../../src/Core/ViewExport/PdfOutputNames.cs" Link="PdfOutputNames.cs"/></ItemGroup>
+ <ItemGroup><Compile Include="../../../src/Core/Tasks/TaskModel.cs" Link="TaskModel.cs"/></ItemGroup>
+ <ItemGroup Condition="'$(TargetFramework)' == 'net48'"><Reference Include="System.Runtime.Serialization"/></ItemGroup>
 </Project>

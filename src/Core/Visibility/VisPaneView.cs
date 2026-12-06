@@ -77,7 +77,7 @@ namespace VKiPT.Utilities
 
             var row2 = new StackPanel { Margin = new Thickness(6, 2, 6, 2) };
             _search = _pal.SearchBox("Поиск по короткому, полному имени или рабочему набору");
-            if(strip){_search.Background=_bg;_search.Foreground=_fg;_search.CaretBrush=_fg;_search.BorderBrush=_stripBorder;}
+            if(strip)StripFluentStyle.StyleSearch(_search,_bg,_fg,_stripBorder,_tabOn);
             _search.TextChanged += (s, e) => Safe(RenderList, "поиск");
             _banner = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 4, 2, 2), Foreground = _fg2 };
             row2.Children.Add(_search); row2.Children.Add(_banner);
@@ -296,7 +296,7 @@ namespace VKiPT.Utilities
             if(_strip)
             {
                 b.Height=24;b.Padding=new Thickness(6,2,6,2);b.Margin=new Thickness(1);
-                b.BorderBrush=_stripBorder;b.BorderThickness=new Thickness(1);
+                b.BorderBrush=_stripBorder;b.BorderThickness=new Thickness(1);b.CornerRadius=StripFluentStyle.ControlRadius;
                 sp.Children.Clear();
                 sp.Children.Add(new TextBlock{Text=(on?"✓  ":"○  ")+name,Foreground=enabled?_fg:_fg2,
                     TextTrimming=TextTrimming.CharacterEllipsis,TextWrapping=TextWrapping.NoWrap,VerticalAlignment=VerticalAlignment.Center});

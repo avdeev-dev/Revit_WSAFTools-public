@@ -97,7 +97,7 @@ namespace VKiPT.Utilities
         private StripView Create(bool native)=>new StripView(ui.MainWindowHandle,FluentTheme.RevitDark(),native,tasks,visibility,showTasks,showVisibility);
         private void Open()
         {
-            StripLocal.Log("START 4.6.2; component 0.4.2; Revit="+ui.Application.VersionNumber+" "+ui.Application.VersionBuild);
+            StripLocal.Log("START 4.6.3; component 0.4.3; Revit="+ui.Application.VersionNumber+" "+ui.Application.VersionBuild);
             if(showTasks)tasks?.RefreshStripTasks();
             if(showVisibility)visibility?.PrepareStrip(ui);
             content=Create(true);

@@ -32,6 +32,8 @@ namespace VKiPT.Utilities
         TkMainForm _main;
         bool _disposed, _themeFromRevit;
         volatile bool _checking;
+        bool _refreshAfterCheck;
+        readonly HashSet<string> _stripPending=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         DateTime _ctxAt = DateTime.MinValue;
 
         public readonly IWin32Window Owner;
@@ -343,6 +345,69 @@ namespace VKiPT.Utilities
         // UI-thread publication of the full sorted personal/assigned open task list.
         internal List<MyTask> StripTasks { get; private set; }
         internal void RefreshStripTasks() => CheckReminders();
+        internal void QuickStripTask(MyTask reference,bool complete)
+        {
+            if(_disposed||reference?.Task==null||!Permissions.Allowed("Tasks"))return;
+            string id=reference.Task.Id,path=reference.Path,modified=reference.Task.Modified,user=User;
+            bool shared=reference.Shared;
+            var key=path+"|"+id;
+            if(_stripPending.Contains(key))return;
+            var today=DateTime.Today;
+            if(!complete)
+            {
+                var due=reference.Task.DueDate?.Date??today;
+                var next=(due>today?due:today).AddDays(1);
+                string question="Перенести срок на "+next.ToString("dd.MM.yyyy")+"? Время срока сохранится."+
+                    (shared?" Изменение увидят участники общей задачи.":"");
+                if(MessageBox.Show(Owner,question,"Задачи ВКиПТ",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+            }
+            _stripPending.Add(key);
+            RunBackground(()=>
+            {
+                TaskItem saved=null;string error=null;
+                try{saved=TaskStore.EditExisting(path,id,modified,shared,user,complete,today);}
+                catch(Exception ex){CrashLog.Write(ex,"задачи: быстрое действие");error=ex.Message;}
+                Post(()=>
+                {
+                    _stripPending.Remove(key);
+                    if(saved!=null)
+                    {
+                        // Only publish confirmed changes; a full fresh read follows.
+                        if(StripTasks!=null)
+                        {
+                            var updated=StripTasks.Where(m=>!(m.Task.Id==id&&string.Equals(m.Path,path,StringComparison.OrdinalIgnoreCase))).ToList();
+                            if(!saved.Done)updated.Add(new MyTask{Task=saved,Path=path,Shared=shared});
+                            UpdateRibbon(updated);
+                        }
+                        foreach(var toast in _toasts.Where(w=>w.TaskId==id).ToList())toast.Close();
+                        TasksChanged();
+                    }
+                    else
+                    {
+                        MessageBox.Show(Owner,"Не удалось изменить задачу:\n"+error,"Задачи ВКиПТ",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                        CheckReminders();
+                    }
+                });
+            });
+        }
+        internal void GoToStripTask(MyTask reference)
+        {
+            if(_disposed||reference?.Task==null||!Permissions.Allowed("Tasks"))return;
+            string id=reference.Task.Id,path=reference.Path;
+            bool shared=reference.Shared;
+            RunBackground(()=>
+            {
+                var fresh=TaskStore.Load(path).FirstOrDefault(t=>t.Id==id);
+                Post(()=>
+                {
+                    if(fresh==null||fresh.Link==null||shared&&
+                        !string.Equals(fresh.Assignee,User,StringComparison.OrdinalIgnoreCase)&&
+                        !(string.IsNullOrEmpty(fresh.Assignee)&&string.Equals(fresh.Author,User,StringComparison.OrdinalIgnoreCase)))
+                    {MessageBox.Show(Owner,"Привязка задачи недоступна.","Задачи ВКиПТ");return;}
+                    GoTo(fresh.Link);
+                });
+            });
+        }
         internal void OpenStripTask(MyTask reference)
         {
             if (_disposed || reference == null || !Permissions.Allowed("Tasks")) return;
@@ -414,7 +479,8 @@ namespace VKiPT.Utilities
         /// <summary>Фоновый проход (каждые 30 с и после изменений): напоминания и сводка «Мои задачи» на ленте.</summary>
         void CheckReminders()
         {
-            if (_checking || _disposed) return;
+            if (_disposed) return;
+            if (_checking) { _refreshAfterCheck=true; return; }
             _checking = true;
             RunBackground(() =>
             {
@@ -422,9 +488,11 @@ namespace VKiPT.Utilities
                 List<Pending> due = null;
                 try { mine = LoadMine(); due = FindDue(mine); }
                 catch (Exception ex) { CrashLog.Write(ex, "задачи: фоновая проверка"); }
-                finally { _checking = false; }
                 Post(() =>
                 {
+                    _checking=false;
+                    // If a task changed during the scan, discard the older snapshot.
+                    if(_refreshAfterCheck){_refreshAfterCheck=false;CheckReminders();return;}
                     if (due != null) foreach (var p in due) ShowToast(p);
                     if (mine != null) UpdateRibbon(mine);
                 });

@@ -14,6 +14,8 @@ namespace VKiPT.Utilities
     internal sealed class StripView : UserControl, IDisposable
     {
         private static Brush B(string hex) => (Brush)new BrushConverter().ConvertFromString(hex);
+        private readonly Brush PopupSurface;
+        private readonly ControlTemplate buttonTemplate;
         private readonly Brush Surface=B("#F8FAFC"), Ink=B("#172435"), Muted=B("#52647A"),
             BorderBrushSoft=B("#D9E1E9"), Accent=B("#1766BF"), BlueBg=B("#E6F0FC"),
             Red=B("#A92432"), RedBg=B("#FDE9EC"), Amber=B("#855000"), AmberBg=B("#FFF1D6");
@@ -58,6 +60,15 @@ namespace VKiPT.Utilities
                 BorderBrushSoft=B("#536173");Accent=B("#88BBFA");BlueBg=B("#29476B");
                 Red=B("#FFD2D7");RedBg=B("#733B45");Amber=B("#FFE3A5");AmberBg=B("#624D2F");
             }
+            var palette=FluentTheme.Make(dark);
+            Surface=StripFluentStyle.BrushOf(palette.Bg);
+            PopupSurface=StripFluentStyle.BrushOf(palette.Card);
+            Ink=StripFluentStyle.BrushOf(palette.Text);
+            Muted=StripFluentStyle.BrushOf(palette.Text2);
+            BorderBrushSoft=StripFluentStyle.BrushOf(palette.CtlBorder);
+            Accent=StripFluentStyle.BrushOf(palette.Accent);
+            BlueBg=StripFluentStyle.BrushOf(palette.Sel);
+            buttonTemplate=StripFluentStyle.ButtonTemplate(Accent);
             Background=Surface;
             Foreground=Ink;
             FontFamily=new FontFamily("Segoe UI");
@@ -99,8 +110,10 @@ namespace VKiPT.Utilities
             visibilityScroll=Scroll(visibilityRow);
             root.Children.Add(visibilityScroll);
 
-            flyoutBody=new Border {Background=Surface,BorderBrush=BorderBrushSoft,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(8),Padding=new Thickness(10),MaxHeight=900,MinWidth=270,MaxWidth=1600};
-            flyout=new Popup {AllowsTransparency=false,StaysOpen=true,Child=flyoutBody,Placement=PlacementMode.Top};
+            flyoutBody=new Border {Background=PopupSurface,BorderBrush=BorderBrushSoft,BorderThickness=new Thickness(1),CornerRadius=StripFluentStyle.FlyoutRadius,Padding=new Thickness(12),MaxHeight=900,MinWidth=290,MaxWidth=1600,SnapsToDevicePixels=true,UseLayoutRounding=true};
+            // WPF's normal transparent popup; animate only opacity, never geometry.
+            bool transparent=!SystemParameters.HighContrast;
+            flyout=new Popup {AllowsTransparency=transparent,StaysOpen=true,Child=flyoutBody,Placement=PlacementMode.Top,PopupAnimation=PopupAnimation.None};
             openTimer=new DispatcherTimer(DispatcherPriority.Input){Interval=TimeSpan.FromMilliseconds(90)};
             closeTimer=new DispatcherTimer(DispatcherPriority.Input){Interval=TimeSpan.FromMilliseconds(350)};
             openTimer.Tick+=(s,e)=>{openTimer.Stop();if(pending!=null&&pending.IsMouseOver)CrashLog.Safe(()=>OpenMenu(pending,pendingBuild,false),"командная строка: наведение");};
@@ -164,20 +177,7 @@ namespace VKiPT.Utilities
         private Button Button(string label,Brush fg,Brush bg)
         {
             var b=new Button{Content=label,Foreground=fg,Background=bg,BorderBrush=BorderBrushSoft,BorderThickness=new Thickness(1),Padding=new Thickness(8,3,8,3),Margin=new Thickness(2,2,2,2),MinHeight=27,Cursor=Cursors.Hand};
-            var factory=new FrameworkElementFactory(typeof(Border));
-            factory.SetValue(Border.CornerRadiusProperty,new CornerRadius(5));
-            factory.SetBinding(Border.BackgroundProperty,new System.Windows.Data.Binding("Background"){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
-            factory.SetBinding(Border.BorderBrushProperty,new System.Windows.Data.Binding("BorderBrush"){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
-            factory.SetBinding(Border.BorderThicknessProperty,new System.Windows.Data.Binding("BorderThickness"){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
-            var presenter=new FrameworkElementFactory(typeof(ContentPresenter));
-            presenter.SetBinding(FrameworkElement.MarginProperty,new System.Windows.Data.Binding("Padding"){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
-            presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);
-            presenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
-            factory.AppendChild(presenter);
-            var template=new ControlTemplate(typeof(Button)){VisualTree=factory};
-            var hover=new Trigger{Property=UIElement.IsMouseOverProperty,Value=true};hover.Setters.Add(new Setter(Control.BorderBrushProperty,Accent));template.Triggers.Add(hover);
-            var focus=new Trigger{Property=UIElement.IsKeyboardFocusedProperty,Value=true};focus.Setters.Add(new Setter(Control.BorderBrushProperty,Accent));template.Triggers.Add(focus);
-            b.Template=template;
+            b.Template=buttonTemplate;
             return b;
         }
         private static TextBlock Label(string s,Brush color,bool bold=false)=>new TextBlock{Text=s,Foreground=color,FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(5,0,5,0),TextWrapping=TextWrapping.Wrap};
@@ -268,8 +268,10 @@ namespace VKiPT.Utilities
         {
             var stack=new StackPanel();
             var header=new DockPanel{Margin=new Thickness(0,0,0,6)};
-            var close=Button("×",Muted,Surface);DockPanel.SetDock(close,Dock.Right);header.Children.Add(close);close.Click+=(s,e)=>CloseMenu();
-            header.Children.Add(Label(title,Ink,true));
+            var close=Button("×",Muted,PopupSurface);DockPanel.SetDock(close,Dock.Right);header.Children.Add(close);close.Click+=(s,e)=>CloseMenu();
+            var heading=Label(title,Ink,true);
+            heading.FontSize=13;
+            header.Children.Add(heading);
             stack.Children.Add(header);
             return stack;
         }
@@ -277,20 +279,36 @@ namespace VKiPT.Utilities
         {
             var stack=MenuHeader(title);
             var all=source.ToList();
+            bool individual=all.Count==1&&string.Equals(title,all[0].Task.Title,StringComparison.Ordinal);
             foreach(var entry in all.Take(50))
             {
                 var t=entry.Task;
                 var color=t.Overdue?Red:t.DueDate?.Date==DateTime.Today?Amber:Muted;
-                stack.Children.Add(Label(t.Title,Ink,true));
-                stack.Children.Add(Label((t.DueDate.HasValue?t.DueText():"Без срока")+(t.Overdue?" · просрочено":"")+(entry.Shared?" · общая":" · личная"),color));
-                var open=Button("Открыть карточку",Accent,BlueBg);
-                open.Click+=(s,e)=>CrashLog.Safe(()=>{CloseMenu();taskService.OpenStripTask(entry);},"командная строка: задача");
-                stack.Children.Add(open);
+                var item=new StackPanel{Margin=new Thickness(0,3,0,7)};
+                if(!individual)item.Children.Add(Label(t.Title,Ink,true));
+                item.Children.Add(Label((t.DueDate.HasValue?t.DueText():"Без срока")+(t.Overdue?" · просрочено":"")+(entry.Shared?" · общая":" · личная"),color));
+                if(!string.IsNullOrWhiteSpace(t.Notes))
+                {
+                    var note=Label(Short(t.Notes,180),Muted);note.Margin=new Thickness(5,5,5,4);item.Children.Add(note);
+                }
+                var actions=new WrapPanel{Margin=new Thickness(0,7,0,0)};
+                void ActionButton(string caption,Brush fg,Brush bg,Action action,string tip)
+                {
+                    var button=Button(caption,fg,bg);button.ToolTip=tip;
+                    button.Click+=(s,e)=>CrashLog.Safe(()=>{CloseMenu();action();},"командная строка: задача");
+                    actions.Children.Add(button);
+                }
+                ActionButton("✓ Выполнено",Accent,BlueBg,()=>taskService.QuickStripTask(entry,true),"Отметить задачу выполненной");
+                ActionButton("Отложить на день",Ink,PopupSurface,()=>taskService.QuickStripTask(entry,false),"Перенести срок на один день от текущего срока или сегодняшнего дня; время сохраняется. С подтверждением.");
+                ActionButton("Открыть",Ink,PopupSurface,()=>taskService.OpenStripTask(entry),"Открыть полную карточку задачи");
+                if(t.Link!=null)ActionButton("К виду ↗",Ink,PopupSurface,()=>taskService.GoToStripTask(entry),"Перейти к привязанному виду");
+                item.Children.Add(actions);
+                if(individual)stack.Children.Add(item);
+                else stack.Children.Add(new Border{Child=item,CornerRadius=StripFluentStyle.ControlRadius,BorderBrush=BorderBrushSoft,BorderThickness=new Thickness(1),Padding=new Thickness(6),Margin=new Thickness(0,0,0,5)});
             }
             if(all.Count==0)stack.Children.Add(Label("Нет задач",Muted));
             if(all.Count>50)stack.Children.Add(Label("Ещё "+(all.Count-50)+" — в полном списке",Muted));
-            if(all.Count>50)stack.Children.Add(Label("Полный список — кнопка на ленте.",Muted));
-            return new ScrollViewer{Content=stack,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxHeight=320};
+            return new ScrollViewer{Content=stack,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxHeight=380};
         }
         private FrameworkElement SettingsMenu()
         {
@@ -300,11 +318,19 @@ namespace VKiPT.Utilities
                 fullLists=!fullLists;StripLocal.Save("command-strip-list.txt",fullLists?"full":"compact");
                 mode.Content=fullLists?"Список: полный":"Список: компактный";
             };
-            stack.Children.Add(mode);
+            if(showVisibility)stack.Children.Add(mode);
             stack.Children.Add(Label("Показывать на ленте",Ink,true));
-            var choices=new Dictionary<string,string>{{"mine","Мои задачи"},{"late","Просрочено"},{"today","Сегодня"},{"chips","Карточки со сроками"},{"new","Новая задача"},{"all","Все задачи"},{"refresh","Обновить задачи"}};
-            foreach(var key in groups.Keys)choices[key]=key;
-            choices["vis-settings"]="Настройки видимости";
+            var choices=new Dictionary<string,string>();
+            if(showTasks)
+            {
+                choices["mine"]="Мои задачи";choices["late"]="Просрочено";choices["today"]="Сегодня";
+                choices["chips"]="Карточки со сроками";choices["new"]="Новая задача";choices["all"]="Все задачи";choices["refresh"]="Обновить задачи";
+            }
+            if(showVisibility)
+            {
+                foreach(var key in groups.Keys)choices[key]=key;
+                choices["vis-settings"]="Настройки видимости";
+            }
             var draft=new HashSet<string>(hiddenButtons,StringComparer.Ordinal);
             foreach(var entry in choices)
             {
@@ -334,7 +360,7 @@ namespace VKiPT.Utilities
             uint dpi=StripNative.GetDpiForWindow(owner);if(dpi==0)dpi=96;
             double width=fullLists?Math.Min(1500,screen.Width*96.0/dpi-40):350;
             double height=fullLists?Math.Min(850,screen.Height*96.0/dpi-180):320;
-            visView=visService.CreateStripView(groups[key],fullLists,Math.Max(280,width),Math.Max(200,height),Surface,Ink,Muted,Accent,BlueBg,BorderBrushSoft);
+            visView=visService.CreateStripView(groups[key],fullLists,Math.Max(280,width),Math.Max(200,height),PopupSurface,Ink,Muted,Accent,BlueBg,BorderBrushSoft);
             stack.Children.Add(visView);
             return stack;
         }
@@ -353,6 +379,9 @@ namespace VKiPT.Utilities
                 flyout.Placement=top?PlacementMode.Bottom:PlacementMode.Top;
                 active=b;
                 flyout.IsOpen=true;
+                flyoutBody.BeginAnimation(UIElement.OpacityProperty,null);
+                if(flyout.AllowsTransparency&&SystemParameters.ClientAreaAnimation&&SystemParameters.MenuAnimation)
+                    flyoutBody.BeginAnimation(UIElement.OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(0.0,1.0,TimeSpan.FromMilliseconds(100)){FillBehavior=System.Windows.Media.Animation.FillBehavior.Stop});
                 StripLocal.Log("Flyout opened");
             }
             pinned=pin;
@@ -360,7 +389,7 @@ namespace VKiPT.Utilities
         private void ScheduleClose(){if(!pinned){closeTimer.Stop();closeTimer.Start();}}
         internal void CloseMenu()
         {
-            openTimer.Stop();closeTimer.Stop();flyout.IsOpen=false;ReleaseVisibility();flyout.PlacementTarget=null;flyoutBody.Child=null;
+            openTimer.Stop();closeTimer.Stop();flyoutBody.BeginAnimation(UIElement.OpacityProperty,null);flyout.IsOpen=false;ReleaseVisibility();flyout.PlacementTarget=null;flyoutBody.Child=null;
             active=null;pending=null;pendingBuild=null;pinned=false;
         }
         internal void Pulse()
