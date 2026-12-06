@@ -80,7 +80,7 @@ namespace VKiPT.Utilities
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(900, 660);
 
-            var tabs = new TabControl { Left = 8, Top = 8, Width = 884, Height = 520 };
+            var tabs = new FluentTabControl { Left = 8, Top = 8, Width = 884, Height = 520 };
             var tView = new TabPage("Видимость на видах");
             var tWs = new TabPage("Рабочие наборы");
             var tGroups = new TabPage("Разделы связей");

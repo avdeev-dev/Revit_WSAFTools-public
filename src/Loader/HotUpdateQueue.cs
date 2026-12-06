@@ -44,7 +44,7 @@ namespace VKiPT.Utilities.Loader
         }
         internal static bool SafeVersionedIdle(UIApplication ui)
         {
-            if(TasksPane.Busy||Volatile.Read(ref _commands)!=0||!SingleRevit()||ui.Application.Documents.Cast<Document>().Any(d=>d.IsModifiable))return false;
+            if(CommandStripGate.Busy||Volatile.Read(ref _commands)!=0||!SingleRevit()||ui.Application.Documents.Cast<Document>().Any(d=>d.IsModifiable))return false;
             foreach(WF.Form f in WF.Application.OpenForms)
                 if(f.Visible&&OwnUi(f.GetType()))return false;
             var wpf=System.Windows.Application.Current;

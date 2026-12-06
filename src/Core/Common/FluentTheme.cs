@@ -331,7 +331,7 @@ namespace VKiPT.Utilities
             }
             // Native tab layout and keyboard navigation stay intact. No reflection into Control.SetStyle.
             // Existing owner-drawn tabs keep their own renderer.
-            if (t.DrawMode != TabDrawMode.Normal || t.ImageList != null) return;
+            if (t is FluentTabControl || t.DrawMode != TabDrawMode.Normal || t.ImageList != null) return;
             t.DrawMode = TabDrawMode.OwnerDrawFixed;
             t.DrawItem += (sender, e) =>
             {

@@ -1,10 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Windows.Forms;
+using System.Windows;
+using System.Windows.Controls;
+using IWin32Window=System.Windows.Forms.IWin32Window;
 
 namespace VKiPT.Utilities
 {
@@ -58,94 +59,88 @@ namespace VKiPT.Utilities
 
         public static bool ShowDialog(IWin32Window owner, IEnumerable<string> links, IEnumerable<string> model, IEnumerable<string> annot)
         {
-            var s = Load();
-            using (var f = new Form
+            var s=Load();
+            var d=new FluentDialog(owner?.Handle??IntPtr.Zero,"Фильтры и видимость — настройки",900,610,560,380);
+            var layout=new DockPanel();
+            var hint=d.Text("Имена действуют только в панели. Пустое имя — автоматически. Флажок управляет показом в списке, а не видимостью на виде.",13,d.Muted);
+            hint.Margin=new Thickness(4,0,4,8);DockPanel.SetDock(hint,Dock.Top);layout.Children.Add(hint);
+            var tabs=new FluentChoice(d,new[]{"Связи","Элементы","Аннотации"},0);
+            DockPanel.SetDock(tabs,Dock.Top);layout.Children.Add(tabs);
+            var host=new ContentControl();layout.Children.Add(host);
+            var linkRows=new List<Tuple<string,CheckBox,TextBox>>();
+            var linkList=new StackPanel();
+            Grid Columns()
             {
-                Text = "Фильтры и видимость — настройки", Font = new Font("Segoe UI", 9f), FormBorderStyle = FormBorderStyle.Sizable,
-                AutoScaleDimensions=new SizeF(96,96), AutoScaleMode=AutoScaleMode.Dpi, MinimumSize=new Size(500,400),
-                MaximizeBox = true, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(720, 480), ShowInTaskbar = false
-            })
+                var row=new Grid{Margin=new Thickness(0,1,0,1)};
+                row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(65)});
+                row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(2,GridUnitType.Star),MinWidth=100});
+                row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(70)});
+                row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.3,GridUnitType.Star),MinWidth=110});
+                return row;
+            }
+            void Cell(Grid row,UIElement item,int col)
             {
-                FormHandle.Ensure(f);
-                var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=3};
-                layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-                layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-                layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-                layout.Controls.Add(new Label{Text="Имена действуют только в панели. Пустое имя — автоматически. Флажок управляет показом в списке, а не видимостью на виде.",Dock=DockStyle.Top,AutoSize=true,MaximumSize=new Size(660,0),Margin=new Padding(0,0,0,8)},0,0);
-                var tabs = new TabControl { Dock=DockStyle.Fill };
-                layout.Controls.Add(tabs,0,1);
-                var linkPage=new TabPage("Связи");
-                var grid=new DataGridView{Dock=DockStyle.Fill,AutoGenerateColumns=false,AllowUserToAddRows=false,AllowUserToDeleteRows=false,
-                    AllowUserToOrderColumns=false,RowHeadersVisible=false,AutoSizeRowsMode=DataGridViewAutoSizeRowsMode.AllCells,
-                    SelectionMode=DataGridViewSelectionMode.CellSelect,MultiSelect=false,EditMode=DataGridViewEditMode.EditOnEnter};
-                grid.Columns.Add(new DataGridViewCheckBoxColumn{HeaderText="Показ",Width=62});
-                grid.Columns.Add(new DataGridViewTextBoxColumn{HeaderText="Имя связи",ReadOnly=true,AutoSizeMode=DataGridViewAutoSizeColumnMode.Fill,FillWeight=55});
-                grid.Columns.Add(new DataGridViewTextBoxColumn{HeaderText="Авто",ReadOnly=true,Width=90});
-                grid.Columns.Add(new DataGridViewTextBoxColumn{HeaderText="Отображаемое имя",AutoSizeMode=DataGridViewAutoSizeColumnMode.Fill,FillWeight=45,MaxInputLength=80});
-                grid.DefaultCellStyle.WrapMode=DataGridViewTriState.True;
-                foreach(var name in links.Concat(s.HiddenLinks).Concat(s.LinkAliases.Keys).Distinct().OrderBy(n=>n,NaturalComparer.Instance))
+                Grid.SetColumn(item,col);if(item is FrameworkElement f)f.Margin=new Thickness(5,3,5,3);
+                row.Children.Add(item);
+            }
+            var headers=Columns();int h=0;
+            foreach(string name in new[]{"Показ","Имя связи","Авто","Отображаемое имя"})
+            {var label=d.Text(name,12,d.Muted);label.FontWeight=FontWeights.SemiBold;Cell(headers,label,h++);}
+            linkList.Children.Add(headers);
+            foreach(string name in links.Concat(s.HiddenLinks).Concat(s.LinkAliases.Keys).Distinct().OrderBy(n=>n,NaturalComparer.Instance))
+            {
+                var row=Columns();row.Background=linkRows.Count%2==0?d.Card:d.Alternate;
+                var check=d.Check("",!s.HiddenLinks.Contains(name));check.HorizontalAlignment=HorizontalAlignment.Center;
+                System.Windows.Automation.AutomationProperties.SetName(check,"Показывать "+name);
+                var alias=d.Edit(s.LinkAliases.TryGetValue(name,out var value)?value:"",80);
+                System.Windows.Automation.AutomationProperties.SetName(alias,"Отображаемое имя "+name);
+                var full=d.Text(name);full.ToolTip=name;
+                Cell(row,check,0);Cell(row,full,1);Cell(row,d.Text(VisLinkNames.Automatic(name),12,d.Muted),2);Cell(row,alias,3);
+                linkList.Children.Add(row);linkRows.Add(Tuple.Create(name,check,alias));
+            }
+            FrameworkElement Page(UIElement list,Action<bool> select)
+            {
+                var p=new DockPanel();
+                var bar=new StackPanel{Orientation=Orientation.Horizontal};
+                var all=d.MakeButton("Все");var none=d.MakeButton("Ничего");
+                all.Click+=(o,e)=>select(true);none.Click+=(o,e)=>select(false);
+                bar.Children.Add(all);bar.Children.Add(none);DockPanel.SetDock(bar,Dock.Bottom);p.Children.Add(bar);
+                p.Children.Add(d.Scroll(list));return d.Panel(p);
+            }
+            var linksPage=Page(linkList,value=>{foreach(var row in linkRows)row.Item2.IsChecked=value;});
+            var modelRows=new List<Tuple<string,CheckBox>>();var annotRows=new List<Tuple<string,CheckBox>>();
+            FrameworkElement Names(IEnumerable<string> names,HashSet<string> hidden,List<Tuple<string,CheckBox>> rows)
+            {
+                var stack=new StackPanel();
+                foreach(var name in names.Concat(hidden).Distinct().OrderBy(n=>n,NaturalComparer.Instance))
                 {
-                    int index=grid.Rows.Add(!s.HiddenLinks.Contains(name),name,VisLinkNames.Automatic(name),s.LinkAliases.TryGetValue(name,out var alias)?alias:"");
-                    grid.Rows[index].Tag=name;
-                    grid.Rows[index].Cells[1].ToolTipText=name;
+                    var check=d.Check(name,!hidden.Contains(name));check.ToolTip=name;stack.Children.Add(check);rows.Add(Tuple.Create(name,check));
                 }
-                var linkBar=new FlowLayoutPanel{Dock=DockStyle.Bottom,AutoSize=true,Padding=new Padding(0,4,0,0)};
-                var allLinks=new Button{Text="Все",AutoSize=true};var noneLinks=new Button{Text="Ничего",AutoSize=true};
-                allLinks.Click+=(o,e)=>{grid.EndEdit();foreach(DataGridViewRow row in grid.Rows)row.Cells[0].Value=true;};
-                noneLinks.Click+=(o,e)=>{grid.EndEdit();foreach(DataGridViewRow row in grid.Rows)row.Cells[0].Value=false;};
-                linkBar.Controls.AddRange(new Control[]{allLinks,noneLinks});linkPage.Controls.Add(grid);linkPage.Controls.Add(linkBar);tabs.TabPages.Add(linkPage);
-                CheckedListBox Page(string title, IEnumerable<string> names, HashSet<string> hidden)
-                {
-                    var page = new TabPage(title);
-                    var lb = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false };
-                    foreach (var n in names.Concat(hidden).Distinct().OrderBy(n => n, NaturalComparer.Instance))
-                        lb.Items.Add(n, !hidden.Contains(n));
-                    var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 34, Padding = new Padding(0, 4, 0, 0) };
-                    var all = new Button { Text = "Все", Width = 80, Height = 26 };
-                    var none = new Button { Text = "Ничего", Width = 80, Height = 26 };
-                    all.Click += (o, e) => { for (int i = 0; i < lb.Items.Count; i++) lb.SetItemChecked(i, true); };
-                    none.Click += (o, e) => { for (int i = 0; i < lb.Items.Count; i++) lb.SetItemChecked(i, false); };
-                    bar.Controls.AddRange(new Control[] { all, none });
-                    page.Controls.Add(lb); page.Controls.Add(bar);
-                    tabs.TabPages.Add(page);
-                    return lb;
-                }
-                var lbM = Page("Элементы", model, s.HiddenModel);
-                var lbA = Page("Аннотации", annot, s.HiddenAnnot);
-                var actions=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,AutoSize=true,Margin=new Padding(0,8,0,0)};
-                var ok=new Button{Text="Сохранить",AutoSize=true,DialogResult=DialogResult.OK};
-                var cancel=new Button{Text="Отмена",AutoSize=true,DialogResult=DialogResult.Cancel};
-                actions.Controls.Add(cancel);actions.Controls.Add(ok);layout.Controls.Add(actions,0,2);f.Controls.Add(layout);
-                f.AcceptButton = ok; f.CancelButton = cancel;
-                FluentTheme.Apply(f);
-                if (f.ShowDialog(owner) != DialogResult.OK) return false;
-                HashSet<string> Hidden(CheckedListBox lb)
-                {
-                    var h = new HashSet<string>();
-                    for (int i = 0; i < lb.Items.Count; i++) if (!lb.GetItemChecked(i)) h.Add((string)lb.Items[i]);
-                    return h;
-                }
+                return Page(stack,value=>{foreach(var row in rows)row.Item2.IsChecked=value;});
+            }
+            var pages=new[]{linksPage,Names(model,s.HiddenModel,modelRows),Names(annot,s.HiddenAnnot,annotRows)};
+            host.Content=pages[0];tabs.Changed+=i=>host.Content=pages[i];
+            d.SetBody(layout);
+            d.SetActions("Сохранить",()=>{
                 try
                 {
-                    if(!grid.EndEdit())throw new InvalidOperationException("Не удалось подтвердить редактирование имени.");
                     s.HiddenLinks.Clear();s.LinkAliases.Clear();
-                    foreach(DataGridViewRow row in grid.Rows)
+                    foreach(var row in linkRows)
                     {
-                        string name=(string)row.Tag;
-                        if(!Convert.ToBoolean(row.Cells[0].Value))s.HiddenLinks.Add(name);
-                        string alias=VisLinkNames.Clean(Convert.ToString(row.Cells[3].Value));
-                        if(alias.Length>0)s.LinkAliases[name]=alias;
+                        if(row.Item2.IsChecked!=true)s.HiddenLinks.Add(row.Item1);
+                        var alias=VisLinkNames.Clean(row.Item3.Text);if(alias.Length>0)s.LinkAliases[row.Item1]=alias;
                     }
-                    s.HiddenModel=Hidden(lbM);s.HiddenAnnot=Hidden(lbA);
+                    s.HiddenModel=new HashSet<string>(modelRows.Where(x=>x.Item2.IsChecked!=true).Select(x=>x.Item1));
+                    s.HiddenAnnot=new HashSet<string>(annotRows.Where(x=>x.Item2.IsChecked!=true).Select(x=>x.Item1));
                     s.Save();return true;
                 }
                 catch(Exception ex)
                 {
                     CrashLog.Write(ex,"видимость: сохранение настроек");
-                    MessageBox.Show(owner,"Настройки не сохранены: "+ex.Message,f.Text,MessageBoxButtons.OK,MessageBoxIcon.Warning);
-                    return false;
+                    MessageBox.Show(d,"Настройки не сохранены: "+ex.Message,d.Title,MessageBoxButton.OK,MessageBoxImage.Warning);return false;
                 }
-            }
+            });
+            return d.ShowDialog()==true;
         }
     }
 }

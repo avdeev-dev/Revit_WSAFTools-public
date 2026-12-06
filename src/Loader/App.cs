@@ -23,6 +23,7 @@ namespace VKiPT.Utilities.Loader
 
             const bool commandStrip = true;
             AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.TestMode", false);
+            AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.ExperimentalReady", false);
             Dark = IsDarkTheme();
             try { app.SelectionChanged += (s, e) => ModifyTabButton.OnSelection(e); } catch { /* Revit без события выделения */ }
             try { app.ThemeChanged += (s, e) => OnThemeChanged(app); } catch { /* Revit без событий темы — значки светлые */ }
@@ -310,7 +311,9 @@ namespace VKiPT.Utilities.Loader
             {
                 bool test = mode.Current != null && mode.Current.Name == testMode.Name;
                 if (TestMode && !test) _stopExperimental = true;
+                AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.ExperimentalReady", false);
                 AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.TestMode", test);
+                AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.ExperimentalReady", test && !_stopExperimental);
                 ApplyHiddenPanels(app);
                 QatFunctions.RefreshMode();
             };
@@ -333,6 +336,7 @@ namespace VKiPT.Utilities.Loader
             }
             app.Idling -= StopExperimentalOnIdle;
             AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.Refresh", null);
+            AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.ExperimentalReady", false);
             AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.TestMode", false);
             app.Idling -= StartTasksOnce;
             app.Idling -= HotUpdateQueue.OnIdle;
@@ -489,6 +493,7 @@ namespace VKiPT.Utilities.Loader
                 if(method==null) throw new InvalidOperationException("Experimental stop contract is absent.");
                 method.Invoke(null, new object[]{ui});
                 _stopExperimental=false;
+                AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.ExperimentalReady", TestMode);
             }
             catch(Exception ex){System.Diagnostics.Trace.WriteLine("VKiPT experimental stop: "+ex);}
         }

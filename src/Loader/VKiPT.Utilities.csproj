@@ -38,6 +38,8 @@
   <!-- Иконки встроены в DLL -->
   <ItemGroup>
     <EmbeddedResource Include="Icons\*.png" LogicalName="Icons.%(Filename)%(Extension)" />
+    <!-- Historical pane helpers are retained solely for old standalone regression tests. -->
+    <Compile Remove="TasksPanePage.cs;TasksPanePageRegistry.cs;DeferredPaneOpen.cs" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Shared\FeatureKeys.cs" Link="Shared\FeatureKeys.cs" />

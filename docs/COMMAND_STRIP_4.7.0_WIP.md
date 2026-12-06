@@ -21,3 +21,9 @@ Base: 4.6.3, `1fecd6e7b01ff270fd04fc797ca8f091fe36be9d`. This is a source-only d
 - Native DockablePane registration and task/visibility factory paths are removed for every target year; existing update gate remains pinned to the live Command Strip session. Unknown embedded layouts continue to use owned floating strips.
 - Removed Highlight feature from ribbon, catalog and proxy; no changes to user-created filters or overrides.
 - Common WinForms styles and caption refresh improved. This is not a completed WPF migration or visual acceptance. Legacy title-bar coloring depends on Windows DWM support.
+
+## Window refresh and source cleanup
+
+- Visibility and Command Strip settings migrated to owned WPF dialogs with shared Fluent title bars, controls, responsive scrolling, and original persisted keys. Linked-file settings now use a full-surface themed tab control. Other WinForms dialogs use the improved shared theme; Windows 10 native caption color remains OS-limited. No live visual acceptance yet.
+- Removed Highlight core and dedicated assets, obsolete task pane view and loader pane host. Old standalone regression helpers are excluded from the production loader compilation. User-created model filters/overrides and old local history files are not changed.
+- Experimental callbacks remain blocked even during rapid mode re-entry until the prior session teardown completes.

@@ -6,6 +6,18 @@ on:
 permissions:
   contents: read
 jobs:
+  ui-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: python3 tools/update2/ui-audit.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: UI-source-inventory
+          path: ui-audit.md
+          if-no-files-found: error
   compile:
     runs-on: windows-2022
     timeout-minutes: 25
