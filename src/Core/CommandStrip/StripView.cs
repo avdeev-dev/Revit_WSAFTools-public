@@ -39,6 +39,8 @@ namespace VKiPT.Utilities
         private StripDensity density;
         private readonly StackPanel service;
         private readonly Button densityButton;
+        private Button temporaryViewButton;
+        private const string TemporaryViewTip="Временно изменять видимость и графику без снятия шаблона вида. При отключении временные изменения отменяются. Назначенный шаблон сохраняется.";
         private DateTime taskDate=DateTime.Today;
         private bool showTasks,showVisibility;
         private bool fullLists;
@@ -285,6 +287,7 @@ namespace VKiPT.Utilities
         }
         private void RenderVisibility()
         {
+            temporaryViewButton=null;
             ClearRow(visibilityRow);
             if(visService==null||!showVisibility)return;
             var row=!showTasks||density==StripDensity.Minimal?tasksRow:visibilityRow;
@@ -294,7 +297,26 @@ namespace VKiPT.Utilities
                 string key=group.Key;
                 if(!hiddenButtons.Contains(key))AddMenu(row,(key=="Связи"?"Видимость связи":key)+" ▾",Ink,Surface,()=>VisibilityMenu(key));
             }
+            if(!hiddenButtons.Contains("temporary-view"))
+            {
+                temporaryViewButton=Button("Временный вид",Ink,Surface);
+                SizeStripButton(temporaryViewButton);
+                ToolTipService.SetShowOnDisabled(temporaryViewButton,true);
+                temporaryViewButton.Click+=(s,e)=>CrashLog.Safe(()=>{CloseMenu();visService.ToggleTemporaryView();UpdateTemporaryViewButton();},"временные свойства вида");
+                row.Children.Add(temporaryViewButton);
+                UpdateTemporaryViewButton();
+            }
             if(!hiddenButtons.Contains("vis-settings"))AddAction(row,"⚙",()=>visService.ShowStripSettings(new WindowWrapper(owner)),"Настройки видимости");
+        }
+        private void UpdateTemporaryViewButton()
+        {
+            if(temporaryViewButton==null||visService==null)return;
+            bool enabled=visService.TemporaryViewState(out bool active);
+            temporaryViewButton.IsEnabled=enabled;
+            temporaryViewButton.Background=active?BlueBg:ButtonFill;
+            temporaryViewButton.Foreground=active?Accent:Ink;
+            temporaryViewButton.Content=active?"✓ Временный вид":"Временный вид";
+            temporaryViewButton.ToolTip=TemporaryViewTip+(enabled?"":"\nНедоступно или выполняется изменение.")+(string.IsNullOrEmpty(visService.TemporaryViewError)?"":"\n"+visService.TemporaryViewError);
         }
         private StackPanel MenuHeader(string title)
         {
@@ -371,6 +393,7 @@ namespace VKiPT.Utilities
             if(showVisibility)
             {
                 foreach(var key in groups.Keys)choices[key]=key=="Связи"?"Видимость связи":key;
+                choices["temporary-view"]="Временный вид";
                 choices["vis-settings"]="Настройки видимости";
             }
             var draft=new HashSet<string>(hiddenButtons,StringComparer.Ordinal);
@@ -442,6 +465,7 @@ namespace VKiPT.Utilities
         internal void Pulse()
         {
             if(closed)return;
+            UpdateTemporaryViewButton();
             if(showTasks&&!flyout.IsOpen&&(taskSignature!=TaskSignature()||taskDate!=DateTime.Today)){taskDate=DateTime.Today;CloseMenu();RenderTasks();RenderVisibility();}
             StripNative.GetWindowThreadProcessId(StripNative.GetForegroundWindow(),out var fg);
             StripNative.GetWindowThreadProcessId(owner,out var own);

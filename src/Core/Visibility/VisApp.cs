@@ -22,7 +22,7 @@ namespace VKiPT.Utilities
     /// <summary>Состояние активного вида для панели (читается в контексте Revit API).</summary>
     internal sealed class VisSnapshot
     {
-        public bool ViewOk, Workshared, IsTemp;
+        public bool ViewOk, Workshared, IsTemp, TemporaryPropertiesActive, CanChangeTemporaryProperties;
         public string ViewName = "", Template = "", Problem = "";
         // Identity only; the WPF thread never reads Revit objects. Rechecked inside ExternalEvent.
         internal Document SourceDocument;
@@ -47,7 +47,27 @@ namespace VKiPT.Utilities
         bool _disposed;
         bool _stripDirty=true;
         VisSnapshot _stripSnapshot;
-        internal void InvalidateStrip() { _stripDirty=true; _stripSnapshot=null; }
+        private bool _temporaryPending;
+        internal string TemporaryViewError {get;private set;}="";
+        internal void InvalidateStrip() { _stripDirty=true; _stripSnapshot=null; TemporaryViewError=""; }
+        internal bool TemporaryViewState(out bool active)
+        {
+            var snap=_stripSnapshot;active=snap?.TemporaryPropertiesActive??false;
+            return !_disposed&&!_stripDirty&&!_temporaryPending&&snap!=null&&snap.ViewOk&&snap.CanChangeTemporaryProperties;
+        }
+        internal void ToggleTemporaryView()
+        {
+            if(!TemporaryViewState(out bool active))return;
+            var expected=_stripSnapshot;
+            _temporaryPending=true;TemporaryViewError="";
+            Do(expected,app=>InView(app,"Временные свойства вида",(doc,v)=>{
+                if(doc.IsReadOnly)throw new InvalidOperationException("Модель доступна только для чтения.");
+                if(v.IsTemporaryViewPropertiesModeEnabled()!=active)throw new InvalidOperationException("Режим вида изменился. Повторите действие.");
+                if(!active&&!v.CanEnableTemporaryViewPropertiesMode())throw new InvalidOperationException("Временные свойства недоступны на этом виде.");
+                if(!v.EnableTemporaryViewPropertiesMode(active?ElementId.InvalidElementId:v.Id))
+                    throw new InvalidOperationException("Revit не применил режим временных свойств.");
+            }),msg=>{_temporaryPending=false;TemporaryViewError=msg??"";});
+        }
 
         public static VisApp Ensure(UIApplication app)
         {
@@ -120,7 +140,14 @@ namespace VKiPT.Utilities
             var doc=app.ActiveUIDocument?.Document;
             var view=ActiveView(app);
             if(!_stripDirty&&_stripSnapshot!=null&&
-                Equals(_stripSnapshot.SourceDocument,doc)&&_stripSnapshot.SourceViewUid==view?.UniqueId)return;
+                Equals(_stripSnapshot.SourceDocument,doc)&&_stripSnapshot.SourceViewUid==view?.UniqueId)
+            {
+                // The native Revit control can change temporary mode without changing the active view.
+                bool active=false,can=false;
+                ReadTemporaryState(doc,view,out active,out can);
+                if(_stripSnapshot.TemporaryPropertiesActive==active&&_stripSnapshot.CanChangeTemporaryProperties==can)return;
+            }
+            else TemporaryViewError="";
             // Read only in Idling / command API context, never in mouse hover.
             _stripDirty=false;
             var snap=Snapshot(app);
@@ -179,7 +206,7 @@ namespace VKiPT.Utilities
         }
 
         /// <summary>Выполнить действие с видом (в контексте Revit API), затем показать новое состояние; message — текст для строки состояния.</summary>
-        public void Do(VisSnapshot expected, Func<UIApplication, string> action)
+        public void Do(VisSnapshot expected, Func<UIApplication, string> action, Action<string> completed=null)
         {
             if (_disposed) return;
             if (!Bridge.TryRun(app =>
@@ -203,7 +230,8 @@ namespace VKiPT.Utilities
                 var view = _view;
                 view?.Post(() => view.Apply(snap, msg));
                 if(CommandStripSession.Enabled)StripLocal.Log("VIS action "+(msg==null?"OK":"rejected/error")+" viewId="+(ActiveView(app)?.Id.Value.ToString()??"none"));
-            }, out var reason)) Reject(reason);
+                completed?.Invoke(msg);
+            }, out var reason)){Reject(reason);completed?.Invoke(reason);}
         }
 
         void Reject(string reason)
@@ -221,6 +249,18 @@ namespace VKiPT.Utilities
         static bool Supported(View v) =>
             v != null && !v.IsTemplate && (v is ViewPlan || v is ViewSection || v is View3D || v.ViewType == ViewType.Elevation || v.ViewType == ViewType.Detail);
 
+        private static void ReadTemporaryState(Document doc,View view,out bool active,out bool can)
+        {
+            active=false;can=false;
+            if(doc==null||!Supported(view))return;
+            try
+            {
+                active=view.IsTemporaryViewPropertiesModeEnabled();
+                can=!doc.IsReadOnly&&(active||view.CanEnableTemporaryViewPropertiesMode());
+            }
+            catch{can=false;}
+        }
+
         public static VisSnapshot Snapshot(UIApplication app)
         {
             var s = new VisSnapshot();
@@ -236,6 +276,7 @@ namespace VKiPT.Utilities
                 s.ViewOk = true;
                 s.Workshared = doc.IsWorkshared;
                 s.IsTemp = TempOf(v) != null;
+                ReadTemporaryState(doc,v,out s.TemporaryPropertiesActive,out s.CanChangeTemporaryProperties);
                 if (v.ViewTemplateId != ElementId.InvalidElementId) s.Template = doc.GetElement(v.ViewTemplateId)?.Name ?? "";
 
                 // связи

@@ -182,6 +182,7 @@ namespace VKiPT.Utilities
             try
             {
                 if(!showTasks&&!showVisibility){Dispose();return;}
+                if(showVisibility)visibility?.PrepareStrip(app);
                 if(embedded!=null&&!embedded.Check(app)){Dispose();return;}
                 if(dirty||dark!=FluentTheme.RevitDark())
                 {
@@ -190,7 +191,6 @@ namespace VKiPT.Utilities
                     Rebuild(app);
                     return;
                 }
-                if(showVisibility)visibility?.PrepareStrip(app);
                 if(embedded==null&&windows.Count>0)Place(app);
                 else if(embedded==null)Dispose();
             }

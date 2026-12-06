@@ -23,7 +23,7 @@ namespace VKiPT.Utilities
             var options=new Dictionary<string,string>{
                 {"mine","Мои задачи"},{"late","Просрочено"},{"today","Сегодня"},
                 {"chips","Карточки со сроками"},{"new","Новая задача"},{"all","Все задачи"},{"refresh","Обновить задачи"},
-                {"Аннотации","Аннотации"},{"Элементы","Элементы"},{"Связи","Видимость связи"},{"РН связей","РН связей"},{"Фильтры","Фильтры"},{"vis-settings","Настройки видимости"}
+                {"Аннотации","Аннотации"},{"Элементы","Элементы"},{"Связи","Видимость связи"},{"РН связей","РН связей"},{"Фильтры","Фильтры"},{"temporary-view","Временный вид"},{"vis-settings","Настройки видимости"}
             };
             var hidden=new HashSet<string>(StripLocal.Read("command-strip-hidden.txt").Split(new[]{'|'},StringSplitOptions.RemoveEmptyEntries),StringComparer.Ordinal);
             using(var f=new Form{Text="Мультилента — настройки",Font=new Font("Segoe UI",9f),ClientSize=new Size(500,544),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false,AutoScaleMode=AutoScaleMode.Font})
@@ -42,7 +42,7 @@ namespace VKiPT.Utilities
                 f.Controls.Add(new Label{Text="Кнопки ленты видимости",Left=256,Top=157,Width=220});
                 var tasks=new CheckedListBox{Left=14,Top=179,Width=230,Height=255,CheckOnClick=true};
                 var vis=new CheckedListBox{Left=256,Top=179,Width=230,Height=255,CheckOnClick=true};
-                var keys=new[]{"mine","late","today","chips","new","all","refresh","Аннотации","Элементы","Связи","РН связей","Фильтры","vis-settings"};
+                var keys=new[]{"mine","late","today","chips","new","all","refresh","Аннотации","Элементы","Связи","РН связей","Фильтры","temporary-view","vis-settings"};
                 for(int i=0;i<keys.Length;i++)
                 {
                     var list=i<7?tasks:vis;

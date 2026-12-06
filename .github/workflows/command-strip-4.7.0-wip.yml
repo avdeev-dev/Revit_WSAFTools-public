@@ -1,0 +1,45 @@
+name: Command Strip 4.7.0 WIP compile-only
+on:
+  push:
+    branches: ['dev/update-2.3-multiribbon-4.7.0']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        year: ['2024','2025','2026','2027']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Compile WIP only (no installable packages)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $year='${{ matrix.year }}'
+          $version=(Get-Content VERSION.txt -Raw).Trim()
+          if($year -eq '2024'){
+            dotnet build tools/update2/Metadata48/Metadata48.csproj -c Release --no-incremental
+            if($LASTEXITCODE -ne 0){throw 'Metadata build failed'}
+          }
+          foreach($project in @('src/Core/VKiPT.Utilities.Core.csproj','src/Loader/VKiPT.Utilities.csproj')){
+            dotnet build $project -c Release "-p:RevitVersion=$year" "-p:PluginVersion=$version" "-p:LoaderVersion=$version" '-p:DeployToRevit=false' "-p:WFASUpdate2Metadata48=$($year -eq '2024')" --no-incremental
+            if($LASTEXITCODE -ne 0){throw "Build failed: $project"}
+          }
+          $tf=switch($year){'2024'{'net48'} '2027'{'net10.0-windows'} default{'net8.0-windows'}}
+          dotnet build tools/update2/UiSmoke/UiSmoke.csproj -c Release -f $tf
+          if($LASTEXITCODE -ne 0){throw 'WPF smoke build failed'}
+          $ui="tools/update2/UiSmoke/bin/Release/$tf"
+          if($tf -eq 'net48'){& "$ui/UiSmoke.exe"}
+          else{dotnet "$ui/UiSmoke.dll"}
+          if($LASTEXITCODE -ne 0){throw 'WPF smoke failed'}
