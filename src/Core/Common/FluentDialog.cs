@@ -17,8 +17,10 @@ namespace VKiPT.Utilities
         private UIElement body;
 
         internal FluentDialog(IntPtr owner,string title,double width,double height,double minWidth,double minHeight)
+            : this(owner,title,width,height,minWidth,minHeight,FluentPaletteFactory.Make(FluentTheme.RevitDark())) { }
+
+        internal FluentDialog(IntPtr owner,string title,double width,double height,double minWidth,double minHeight,FluentPalette p)
         {
-            var p=FluentTheme.Make(FluentTheme.RevitDark());
             Brush B(System.Drawing.Color c)=>StripFluentStyle.BrushOf(c);
             bool hc=SystemParameters.HighContrast;
             Surface=hc?SystemColors.WindowBrush:B(p.Bg);

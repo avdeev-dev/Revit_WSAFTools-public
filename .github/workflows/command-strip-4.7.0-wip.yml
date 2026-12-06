@@ -1,10 +1,11 @@
-name: Command Strip 4.7.0 WIP compile-only
+name: Tools 4.7.0 local integration candidate
 on:
   push:
     branches: ['dev/update-2.3-multiribbon-4.7.0']
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   ui-audit:
     runs-on: ubuntu-latest
@@ -34,24 +35,14 @@ jobs:
           dotnet-version: |
             8.0.x
             10.0.x
-      - name: Compile WIP only (no installable packages)
+      - name: Build pinned local full-update integration candidate
         shell: pwsh
-        run: |
-          $ErrorActionPreference='Stop'
-          $year='${{ matrix.year }}'
-          $version=(Get-Content VERSION.txt -Raw).Trim()
-          if($year -eq '2024'){
-            dotnet build tools/update2/Metadata48/Metadata48.csproj -c Release --no-incremental
-            if($LASTEXITCODE -ne 0){throw 'Metadata build failed'}
-          }
-          foreach($project in @('src/Core/VKiPT.Utilities.Core.csproj','src/Loader/VKiPT.Utilities.csproj')){
-            dotnet build $project -c Release "-p:RevitVersion=$year" "-p:PluginVersion=$version" "-p:LoaderVersion=$version" '-p:DeployToRevit=false' "-p:WFASUpdate2Metadata48=$($year -eq '2024')" --no-incremental
-            if($LASTEXITCODE -ne 0){throw "Build failed: $project"}
-          }
-          $tf=switch($year){'2024'{'net48'} '2027'{'net10.0-windows'} default{'net8.0-windows'}}
-          dotnet build tools/update2/UiSmoke/UiSmoke.csproj -c Release -f $tf
-          if($LASTEXITCODE -ne 0){throw 'WPF smoke build failed'}
-          $ui="tools/update2/UiSmoke/bin/Release/$tf"
-          if($tf -eq 'net48'){& "$ui/UiSmoke.exe"}
-          else{dotnet "$ui/UiSmoke.dll"}
-          if($LASTEXITCODE -ne 0){throw 'WPF smoke failed'}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/update2/panehost/build.ps1 -Year '${{ matrix.year }}'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Tools-4.7.0-CANDIDATE-Revit${{ matrix.year }}
+          path: tasks-output/
+          if-no-files-found: error
+          retention-days: 30

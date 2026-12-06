@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 Set-Location (Join-Path $PSScriptRoot '../../..')
 $p=Get-Content tools/update2/panehost/baseline.json -Raw | ConvertFrom-Json
 $v=(Get-Content VERSION.txt -Raw).Trim()
-if($v -ne '4.6.3' -or (Get-Content src/Loader/VERSION.txt -Raw).Trim() -ne $v -or $env:GITHUB_REPOSITORY -cne $p.repository){throw 'Wrong target'}
+if($v -ne '4.7.0' -or (Get-Content src/Loader/VERSION.txt -Raw).Trim() -ne $v -or $env:GITHUB_REPOSITORY -cne $p.repository){throw 'Wrong target'}
 $raw=gh api "repos/$($p.repository)/actions/runs/$($p.run)"
 if($LASTEXITCODE -ne 0){throw 'Baseline CI unavailable'}
 $r=$raw | ConvertFrom-Json

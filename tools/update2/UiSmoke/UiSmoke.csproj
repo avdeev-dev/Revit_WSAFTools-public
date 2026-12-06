@@ -11,4 +11,11 @@
  <ItemGroup><Compile Include="../../../src/Core/ViewExport/PdfOutputNames.cs" Link="PdfOutputNames.cs"/></ItemGroup>
  <ItemGroup><Compile Include="../../../src/Core/Tasks/TaskModel.cs" Link="TaskModel.cs"/></ItemGroup>
  <ItemGroup Condition="'$(TargetFramework)' == 'net48'"><Reference Include="System.Runtime.Serialization"/></ItemGroup>
+ <ItemGroup>
+  <Compile Include="../../../src/Core/Common/FluentPalette.cs" Link="FluentPalette.cs"/>
+  <Compile Include="../../../src/Core/Common/FluentDialog.cs" Link="FluentDialog.cs"/>
+  <Compile Include="../../../src/Core/CommandStrip/StripFluentStyle.cs" Link="StripFluentStyle.cs"/>
+  <Compile Include="../../../src/Core/Common/ExperimentalMode.cs" Link="ExperimentalMode.cs"/>
+ </ItemGroup>
+ <ItemGroup Condition="'$(TargetFramework)' == 'net48'"><Reference Include="System.Drawing"/></ItemGroup>
 </Project>

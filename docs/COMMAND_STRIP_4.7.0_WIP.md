@@ -29,3 +29,7 @@ Base: 4.6.3, `1fecd6e7b01ff270fd04fc797ca8f091fe36be9d`. This is a source-only d
 - Experimental callbacks remain blocked even during rapid mode re-entry until the prior session teardown completes.
 
 - CI exposed shared filtering DTO and rule dependencies in the remaining view-filter/legacy height forms. Extracted these into Common/FilterGraphicsService and FilterGraphicsModel, removed standalone highlight apply and history. No change to existing model overrides.
+
+## 4.7.0 local integration candidate
+
+Version markers advanced to 4.7.0. Packaging is pinned to the successful 4.6.3 Alpha artifact, with identical Bootstrap and manifest; changed Loader/Core require NextStart. No GitHub Release, channel promotion, or production publication. Actual Fluent dialog source and palette are now included in standalone WPF smoke tests. Live host/dark-light/DPI acceptance remains mandatory; remaining legacy WinForms and Bootstrap update window are not claimed migrated.
