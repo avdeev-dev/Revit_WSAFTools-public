@@ -28,7 +28,7 @@ namespace VKiPT.Utilities
 
         /// <summary>Служебные пункты и кнопки-списки (сами по себе ничего не выполняют).</summary>
         static bool Skip(RibbonItem it) =>
-            !Permissions.ButtonAllowed(it.Name) || it is PulldownButton || it.Name.StartsWith("VKiPT_TaskSlot") || it.Name.StartsWith("VKiPT_ExpFolder");
+            !Permissions.ButtonAllowed(it.Name) || it is PulldownButton || it is Autodesk.Revit.UI.ComboBox || it.Name.StartsWith("VKiPT_TaskSlot") || it.Name.StartsWith("VKiPT_ExpFolder");
 
         static string Caption(RibbonItem it)
         {

@@ -32,6 +32,10 @@ namespace VKiPT.Utilities.Loader
             public void Execute(object parameter) { try { _a(); } catch { } }
         }
 
+        internal static void RefreshMode()
+        {
+            try{Apply(File.Exists(FilePath)?File.ReadAllLines(FilePath,Encoding.UTF8):new string[0]);}catch{}
+        }
         public static void Init()
         {
             try
@@ -74,7 +78,7 @@ namespace VKiPT.Utilities.Loader
                 Added.Clear();
                 foreach (var name in names ?? new string[0])
                 {
-                    if (!App.ButtonAllowed(name)) continue;
+                    if ((!App.ButtonAllowed(name)||!App.ModeAllows(name))) continue;
                     var src = Find(name);
                     if (src == null) continue;
                     var b = new AW.RibbonButton
@@ -99,7 +103,7 @@ namespace VKiPT.Utilities.Loader
         static void Run(string name)
         {
             // обработчик команды есть только у кнопок (RibbonButton и производных — у пунктов списков тоже)
-            if (!App.ButtonAllowed(name) || !(Find(name) is AW.RibbonButton src)) return;
+            if ((!App.ButtonAllowed(name)||!App.ModeAllows(name)) || !(Find(name) is AW.RibbonButton src)) return;
             var h = src.CommandHandler;
             if (h != null && h.CanExecute(src)) h.Execute(src);
         }

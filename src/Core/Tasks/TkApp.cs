@@ -75,7 +75,6 @@ namespace VKiPT.Utilities
 
             // кнопка «Задачи» на панели быстрого доступа Revit (её ставит загрузчик): её команды приходят сюда
             AppDomain.CurrentDomain.SetData(QatActionKey, (Action<int>)(code => Post(() => QatAction(code))));
-            AttachPane();
             QatVisible(Settings.StatusBar);
         }
 
@@ -109,8 +108,6 @@ namespace VKiPT.Utilities
             if (_disposed) return;
             _disposed = true;
             try { AppDomain.CurrentDomain.SetData(QatActionKey, null); } catch { }
-            try { _pane?.Detach(); } catch { }
-            try { AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", null); AppDomain.CurrentDomain.SetData(PaneHostKey + ".Log", null); AppDomain.CurrentDomain.SetData(PaneHostKey + ".RefreshView", null); } catch { }
             try { _remindTimer.Stop(); _remindTimer.Dispose(); } catch { }
             try { _firstTimer.Stop(); _firstTimer.Dispose(); } catch { }
             foreach (var f in _forms.ToList()) try { f.Close(); } catch { }
@@ -175,7 +172,6 @@ namespace VKiPT.Utilities
                     foreach (var f in _forms.ToList()) TkSkin.Apply(f);
                 }
                 _main?.OnContextChanged();
-                _pane?.RequestReload();
             });
         }
 
@@ -197,44 +193,7 @@ namespace VKiPT.Utilities
 
         // ------------------------------------------------------------ закрепляемая панель «Задачи ВКиПТ»
 
-        /// <summary>Идентификатор панели — тот же, с которым её регистрирует загрузчик при запуске Revit.</summary>
-        public static readonly Guid PaneGuid = new Guid("6C3F2A91-4B7E-4D58-9E1A-3F0B7C2D8E45");
-        const string PaneHostKey = "VKiPT.TasksPaneHost";
-        TkPaneView _pane;
         public List<string> KnownUsers = new List<string>();
-
-        /// <summary>Положить список задач в панель (контейнер панели создан загрузчиком). Вызывается при создании службы — не во время стыковки.</summary>
-        bool _paneRegistered;
-
-        /// <summary>
-        /// Подключиться к панели: зарегистрировать фабрику содержимого (Revit вызывает её при каждом перевстраивании панели) и,
-        /// если панель уже создана (например, открыта с прошлого сеанса), положить в неё новое содержимое.
-        /// </summary>
-        void AttachPane()
-        {
-            if(CommandStripSession.Enabled)return;
-            try
-            {
-                _paneRegistered = AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action;
-                AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", (Func<System.Windows.FrameworkElement>)CreatePaneView);
-                AppDomain.CurrentDomain.SetData(PaneHostKey + ".Log", (Action<Exception>)(ex => CrashLog.Write(ex, "задачи: PaneHost")));
-                AppDomain.CurrentDomain.SetData(PaneHostKey + ".RefreshView", (Action)(() => _pane?.RequestReload()));
-                (AppDomain.CurrentDomain.GetData(PaneHostKey + ".ResetContent") as Action)?.Invoke();
-                (AppDomain.CurrentDomain.GetData(PaneHostKey + ".Refresh") as Action)?.Invoke();
-            }
-            catch (Exception ex) { CrashLog.Write(ex, "задачи: панель"); }
-        }
-
-        /// <summary>Новое содержимое панели (прежнее — отключается: оно осталось в уничтоженном окне стыковки).</summary>
-        System.Windows.FrameworkElement CreatePaneView()
-        {
-            if (_disposed) throw new ObjectDisposedException(nameof(TkApp));
-            var next = new TkPaneView(this, TkSkin.Dark);
-            var old = _pane;
-            _pane = next;
-            try { old?.Detach(); } catch (Exception ex) { CrashLog.Write(ex, "задачи: отключение предыдущей панели"); }
-            return next;
-        }
 
         /// <summary>Показать задачи: закрепляемую панель (из любого места — через внешнее событие Revit), иначе — отдельное окно.</summary>
         public void ShowMain()
@@ -254,13 +213,7 @@ namespace VKiPT.Utilities
         public void ShowFromCommand(UIApplication app)
         {
             if (_disposed) return;
-            if(CommandStripSession.Enabled){CommandStripSession.Show(app,true);return;}
-            if (!(AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action show))
-            {
-                TaskDialog.Show("Задачи ВКиПТ", "PaneHost недоступен. Требуется перезапуск Revit.");
-                return;
-            }
-            show();
+            CommandStripSession.Show(app,true);
         }
 
         /// <summary>Отдельное окно со списком (если панель недоступна).</summary>
@@ -313,7 +266,6 @@ namespace VKiPT.Utilities
         public void TasksChanged()
         {
             _main?.ReloadList();
-            _pane?.RequestReload();
             CheckReminders();
         }
 

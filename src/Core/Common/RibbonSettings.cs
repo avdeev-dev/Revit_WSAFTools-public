@@ -62,24 +62,26 @@ namespace VKiPT.Utilities
                     Left = 10, Top = 8, Width = 500, Height = 50, ForeColor = SystemColors.GrayText,
                     Text = "Отмеченное показывается на вкладке «ВКиПТ Утилиты». Снимите галочку с блока, чтобы скрыть его целиком, или с отдельной функции внутри блока."
                 });
+                var savedPanels = new HashSet<string>(File.Exists(FilePath) ? File.ReadAllLines(FilePath) : new string[0]);
+                var savedItems = new HashSet<string>(File.Exists(ItemsPath) ? File.ReadAllLines(ItemsPath) : new string[0]);
                 var tree = new System.Windows.Forms.TreeView { Left = 10, Top = 62, Width = 500, Height = 492, CheckBoxes = true, ShowLines = true, HideSelection = false };
                 foreach (var p in panels)
                 {
                     if (!p.GetItems().Any(x => !Skip(x.Name))) continue;
                     var pn = tree.Nodes.Add(p.Name);
-                    pn.Tag = p; pn.Checked = p.Visible;
+                    pn.Tag = p; pn.Checked = !savedPanels.Contains(p.Name);
                     pn.NodeFont = new Font("Segoe UI", 9f, FontStyle.Bold);
                     foreach (var it in p.GetItems())
                     {
                         if (Skip(it.Name)) continue;
                         var n = pn.Nodes.Add(Caption(it));
-                        n.Tag = it; n.Checked = it.Visible;
+                        n.Tag = it; n.Checked = !savedItems.Contains(it.Name);
                         if (it is PulldownButton pd)
                             foreach (var c in pd.GetItems())
                             {
                                 if (Skip(c.Name)) continue;
                                 var cn = n.Nodes.Add(Caption(c));
-                                cn.Tag = c; cn.Checked = c.Visible;
+                                cn.Tag = c; cn.Checked = !savedItems.Contains(c.Name);
                             }
                     }
                 }
@@ -106,12 +108,12 @@ namespace VKiPT.Utilities
                 {
                     if (n.Tag is Autodesk.Revit.UI.RibbonPanel rp)
                     {
-                        try { rp.Visible = n.Checked; } catch { }
+                        if (!(AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.Refresh") is Action)) try { rp.Visible = n.Checked; } catch { }
                         if (!n.Checked) hiddenPanels.Add(rp.Name);
                     }
                     else if (n.Tag is RibbonItem ri)
                     {
-                        try { ri.Visible = n.Checked; } catch { }
+                        if (!(AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.Refresh") is Action)) try { ri.Visible = n.Checked; } catch { }
                         if (!n.Checked) hiddenItems.Add(ri.Name);
                     }
                 });
@@ -120,6 +122,7 @@ namespace VKiPT.Utilities
                     Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
                     File.WriteAllLines(FilePath, hiddenPanels, Encoding.UTF8);
                     File.WriteAllLines(ItemsPath, hiddenItems, Encoding.UTF8);
+                    (AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.Refresh") as Action)?.Invoke();
                 }
                 catch (Exception ex) { message = ex.Message; }
             }

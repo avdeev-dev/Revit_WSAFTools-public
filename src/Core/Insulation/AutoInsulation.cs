@@ -126,6 +126,7 @@ namespace VKiPT.Utilities
         {
             try
             {
+                if (!ExperimentalMode.Enabled || !AutoInsulation.Enabled) return;
                 var doc = data.GetDocument();
                 var rules = AutoInsRules.Load(doc);
                 if (rules.Rules.Count == 0) return;
@@ -166,7 +167,7 @@ namespace VKiPT.Utilities
 
         public static void Startup(UIApplication app)
         {
-            if (Enabled) try { Register(app); } catch (Exception ex) { CrashLog.Write(ex, "автоизоляция: регистрация"); }
+            if (ExperimentalMode.Enabled && Enabled) try { Register(app); } catch (Exception ex) { CrashLog.Write(ex, "автоизоляция: регистрация"); }
         }
 
         static UpdaterId Id(UIApplication app) => new UpdaterId(app.ActiveAddInId, UpdaterGuid);
@@ -174,6 +175,7 @@ namespace VKiPT.Utilities
         /// <summary>Зарегистрировать обработчик (прежний — после обновления ядра — снимается).</summary>
         public static void Register(UIApplication app)
         {
+            if(!ExperimentalMode.Enabled) return;
             var id = Id(app);
             try { if (UpdaterRegistry.IsUpdaterRegistered(id)) UpdaterRegistry.UnregisterUpdater(id); } catch { }
             UpdaterRegistry.RegisterUpdater(new AutoInsulationUpdater(id), true);     // true — необязательный

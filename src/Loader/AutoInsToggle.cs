@@ -18,7 +18,7 @@ namespace VKiPT.Utilities.Loader
         {
             bool on = false;
             try { on = File.Exists(IniPath) && File.ReadAllText(IniPath).Trim() == "1"; } catch { }
-            Set(on);
+            Set(on && App.ExperimentalReady);
             AppDomain.CurrentDomain.SetData(Key, (Action<bool>)Set);
         }
 
@@ -43,7 +43,7 @@ namespace VKiPT.Utilities.Loader
         {
             bool on = false;
             try { on = File.Exists(IniPath) && File.ReadAllText(IniPath).Trim() == "1"; } catch { }
-            Set(on);
+            Set(on && App.ExperimentalReady);
         }
     }
 }

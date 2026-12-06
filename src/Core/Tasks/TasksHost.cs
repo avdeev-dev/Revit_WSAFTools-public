@@ -134,12 +134,20 @@ namespace VKiPT.Utilities
         public static void Show(UIApplication app) => TkApp.Ensure(app).ShowFromCommand(app);
 
         /// <summary>При старте Revit (событие простоя): запустить напоминания без окна, если это включено в настройках.</summary>
+        public static void StopExperimental(UIApplication app)
+        {
+            AutoInsulation.Unregister(app);
+            AutoInsulation.Enabled=false;
+            AutoInsulation.UpdateButton();
+            MultiBuild.Stop(app);
+        }
+
         public static void StartBackground(UIApplication app)
         {
             CrashLog.Install();
             UpdateAudit.Write("Запуск ядра " + VersionInfo.Version + "; Revit " + app.Application.VersionNumber);                                  // страховка от исключений интерфейса — с самого старта
             try { if (Permissions.Allowed("VisPane")) VisApp.Ensure(app); } catch (Exception ex) { CrashLog.Write(ex, "видимость: запуск"); }
-            try { if (Permissions.Allowed("AutoInsulation")) AutoInsulation.Startup(app); } catch (Exception ex) { CrashLog.Write(ex, "автоизоляция: запуск"); }
+            try { if (Permissions.Allowed("AutoInsulation") && ExperimentalMode.Enabled) AutoInsulation.Startup(app); else { AutoInsulation.Enabled=false; AutoInsulation.UpdateButton(); } } catch (Exception ex) { CrashLog.Write(ex, "автоизоляция: запуск"); }
             try { if (Permissions.Allowed("PipeAlignQuick")) PipeAlignQuick.Startup(app); } catch (Exception ex) { CrashLog.Write(ex, "выравнивание: запуск"); }
             try { ViewExportRibbon.Update(app); } catch (Exception ex) { CrashLog.Write(ex, "экспорт: список папок"); }
             try { SectionReturnService.UpdateRibbon(app); } catch (Exception ex) { CrashLog.Write(ex, "вернуть разрез: подписи"); }

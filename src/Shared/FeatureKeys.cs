@@ -39,8 +39,6 @@ namespace VKiPT.Utilities.Shared
             ["LowHeight"] = "Занижение высот",
             ["AbCeiling"] = "Потолки и запотолочное",
             ["VisPane"] = "Фильтры и видимость",
-            ["Highlight"] = "Подсветка",
-            ["HighlightRepeat"] = "Повторить подсветку",
             ["Section"] = "Построить разрез",
             ["SectionReturnSettings"] = "Настройки разрезов",
             ["LinkSettings"] = "Связанные файлы",

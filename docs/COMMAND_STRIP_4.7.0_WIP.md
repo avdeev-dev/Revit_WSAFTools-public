@@ -14,3 +14,10 @@ Base: 4.6.3, `1fecd6e7b01ff270fd04fc797ca8f091fe36be9d`. This is a source-only d
 - Verify temporary properties on a view with assigned template, native control synchronization, view switching, repeated clicks, unavailable/read-only views and restoration of original settings.
 - Verify hot update gate while either strip is live and restart behavior. No Revit runtime test has been performed for this checkpoint.
 - Remaining 4.7.0 work: main ribbon Test/WFAS, remove highlighting, audit and restyle all dialogs and title bars, remove unused DockablePane implementation and registrations after dependency review.
+
+## Multiribbon and pane retirement checkpoint
+
+- Native ComboBox in first management panel; separate test panels, stable command IDs, shared hidden-item settings and mode-filtered quick-access controls. Working mode is default per session. Experimental commands are guarded at the loader; auto-insulation and multi-build updater callbacks are disabled in working mode, with teardown scheduled in Idling on leaving Test. Existing release channels remain untouched.
+- Native DockablePane registration and task/visibility factory paths are removed for every target year; existing update gate remains pinned to the live Command Strip session. Unknown embedded layouts continue to use owned floating strips.
+- Removed Highlight feature from ribbon, catalog and proxy; no changes to user-created filters or overrides.
+- Common WinForms styles and caption refresh improved. This is not a completed WPF migration or visual acceptance. Legacy title-bar coloring depends on Windows DWM support.

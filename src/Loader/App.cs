@@ -21,27 +21,41 @@ namespace VKiPT.Utilities.Loader
             try { app.CreateRibbonTab(TabName); } catch { /* вкладка уже есть */ }
             string asm = Assembly.GetExecutingAssembly().Location;
 
-            bool commandStrip = app.ControlledApplication.VersionNumber == "2024";
+            const bool commandStrip = true;
+            AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.TestMode", false);
             Dark = IsDarkTheme();
             try { app.SelectionChanged += (s, e) => ModifyTabButton.OnSelection(e); } catch { /* Revit без события выделения */ }
             try { app.ThemeChanged += (s, e) => OnThemeChanged(app); } catch { /* Revit без событий темы — значки светлые */ }
 
-            // Лента собрана в 7 блоков (было 19): частые команды — крупно, остальные — компактными столбиками и списками.
-            // Имена кнопок (VKiPT_…) прежние — на них завязаны подсказки, быстрые кнопки, «Мои задачи», меню правой кнопки.
-
-            // ===== Вид: видимость, подсветка, разрезы (построить и вернуть), связи
-            RibbonPanel vw = app.CreateRibbonPanel(TabName, "Вид");
-            if (!commandStrip) vw.AddItem(Button("VKiPT_VisPane", "Фильтры и\nвидимость", asm, typeof(VisPaneCommand), "vispane",
-                    "Панель: связи (рабочие наборы и видимость на виде), категории элементов и аннотаций, фильтры вида — включённое подсвечено, " + "щелчок включает/выключает. «Полупрозрачность» — временный вид: связи полупрозрачные, сети — цветом своей системы."));
-            var hlSplit = vw.AddItem(new SplitButtonData("VKiPT_HighlightSplit", "Подсветка")) as SplitButton;
-            if (hlSplit != null)
+            // The management panel is always visible and created first.
+            var st = app.CreateRibbonPanel(TabName, SettingsPanel);
+            var menuData = new PulldownButtonData("VKiPT_Management", "Настройки")
             {
-                hlSplit.IsSynchronizedWithCurrentItem = false;
-                hlSplit.AddPushButton(Button("VKiPT_Highlight", "Подсветка", asm, typeof(HighlightCommand), "highlight",
-                    "Цвет, штриховка и прозрачность для элементов по категории, семейству, типу или параметру: " + "фильтром вида (имя по маске), переопределением категории или элементов. На любых видах."));
-                hlSplit.AddPushButton(Button("VKiPT_HighlightRepeat", "Повторить подсветку", asm, typeof(HighlightRepeatCommand), "repeat",
-                    "Применить последнее действие из истории подсветки к активному виду."));
+                ToolTip = "Настройки ленты, панели быстрого доступа и диагностика.",
+                Image = Icon("settings16.png"), LargeImage = Icon("settings32.png")
+            };
+            IconOf["VKiPT_Management"] = "settings";
+            var management = st.AddStackedItems(
+                new ComboBoxData("VKiPT_RibbonMode"),
+                Button("VKiPT_UpdateCheck", "Обновить", asm, typeof(UpdateCheckCommand), "update",
+                    "Проверить опубликованную версию для установленного канала и года Revit."),
+                menuData);
+            var mode = (ComboBox)management[0];
+            var workMode = mode.AddItem(new ComboBoxMemberData("VKiPT_WorkMode", "ВКиПТ"));
+            var testMode = mode.AddItem(new ComboBoxMemberData("VKiPT_TestMode", "Тест"));
+            mode.Current = workMode;
+            mode.ToolTip = "ВКиПТ — рабочие инструменты. Тест — инструменты на приёмке.";
+            var managementMenu = (PulldownButton)management[2];
+            managementMenu.AddPushButton(Button("VKiPT_RibbonSettings", "Настройка ленты", asm, typeof(RibbonSettingsCommand), "ribbon", "Выбор видимых блоков и функций."));
+            managementMenu.AddPushButton(Button("VKiPT_QatSettings", "Панель быстрого доступа", asm, typeof(QatSettingsCommand), "qat", "Выбор функций для панели быстрого доступа."));
+            managementMenu.AddPushButton(Button("VKiPT_LogSend", "Диагностика", asm, typeof(LogSendCommand), "logs", "Создать локальный отчёт."));
+            if (!Update2Boundary.Active)
+            {
+                managementMenu.AddPushButton(Button("VKiPT_About", "О версии", asm, typeof(AboutCommand), "about", "Активное ядро и сеансовые службы."));
+                managementMenu.AddPushButton(Button("VKiPT_Rollback", "Откат версии", asm, typeof(RollbackCommand), "rollback", "Восстановить проверенную резервную копию."));
             }
+
+            RibbonPanel vw = app.CreateRibbonPanel(TabName, "Вид");
             var secMenu = vw.AddItem(new PulldownButtonData("VKiPT_SectionMenu", "Разрезы")
             {
                 ToolTip = "Построить разрез по двум точкам; вернуть заданный разрез в точку щелчка на плане (четыре настраиваемые кнопки).",
@@ -61,18 +75,20 @@ namespace VKiPT.Utilities.Loader
                 secMenu.AddPushButton(Button("VKiPT_SecBackSettings", "Настройки разрезов…", asm, typeof(SectionReturnSettingsCommand), "settings",
                     "Для каждой из четырёх кнопок — подпись и разрез, который она возвращает в точку щелчка."));
             }
-            vw.AddItem(Button("VKiPT_Links", "Связанные\nфайлы", asm, typeof(LinkSettingsCommand), "links",
+            RibbonPanel links = app.CreateRibbonPanel(TabName, "Связанные файлы");
+            links.AddItem(Button("VKiPT_Links", "Связанные\nфайлы", asm, typeof(LinkSettingsCommand), "links",
                     "Связи по разделам (АР, КР, ОВ…): скрыть/показать, полутона, режим отображения, " + "категории (оси, уровни, облака, марки) на активном или выбранных видах; рабочие наборы связей."));
 
             // ===== Сети: действия — столбик; изоляция, параметры, настройки — столбик; переключатели — столбик
             RibbonPanel net = app.CreateRibbonPanel(TabName, "Сети");
-            net.AddItem(Button("VKiPT_NetworkAnalysis", "Анализ\nсетей", asm, typeof(NetworkAnalysisCommand), "network",
+            RibbonPanel testNet = app.CreateRibbonPanel(TabName, "Сети — тест");
+            testNet.AddItem(Button("VKiPT_NetworkAnalysis", "Анализ\nсетей", asm, typeof(NetworkAnalysisCommand), "network",
                 "Граф физических соединений труб, фитингов и арматуры. Открытые концы и группы. Без изменения модели."));
             var paSplit = new SplitButtonData("VKiPT_PipeAlignSplit", "Выровнять по связи");
             IconOf["VKiPT_PipeAlignSplit"] = "align";
+            testNet.AddItem(Button("VKiPT_Risers", "Нумерация стояков", asm, typeof(RiserNumberingCommand), "risers",
+                    "Нумерация стояков по системам: весь стояк по высоте, ответвления (к1-2.1, к1-2.2), " + "подъёмы/опуски, перезапись или дополнение текущей нумерации."));
             net.AddStackedItems(
-                Button("VKiPT_Risers", "Нумерация стояков", asm, typeof(RiserNumberingCommand), "risers",
-                    "Нумерация стояков по системам: весь стояк по высоте, ответвления (к1-2.1, к1-2.2), " + "подъёмы/опуски, перезапись или дополнение текущей нумерации."),
                 paSplit,
                 Button("VKiPT_CopyInsert", "Копировать с врезкой", asm, typeof(CopyInsertCommand), "copyinsert",
                     "Копирование узла (тройник с заглушкой, арматура…) с врезкой в трубу по свободным соосным коннекторам: " + "в указанные места или по стояку на уровнях; тип системы и параметры — как у трубы."));
@@ -99,13 +115,12 @@ namespace VKiPT.Utilities.Loader
                 LargeImage = Icon("settings32.png"), Image = Icon("settings16.png")
             };
             IconOf["VKiPT_NetSettings"] = "settings";
-            var netItems = net.AddStackedItems(
+            net.AddStackedItems(
                 Button("VKiPT_Insulation", "Изоляция труб", asm, typeof(InsulationCommand), "insulation",
                     "Добавление, замена и удаление изоляции трубопроводов, соединительных деталей и арматуры " + "по системам («Сокращение для системы») и размерам."),
                 Button("VKiPT_FamilyParams", "Заполнить параметры", asm, typeof(FamilyParamCommand), "params",
-                    "Заполнение параметров экземпляров и типов по категориям (и по семействам, типам, системам), " + "в том числе во вложенных общих семействах. Список ошибок — с причинами."),
-                netSet);
-            if (netItems != null && netItems.Count > 2 && netItems[2] is PulldownButton nsPd)
+                    "Заполнение параметров экземпляров и типов по категориям (и по семействам, типам, системам), " + "в том числе во вложенных общих семействах. Список ошибок — с причинами."));
+            if (testNet.AddItem(netSet) is PulldownButton nsPd)
             {
                 nsPd.AddPushButton(Button("VKiPT_AutoInsulation", "Настройки автоизоляции…", asm, typeof(AutoInsulationCommand), "settings",
                     "Заранее задать для типов и диаметров труб тип и толщину изоляции — новые трубы (и по желанию фитинги и арматура) " +
@@ -114,19 +129,18 @@ namespace VKiPT.Utilities.Loader
                     "Отметка достраиваемых труб (как у нового участка или с сохранением разницы), подключение к прежним трубам, радиус поиска."));
             }
             // переключатели (значок и подпись показывают «вкл/выкл»)
-            var toggles = net.AddStackedItems(
+            var toggles = testNet.AddStackedItems(
                 new PushButtonData("VKiPT_AutoInsToggle", "Автоизоляция", asm, typeof(AutoInsulationToggleCommand).FullName),
-                new PushButtonData("VKiPT_InheritElevation", "Наследовать отметку", asm, typeof(InheritElevationCommand).FullName),
                 new PushButtonData("VKiPT_MultiBuild", "Мультипостроение", asm, typeof(MultiBuildToggleCommand).FullName));
-            AutoInsToggle.Button = toggles != null && toggles.Count > 0 ? toggles[0] as PushButton : null;
+            AutoInsToggle.Button = toggles[0] as PushButton;
             AutoInsToggle.Init();
-            InheritElevation.Button = toggles != null && toggles.Count > 1 ? toggles[1] as PushButton : null;
+            MultiToggle.Button = toggles[1] as PushButton;
+            MultiToggle.Init();
+            InheritElevation.Button = net.AddItem(new PushButtonData("VKiPT_InheritElevation", "Наследовать отметку", asm, typeof(InheritElevationCommand).FullName)) as PushButton;
             RegisterButton("VKiPT_InheritElevation", typeof(InheritElevationCommand));
             RegisterButton("VKiPT_AutoInsToggle", typeof(AutoInsulationToggleCommand));
             RegisterButton("VKiPT_MultiBuild", typeof(MultiBuildToggleCommand));
             if (CanUse("InheritElevation")) InheritElevation.Init();
-            MultiToggle.Button = toggles != null && toggles.Count > 2 ? toggles[2] as PushButton : null;
-            MultiToggle.Init();
             net.AddItem(Button("VKiPT_OffsetCopy", "Копировать\nсо смещением", asm, typeof(OffsetCopyCommand), "offsetcopy",
                 "Параллельная копия выделенной трассы труб (с поворотами и отводами): задайте смещение от оси и систему копий, затем щёлкните " +
                 "с нужной стороны трассы. Углы и тройники пересчитываются — расстояние до исходной трассы одинаково на всех участках."));
@@ -269,54 +283,20 @@ namespace VKiPT.Utilities.Loader
             });
 
 
-            // --- Блок 14: Задачи (окно внутри Revit)
-            RibbonPanel tk = app.CreateRibbonPanel(TabName, commandStrip?"Мультилента":"Задачи");
-            if(commandStrip)
+            RibbonPanel tk = app.CreateRibbonPanel(TabName, "Мультилента");
+            var stripMenu = tk.AddItem(new PulldownButtonData("VKiPT_MultiStrip","Мультилента")
             {
-                var multi=tk.AddItem(new PulldownButtonData("VKiPT_MultiStrip","Мультилента")
-                {
-                    ToolTip="Независимое включение и выключение лент задач и видимости; общие настройки.",
-                    LargeImage=Icon("tasks32.png"),Image=Icon("tasks16.png")
-                }) as PulldownButton;
-                IconOf["VKiPT_MultiStrip"]="tasks";
-                if(multi!=null)
-                {
-                    multi.AddPushButton(Button("VKiPT_Tasks","Лента задач",asm,typeof(TasksCommand),"tasks","Включить / выключить ленту задач."));
-                    multi.AddPushButton(Button("VKiPT_VisPane","Лента видимости",asm,typeof(VisPaneCommand),"vispane","Включить / выключить ленту видимости."));
-                    multi.AddPushButton(Button("VKiPT_MultiStripSettings","Настройки мультиленты",asm,typeof(MultiStripSettingsCommand),"settings","Размер, положение, режим списков и видимые кнопки обеих лент."));
-                }
-            }
-            else
-            {
-            tk.AddItem(Button("VKiPT_Tasks", "Задачи", asm, typeof(TasksCommand), "tasks",
-                "Личные и общие задачи бюро со сроками, временем, напоминаниями и привязкой к видам, листам и элементам модели. " +
-                "Закрепляемая панель Revit (к краю области видов или вкладкой рядом со «Свойствами»); задачи хранятся в файлах, модель не меняется."));
-            // «Мои задачи»: в подписи — число открытых и просроченных, при наведении — сводка, в списке — до 10 ближайших задач
-            var myTasks = tk.AddItem(new PulldownButtonData("VKiPT_MyTasks", "Мои задачи\n…")
-            {
-                ToolTip = "Ваши открытые задачи появятся здесь после запуска службы задач (несколько секунд после старта Revit).",
-                LargeImage = Icon("tasks32.png"), Image = Icon("tasks16.png")
+                ToolTip="Независимое включение и выключение лент задач и видимости; общие настройки.",
+                LargeImage=Icon("tasks32.png"),Image=Icon("tasks16.png")
             }) as PulldownButton;
-            if (myTasks != null)
+            IconOf["VKiPT_MultiStrip"]="tasks";
+            if(stripMenu!=null)
             {
-                var slotTypes = new[] { typeof(TaskSlot1Command), typeof(TaskSlot2Command), typeof(TaskSlot3Command), typeof(TaskSlot4Command), typeof(TaskSlot5Command),
-                                        typeof(TaskSlot6Command), typeof(TaskSlot7Command), typeof(TaskSlot8Command), typeof(TaskSlot9Command), typeof(TaskSlot10Command) };
-                for (int i = 0; i < slotTypes.Length; i++)
-                {
-                    RegisterButton("VKiPT_TaskSlot" + (i + 1), slotTypes[i]);
-                    var b = myTasks.AddPushButton(new PushButtonData("VKiPT_TaskSlot" + (i + 1), i == 0 ? "Загрузка…" : "—", asm, slotTypes[i].FullName));
-                    if (b != null && i > 0) b.Enabled = false;
-                }
+                stripMenu.AddPushButton(Button("VKiPT_Tasks","Лента задач",asm,typeof(TasksCommand),"tasks","Включить / выключить ленту задач."));
+                stripMenu.AddPushButton(Button("VKiPT_VisPane","Лента видимости",asm,typeof(VisPaneCommand),"vispane","Включить / выключить ленту видимости."));
+                stripMenu.AddPushButton(Button("VKiPT_MultiStripSettings","Настройки мультиленты",asm,typeof(MultiStripSettingsCommand),"settings","Размер, положение, режим списков и видимые кнопки обеих лент."));
             }
-            }
-            // 2024: Command Strip replaces registration of the two problematic native panes.
-            // Other Revit years retain the previous behavior pending live acceptance.
             AppDomain.CurrentDomain.SetData("VKiPT.CommandStrip.Enabled",commandStrip);
-            if (!commandStrip)
-            {
-                if (CanUse("Tasks")) TasksPane.Register(app);
-                if (CanUse("VisPane")) TasksPane.RegisterVisibility(app);
-            }
             _tasksApp = app;
             app.Idling += StartTasksOnce;
             if(!Update2Boundary.Active) app.Idling += HotUpdateQueue.OnIdle;
@@ -326,22 +306,16 @@ namespace VKiPT.Utilities.Loader
             app.ControlledApplication.DocumentChanged += PipeGapPreview.DocumentChanged;
 
 
-            // ===== Настройки: не скрывается (иначе можно спрятать и саму настройку ленты)
-            RibbonPanel st = app.CreateRibbonPanel(TabName, SettingsPanel);
-            st.AddItem(Button("VKiPT_RibbonSettings", "Настройка ленты", asm, typeof(RibbonSettingsCommand), "ribbon",
-                    "Выбор видимых блоков ленты."));
-            st.AddItem(Button("VKiPT_QatSettings", "Панель быстрого доступа", asm, typeof(QatSettingsCommand), "qat",
-                    "Выбор функций для панели быстрого доступа."));
-            if (!Update2Boundary.Active) st.AddItem(Button("VKiPT_About", "О версии", asm, typeof(AboutCommand), "about",
-                    "Активное ядро и сеансовые службы."));
-            // Simple public update command. Administrative access editor is retired.
-            st.AddItem(Button("VKiPT_UpdateCheck", "Обновить", asm, typeof(UpdateCheckCommand), "update",
-                "Проверить опубликованную версию для установленного канала и года Revit."));
-            if (!Update2Boundary.Active) st.AddItem(Button("VKiPT_Rollback", "Откат версии", asm, typeof(RollbackCommand), "rollback",
-                "Восстановить проверенную резервную копию."));
-            st.AddItem(Button("VKiPT_LogSend", "Диагностика", asm, typeof(LogSendCommand), "logs",
-                "Создать локальный отчёт без автоматической отправки."));
-
+            mode.CurrentChanged += (s,e) =>
+            {
+                bool test = mode.Current != null && mode.Current.Name == testMode.Name;
+                if (TestMode && !test) _stopExperimental = true;
+                AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.TestMode", test);
+                ApplyHiddenPanels(app);
+                QatFunctions.RefreshMode();
+            };
+            AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.Refresh", (Action)(() => ApplyHiddenPanels(app)));
+            app.Idling += StopExperimentalOnIdle;
             ApplyHiddenPanels(app);
             AppDomain.CurrentDomain.SetData("VKiPT.ButtonAllowed", (Func<string, bool>)ButtonAllowed);
             RecordTips(app);
@@ -357,7 +331,9 @@ namespace VKiPT.Utilities.Loader
                 AppDomain.CurrentDomain.SetData("VKiPT.CommandStrip.Session",null);
                 AppDomain.CurrentDomain.SetData("VKiPT.CommandStrip.Enabled",null);
             }
-            TasksPane.Shutdown();
+            app.Idling -= StopExperimentalOnIdle;
+            AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.Refresh", null);
+            AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.TestMode", false);
             app.Idling -= StartTasksOnce;
             app.Idling -= HotUpdateQueue.OnIdle;
             app.Idling -= Update2Boundary.OnIdle;
@@ -382,7 +358,9 @@ namespace VKiPT.Utilities.Loader
         /// <summary>Описание блоков — показывается в расширенной подсказке каждой кнопки блока (если подсказки включены).</summary>
         static readonly System.Collections.Generic.Dictionary<string, string> BlockInfo = new System.Collections.Generic.Dictionary<string, string>
         {
-            ["Вид"] = "Работа с видом: панель «Фильтры и видимость», подсветка элементов, разрезы (построить по двум точкам и вернуть в точку щелчка), связанные файлы.",
+            ["Вид"] = "Работа с видом: разрезы (построить по двум точкам и вернуть в точку щелчка).",
+            ["Связанные файлы"] = "Настройки связанных файлов.",
+            ["Сети — тест"] = "Экспериментальные инструменты: анализ сетей, нумерация стояков, автоизоляция и мультипостроение.",
             ["Сети"] = "Работа с сетями: нумерация стояков, выравнивание по связям, копирование узлов с врезкой, изоляция труб, заполнение параметров, «Наследовать отметку».",
             ["Экспорт вида"] = "Выгрузка активного вида (или выделенных в диспетчере проекта видов) в PDF и DWG без размещения на листе; " +
                               "перед выгрузкой — окно выбора папки назначения.",
@@ -488,40 +466,58 @@ namespace VKiPT.Utilities.Loader
         }
 #endif
 
-        /// <summary>Скрыть блоки, отключённые в «Настройке ленты» (файл пишет ядро: ribbon_hidden.txt — по имени блока в строке).</summary>
-        static void ApplyHiddenPanels(UIControlledApplication app)
+        internal static bool TestMode => AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.TestMode") is bool test && test;
+        static bool _stopExperimental;
+        static readonly HashSet<string> TestPanels = new HashSet<string>(StringComparer.Ordinal)
+        { "Связанные файлы", "Сети — тест", "Расстановка отверстий", "Оформление", "Рыба для схем" };
+        static readonly HashSet<string> TestFeatures = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "LinkSettings","NetworkAnalysis","RiserNumbering","AutoInsulation","MultiBuild","MultiBuildSettings",
+            "Opening","OpeningCheck","BoxCorrect","BoxCorrectSettings","DocumentationAudit","AutoTag","AutoDim",
+            "SystemLegend","TagAlignStack","TagAlignRow","TagAlignTogether","TagAlignUpdate","TagAlignSettings",
+            "ViewsToSheet","RenameViews","Fish"
+        };
+        internal static bool IsTestFeature(string target) => TestFeatures.Contains(FeatureKeys.Normalize(target));
+        internal static bool ModeAllows(string id) => !ButtonTargets.TryGetValue(id, out var target) || !IsTestFeature(target) || TestMode;
+        static void StopExperimentalOnIdle(object sender, Autodesk.Revit.UI.Events.IdlingEventArgs e)
+        {
+            if (!_stopExperimental || !(sender is UIApplication ui)) return;
+            try
+            {
+                var core = CoreLoader.Get();
+                var method = core.GetType("VKiPT.Utilities.TasksHost", true).GetMethod("StopExperimental");
+                if(method==null) throw new InvalidOperationException("Experimental stop contract is absent.");
+                method.Invoke(null, new object[]{ui});
+                _stopExperimental=false;
+            }
+            catch(Exception ex){System.Diagnostics.Trace.WriteLine("VKiPT experimental stop: "+ex);}
+        }
+        internal static bool ExperimentalReady => TestMode && !_stopExperimental;
+        static HashSet<string> Hidden(string file)
         {
             try
             {
-                string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "ribbon_hidden.txt");
-                if (File.Exists(path))
-                {
-                    var hidden = new System.Collections.Generic.HashSet<string>(File.ReadAllLines(path, System.Text.Encoding.UTF8));
-                    foreach (var p in app.GetRibbonPanels(TabName))
-                        if (p.Name != SettingsPanel && hidden.Contains(p.Name)) p.Visible = false;
-                }
+                string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"VKiPT_Utilities",file);
+                return new HashSet<string>(File.Exists(path)?File.ReadAllLines(path,System.Text.Encoding.UTF8):new string[0],StringComparer.Ordinal);
             }
-            catch { }
-            // отдельные функции (ribbon_hidden_items.txt — по имени кнопки в строке), в том числе внутри списков
-            try
+            catch{return new HashSet<string>(StringComparer.Ordinal);}
+        }
+        // Mode is independent of the user's saved per-panel/per-command selections.
+        static void ApplyHiddenPanels(UIControlledApplication app)
+        {
+            var hidden=Hidden("ribbon_hidden.txt");
+            var items=Hidden("ribbon_hidden_items.txt");
+            foreach(var p in app.GetRibbonPanels(TabName))
             {
-                string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "ribbon_hidden_items.txt");
-                if (!File.Exists(path)) return;
-                var hidden = new System.Collections.Generic.HashSet<string>(File.ReadAllLines(path, System.Text.Encoding.UTF8));
-                if (hidden.Count == 0) return;
-                foreach (var p in app.GetRibbonPanels(TabName))
+                if(p.Name==SettingsPanel)continue;
+                try{p.Visible=TestPanels.Contains(p.Name)==TestMode&&!hidden.Contains(p.Name);}catch{}
+                foreach(var it in p.GetItems())
                 {
-                    if (p.Name == SettingsPanel) continue;
-                    foreach (var it in p.GetItems())
-                    {
-                        if (hidden.Contains(it.Name)) try { it.Visible = false; } catch { }
-                        if (it is PulldownButton pd)
-                            foreach (var c in pd.GetItems())
-                                if (hidden.Contains(c.Name)) try { c.Visible = false; } catch { }
-                    }
+                    try{it.Visible=!items.Contains(it.Name);}catch{}
+                    if(it is PulldownButton pd)
+                        foreach(var c in pd.GetItems())try{c.Visible=!items.Contains(c.Name);}catch{}
                 }
             }
-            catch { }
         }
 
         /// <summary>Названия быстрых кнопок «Фильтров видов» (файл пишет ядро; при сохранении ядро переименовывает кнопки сразу).</summary>
@@ -568,7 +564,7 @@ namespace VKiPT.Utilities.Loader
         }
 
         internal static bool CanUse(string target) => true;
-        internal static bool ButtonAllowed(string id) => id!="VKiPT_Check"&&id!="VKiPT_Clear"&&id!="VKiPT_CheckSplit"&&id!="VKiPT_LowHeight"&&id!="VKiPT_AboveCeiling"&&(!Update2Boundary.Active||(id!="VKiPT_About"&&id!="VKiPT_Rollback"));
+        internal static bool ButtonAllowed(string id) => id!=null&&!id.StartsWith("VKiPT_Highlight",StringComparison.OrdinalIgnoreCase)&&id!="VKiPT_RibbonMode"&&id!="VKiPT_Check"&&id!="VKiPT_Clear"&&id!="VKiPT_CheckSplit"&&id!="VKiPT_LowHeight"&&id!="VKiPT_AboveCeiling"&&(!Update2Boundary.Active||(id!="VKiPT_About"&&id!="VKiPT_Rollback"));
 
         // ------------------------------------------------------------ значки под тему Revit (светлая / тёмная)
 
@@ -663,6 +659,7 @@ namespace VKiPT.Utilities.Loader
             if(TargetType=="VKiPT.Utilities.ClearHeightCommand"||TargetType=="VKiPT.Utilities.LowHeightCommand"||TargetType=="VKiPT.Utilities.AbCeilingCommand"){
                 TaskDialog.Show(App.TabName,"Проверки высот и запотолочного пространства перенесены в PBCord.");return Result.Cancelled;
             }
+            if(App.IsTestFeature(TargetType)&&!App.ExperimentalReady){TaskDialog.Show(App.TabName,"Инструмент доступен только в режиме «Тест». Дождитесь завершения переключения режима.");return Result.Cancelled;}
             if(Update2Boundary.Intercept(TargetType,out var updateResult))return updateResult;
             PipeGapPreview.Invalidate();
             using(HotUpdateQueue.EnterCommand())return ExecuteCore(data,ref message,elements);
@@ -720,18 +717,6 @@ namespace VKiPT.Utilities.Loader
     public class RiserNumberingCommand : ProxyCommand
     {
         protected override string TargetType => "VKiPT.Utilities.RiserNumberingCommand";
-    }
-
-    [Transaction(TransactionMode.Manual)]
-    public class HighlightCommand : ProxyCommand
-    {
-        protected override string TargetType => "VKiPT.Utilities.HighlightCommand";
-    }
-
-    [Transaction(TransactionMode.Manual)]
-    public class HighlightRepeatCommand : ProxyCommand
-    {
-        protected override string TargetType => "VKiPT.Utilities.HighlightRepeatCommand";
     }
 
     [Transaction(TransactionMode.Manual)]
@@ -927,11 +912,11 @@ namespace VKiPT.Utilities.Loader
             var a = new CommandMenuItem("ВКиПТ: разместить на новом листе…", typeof(ViewsToSheetCommand).FullName, asm);
             a.SetAvailabilityClassName(typeof(ViewsSelectedAvailability).FullName);
             a.SetToolTip("Разместить выделенные виды на новом листе (рамка, формат, параметры листа)");
-            if (App.CanUse("ViewsToSheet")) menu.AddItem(a);
+            if (App.TestMode && App.CanUse("ViewsToSheet")) menu.AddItem(a);
             var b = new CommandMenuItem("ВКиПТ: переименовать по маске…", typeof(RenameViewsCommand).FullName, asm);
             b.SetAvailabilityClassName(typeof(ViewsSelectedAvailability).FullName);
             b.SetToolTip("Пакетное переименование выделенных видов по маске");
-            if (App.CanUse("RenameViews")) menu.AddItem(b);
+            if (App.TestMode && App.CanUse("RenameViews")) menu.AddItem(b);
         }
     }
 #endif
@@ -1119,7 +1104,7 @@ namespace VKiPT.Utilities.Loader
                     $"Ядро сеансовых служб: {CoreLoader.SessionVersion}\n" +
                     $"Файл ядра: {CoreLoader.CorePath}\n" +
                     HotUpdateQueue.Notice + "\n\n" +
-                    "Блоки: «Проверка высоты в чистоте», «Изоляция систем», «Нумерация стояков», «Подсветка элементов», «Заполнение параметров семейств», «Настройки связанных файлов», «Выравнивание труб по связям», «Условные обозначения систем», «Построение разреза», «Отображение занижения высот», «Потолки и запотолочное пространство», «Копировать с присоединением», «Фильтры видов», «Наследовать отметку», «Задачи», «Листы и виды», «Автомаркировка».\n" +
+                    "Блоки: «Проверка высоты в чистоте», «Изоляция систем», «Нумерация стояков», «Заполнение параметров семейств», «Настройки связанных файлов», «Выравнивание труб по связям», «Условные обозначения систем», «Построение разреза», «Отображение занижения высот», «Потолки и запотолочное пространство», «Копировать с присоединением», «Фильтры видов», «Наследовать отметку», «Задачи», «Листы и виды», «Автомаркировка».\n" +
                     "Совместимые команды обновляются и откатываются без перезапуска. Загрузчик и сеансовые службы требуют полной установки.\n" +
                     CoreLoader.Notice + "\n" +
                     $"Пользователь Windows: {Environment.UserDomainName}\\{Environment.UserName}",

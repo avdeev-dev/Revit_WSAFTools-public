@@ -70,7 +70,7 @@ namespace VKiPT.Utilities
         {
             try
             {
-                if (!MultiBuild.Active) return;
+                if (!ExperimentalMode.Enabled || !MultiBuild.Active) return;
                 var doc = data.GetDocument();
                 foreach (var id in data.GetAddedElementIds())
                     try { if (doc.GetElement(id) is Pipe p) MultiBuild.OnPipeAdded(doc, p); }
@@ -107,6 +107,7 @@ namespace VKiPT.Utilities
         /// <summary>Включить: пучок — параллельные в плане невертикальные трубы (не меньше двух).</summary>
         public static string Start(UIApplication app, Document doc, IEnumerable<ElementId> ids)
         {
+            if(!ExperimentalMode.Enabled)return "Переключите ленту в режим «Тест».";
             var pipes = ids.Select(doc.GetElement).OfType<Pipe>().Where(p => LineOf(p) != null && Flat(LineOf(p).Direction).GetLength() > 0.05).ToList();
             if (pipes.Count < 2) return "Выберите пучок: не меньше двух горизонтальных труб.";
             var d0 = Flat(LineOf(pipes[0]).Direction).Normalize();

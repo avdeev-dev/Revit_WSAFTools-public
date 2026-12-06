@@ -89,6 +89,8 @@ namespace VKiPT.Utilities
             f.ForeColor = p.Text;
             Walk(f, f, p);
             f.HandleCreated += (s, e) => Window(f, p);
+            f.Shown += (s,e) => Window(f,p);
+            f.Activated += (s,e) => Window(f,p);
             if (f.IsHandleCreated) Window(f, p);
             if (adaptLayout) WindowLayout.Attach(f);   // растягиваемое окно по центру окна Revit
             UiFit.Attach(f);          // страховка вёрстки: не перекрывать соседей, длинный текст — с многоточием и подсказкой
@@ -122,6 +124,18 @@ namespace VKiPT.Utilities
                     g.Resize += (o, e) => g.Invalidate();
                     break;
                 case TabControl t: StyleTabs(t, p); break;
+                case TreeView tv:
+                    tv.BackColor=p.Card;tv.ForeColor=p.Text;tv.BorderStyle=BorderStyle.FixedSingle;
+                    tv.LineColor=p.Border;DarkScroll(tv,p);
+                    break;
+                case ListView lv:
+                    lv.BackColor=p.Card;lv.ForeColor=p.Text;lv.BorderStyle=BorderStyle.FixedSingle;
+                    DarkScroll(lv,p);
+                    break;
+                case Panel panel:
+                    if(panel.BackColor==SystemColors.Control||panel.BackColor==SystemColors.Window)panel.BackColor=p.Bg;
+                    panel.ForeColor=p.Text;
+                    break;
                 case DataGridView d: StyleGrid(d, p); break;
                 case Button b: StyleButton(b, f, p); break;
                 case TextBox tb:
@@ -132,6 +146,7 @@ namespace VKiPT.Utilities
                 case ComboBox cb:
                     cb.FlatStyle = FlatStyle.Flat;
                     cb.BackColor = p.Ctl; cb.ForeColor = p.Text;
+                    DarkScroll(cb,p);
                     break;
                 case NumericUpDown n:
                     n.BorderStyle = BorderStyle.FixedSingle;
@@ -304,6 +319,9 @@ namespace VKiPT.Utilities
         static void StyleTabs(TabControl t, FluentPalette p)
         {
             t.ShowToolTips = UiTips.Enabled;
+            t.BackColor=p.Bg;t.ForeColor=p.Text;
+            t.Padding=new Point(Pixels(t,12),Pixels(t,5));
+            if(t.IsHandleCreated)SetWindowTheme(t.Handle,"","");else t.HandleCreated+=(s,e)=>SetWindowTheme(t.Handle,"","");
             foreach (TabPage tp in t.TabPages)
             {
                 if (string.IsNullOrEmpty(tp.ToolTipText)) tp.ToolTipText = tp.Text;
@@ -362,10 +380,12 @@ namespace VKiPT.Utilities
                 DwmSetWindowAttribute(f.Handle, 20, ref dark, 4);                       // DWMWA_USE_IMMERSIVE_DARK_MODE
                 int round = 2;
                 DwmSetWindowAttribute(f.Handle, 33, ref round, 4);                      // DWMWA_WINDOW_CORNER_PREFERENCE = ROUND
-                int caption = ColorTranslator.ToWin32(p.Bg);
+                int caption = ColorTranslator.ToWin32(p.Card);
                 DwmSetWindowAttribute(f.Handle, 35, ref caption, 4);                    // DWMWA_CAPTION_COLOR
                 int text = ColorTranslator.ToWin32(p.Text);
-                DwmSetWindowAttribute(f.Handle, 36, ref text, 4);                       // DWMWA_TEXT_COLOR
+                DwmSetWindowAttribute(f.Handle, 36, ref text, 4);
+                int border=ColorTranslator.ToWin32(p.Border);
+                DwmSetWindowAttribute(f.Handle,34,ref border,4);                       // DWMWA_TEXT_COLOR
             }
             catch { }
         }

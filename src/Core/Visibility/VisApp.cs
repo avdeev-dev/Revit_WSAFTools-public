@@ -36,8 +36,7 @@ namespace VKiPT.Utilities
     /// </summary>
     internal sealed class VisApp : IDisposable
     {
-        const string InstanceKey = "VKiPT.VisApp", PaneHostKey = "VKiPT.VisPaneHost";
-        public static readonly Guid PaneGuid = new Guid("9A4E1C62-3D7B-4F25-8B90-5E2C7A1D4F36");
+        const string InstanceKey = "VKiPT.VisApp";
 
         public readonly TasksBridge Bridge;
         readonly UIApplication _uiapp;
@@ -91,7 +90,6 @@ namespace VKiPT.Utilities
             _onDoc = (s, e) => { _stripDirty=true; if(!CommandStripSession.Enabled)_view?.RequestRefresh(); };
             try { app.ViewActivated += _onView; } catch { }
             try { app.Application.DocumentChanged += _onDoc; } catch { }
-            AttachPane();
         }
 
         public void Dispose()
@@ -102,36 +100,6 @@ namespace VKiPT.Utilities
             try { _uiapp.Application.DocumentChanged -= _onDoc; } catch { }
             try { _view?.Detach(); } catch { }
             try { Bridge.Dispose(); } catch (Exception ex) { CrashLog.Write(ex, "видимость: освобождение ExternalEvent"); }
-            try { AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", null); AppDomain.CurrentDomain.SetData(PaneHostKey + ".RefreshView", null); AppDomain.CurrentDomain.SetData(PaneHostKey + ".Log", null); } catch { }
-        }
-
-        bool _paneRegistered, _dark;
-
-        /// <summary>Фабрика содержимого для Revit (новое содержимое при каждом перевстраивании) + заполнить уже созданную панель.</summary>
-        void AttachPane()
-        {
-            try
-            {
-                _paneRegistered = AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action;
-                _dark = FluentTheme.RevitDark();
-                if(CommandStripSession.Enabled)return;
-                AppDomain.CurrentDomain.SetData(PaneHostKey + ".Factory", (Func<System.Windows.FrameworkElement>)CreateView);
-                AppDomain.CurrentDomain.SetData(PaneHostKey + ".Log", (Action<Exception>)(ex => CrashLog.Write(ex, "видимость: PaneHost")));
-                AppDomain.CurrentDomain.SetData(PaneHostKey + ".RefreshView", (Action)(() => _view?.RequestRefresh()));
-                (AppDomain.CurrentDomain.GetData(PaneHostKey + ".ResetContent") as Action)?.Invoke();
-                (AppDomain.CurrentDomain.GetData(PaneHostKey + ".Refresh") as Action)?.Invoke();
-            }
-            catch (Exception ex) { CrashLog.Write(ex, "видимость: панель"); }
-        }
-
-        System.Windows.FrameworkElement CreateView()
-        {
-            if (_disposed) throw new ObjectDisposedException(nameof(VisApp));
-            var next = new VisPaneView(this, _dark);
-            var old = _view;
-            _view = next;
-            old?.Detach();
-            return next;
         }
 
         internal void PrepareStrip(UIApplication app)
@@ -178,18 +146,12 @@ namespace VKiPT.Utilities
             view.Detach();
             if(ReferenceEquals(_view,view))_view=null;
         }
-        public bool HasPane => _paneRegistered||CommandStripSession.Enabled;
+        public bool HasPane => CommandStripSession.Enabled;
 
         public void ShowPane(UIApplication app)
         {
             if (_disposed) return;
-            if(CommandStripSession.Enabled){CommandStripSession.Show(app,false);return;}
-            if (!(AppDomain.CurrentDomain.GetData(PaneHostKey + ".Show") is Action show))
-            {
-                TaskDialog.Show("Фильтры и видимость", "PaneHost недоступен. Требуется перезапуск Revit.");
-                return;
-            }
-            show();
+            CommandStripSession.Show(app,false);
         }
 
         /// <summary>Прочитать состояние вида и показать в панели.</summary>
