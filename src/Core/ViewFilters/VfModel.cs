@@ -50,7 +50,7 @@ namespace VKiPT.Utilities
             if (UseColor)
             {
                 var c = new Color(R, G, B);
-                var pats = HighlightService.Patterns(doc);
+                var pats = FilterGraphicsService.Patterns(doc);
                 var pat = (string.IsNullOrEmpty(Pattern) ? null : pats.FirstOrDefault(x => !x.Solid && x.Name == Pattern)) ?? pats.FirstOrDefault(x => x.Solid);
                 if (pat != null)
                 {

@@ -97,12 +97,26 @@ namespace VKiPT.Utilities
         {
             void Set()
             {
-                try { int d = Dark ? 1 : 0; DwmSetWindowAttribute(f.Handle, 20, ref d, 4); } catch { }   // DWMWA_USE_IMMERSIVE_DARK_MODE
+                try
+                {
+                    if (!f.IsHandleCreated || f.IsDisposed) return;
+                    int d = Dark ? 1 : 0;
+                    DwmSetWindowAttribute(f.Handle, 20, ref d, 4);
+                    int caption = ColorTranslator.ToWin32(Card);
+                    int text = ColorTranslator.ToWin32(Text);
+                    int border = ColorTranslator.ToWin32(Border);
+                    DwmSetWindowAttribute(f.Handle, 35, ref caption, 4);
+                    DwmSetWindowAttribute(f.Handle, 36, ref text, 4);
+                    DwmSetWindowAttribute(f.Handle, 34, ref border, 4);
+                }
+                catch { } // Older Windows versions may not support caption colors.
             }
             if (!CaptionHook.TryGetValue(f, out _))
             {
                 CaptionHook.Add(f, new object());
                 f.HandleCreated += (s, e) => Set();
+                f.Shown += (s, e) => Set();
+                f.Activated += (s, e) => Set();
             }
             if (f.IsHandleCreated) Set();
         }

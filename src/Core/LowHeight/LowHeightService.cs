@@ -522,7 +522,7 @@ namespace VKiPT.Utilities
 
                 var keep = o.DeleteOld ? DeleteOld(doc, view, o.Area) : StoredIds(doc, view);
 
-                var patterns = HighlightService.Patterns(doc);
+                var patterns = FilterGraphicsService.Patterns(doc);
                 ElementId solid = patterns.FirstOrDefault(p => p.Solid)?.Id ?? ElementId.InvalidElementId;
                 ElementId zonePat = patterns.FirstOrDefault(p => !p.Solid && p.Name == o.ZonePattern)?.Id ?? solid;
                 ElementId zoneType = RegionType(doc, Prefix + "Зона", zonePat, new Color(o.ZoneR, o.ZoneG, o.ZoneB));
