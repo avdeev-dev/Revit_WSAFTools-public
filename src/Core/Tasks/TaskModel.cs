@@ -166,7 +166,11 @@ namespace VKiPT.Utilities
                         var date=task.DueDate?.Date??today.Date;
                         task.Due=(date>today.Date?date:today.Date).AddDays(1).ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
                     }
-                    task.Modified=TaskItem.Now();
+                    var nextModified=TaskItem.Now();
+                    if(string.CompareOrdinal(nextModified,task.Modified)<=0&&
+                        DateTime.TryParseExact(task.Modified,"yyyy-MM-ddTHH:mm:ss.fff",CultureInfo.InvariantCulture,DateTimeStyles.None,out var prior))
+                        nextModified=prior.AddMilliseconds(1).ToString("yyyy-MM-ddTHH:mm:ss.fff",CultureInfo.InvariantCulture);
+                    task.Modified=nextModified;
                     using(var output=new MemoryStream())
                     {
                         serializer.WriteObject(output,all);

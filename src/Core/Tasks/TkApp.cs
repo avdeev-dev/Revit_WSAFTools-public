@@ -33,6 +33,7 @@ namespace VKiPT.Utilities
         bool _disposed, _themeFromRevit;
         volatile bool _checking;
         bool _refreshAfterCheck;
+        readonly HashSet<string> _stripChangesDuringCheck=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly HashSet<string> _stripPending=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         DateTime _ctxAt = DateTime.MinValue;
 
@@ -372,6 +373,7 @@ namespace VKiPT.Utilities
                     _stripPending.Remove(key);
                     if(saved!=null)
                     {
+                        if(_checking)_stripChangesDuringCheck.Add(key);
                         // Only publish confirmed changes; a full fresh read follows.
                         if(StripTasks!=null)
                         {
@@ -491,10 +493,13 @@ namespace VKiPT.Utilities
                 Post(() =>
                 {
                     _checking=false;
-                    // If a task changed during the scan, discard the older snapshot.
+                    // FindDue already marked these reminders as shown. Preserve
+                    // unrelated notifications even when the snapshot needs a refresh.
+                    if(due!=null)foreach(var p in due)
+                        if(!_stripChangesDuringCheck.Contains(p.Path+"|"+p.Task.Id))ShowToast(p);
+                    _stripChangesDuringCheck.Clear();
                     if(_refreshAfterCheck){_refreshAfterCheck=false;CheckReminders();return;}
-                    if (due != null) foreach (var p in due) ShowToast(p);
-                    if (mine != null) UpdateRibbon(mine);
+                    if(mine!=null)UpdateRibbon(mine);
                 });
             });
         }
