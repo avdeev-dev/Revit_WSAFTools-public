@@ -297,16 +297,17 @@ namespace VKiPT.Utilities
             var choices=new Dictionary<string,string>{{"mine","Мои задачи"},{"late","Просрочено"},{"today","Сегодня"},{"chips","Карточки со сроками"},{"new","Новая задача"},{"all","Все задачи"},{"refresh","Обновить задачи"}};
             foreach(var key in groups.Keys)choices[key]=key;
             choices["vis-settings"]="Настройки видимости";
+            var draft=new HashSet<string>(hiddenButtons,StringComparer.Ordinal);
             foreach(var entry in choices)
             {
                 var key=entry.Key;
                 var box=new CheckBox{Content=entry.Value,Foreground=Ink,IsChecked=!hiddenButtons.Contains(key),Margin=new Thickness(5,3,5,3)};
-                box.Checked+=(s,e)=>hiddenButtons.Remove(key);
-                box.Unchecked+=(s,e)=>hiddenButtons.Add(key);
+                box.Checked+=(s,e)=>draft.Remove(key);
+                box.Unchecked+=(s,e)=>draft.Add(key);
                 stack.Children.Add(box);
             }
             var apply=Button("Применить",Accent,BlueBg);
-            apply.Click+=(s,e)=>{StripLocal.Save("command-strip-hidden.txt",string.Join("|",hiddenButtons.OrderBy(x=>x)));CloseMenu();ApplyDensity();};
+            apply.Click+=(s,e)=>{hiddenButtons.Clear();hiddenButtons.UnionWith(draft);StripLocal.Save("command-strip-hidden.txt",string.Join("|",hiddenButtons.OrderBy(x=>x)));CloseMenu();ApplyDensity();};
             stack.Children.Add(apply);
             return new ScrollViewer{Content=stack,MaxHeight=600,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         }
@@ -339,6 +340,7 @@ namespace VKiPT.Utilities
                 ReleaseVisibility();
                 flyoutBody.MaxWidth=1600;flyoutBody.MaxHeight=900;
                 flyoutBody.Child=build();
+                if(visView==null)flyoutBody.MaxWidth=390;
                 flyout.PlacementTarget=b;
                 flyout.Placement=top?PlacementMode.Bottom:PlacementMode.Top;
                 active=b;

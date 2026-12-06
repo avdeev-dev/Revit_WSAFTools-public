@@ -50,7 +50,7 @@ namespace VKiPT.Utilities
             _pal = PanePalette.Make(dark);
             _bg = _pal.Bg; _fg = _pal.Text; _fg2 = _pal.Text2; _red = _pal.Red;
             _on = _pal.Sel; _onText = _pal.SelText; _tabOn = _pal.Accent;
-            if(strip){_bg=surface;_fg=ink;_fg2=muted;_on=selected;_onText=ink;_tabOn=accent;FontFamily=new FontFamily("Segoe UI");FontSize=12;}
+            if(strip){_bg=surface;_fg=ink;_fg2=muted;_on=selected;_onText=ink;_tabOn=accent;SetValue(System.Windows.Documents.TextElement.FontFamilyProperty,new FontFamily("Segoe UI"));SetValue(System.Windows.Documents.TextElement.FontSizeProperty,12.0);}
             Background = _bg; ClipToBounds=true;
             for (int i = 0; i < 4; i++) RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
