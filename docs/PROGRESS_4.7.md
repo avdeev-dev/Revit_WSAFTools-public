@@ -19,3 +19,9 @@ All four packages and UI inventory passed: 47746657504; Revit 2024 artifact 1602
 
 ## 4.7.2 checkpoint 1: system insulation
 Migrated InsulationForm to owned modal WPF FluentDialog; scoped ComboBox/DataGrid styles, editable row DTOs, responsive layout and counters. Existing InsulationService, settings keys and rule validation retained. Repeated execution, selection, group by size, bulk values, remove confirmation, scopes, progress and cancel retained. WPF dispatcher pump replaces WinForms DoEvents; needs live Revit acceptance. Source-linked tests exercise row changes, template and combo selection. Version markers 4.7.2 are WIP, not completed global redesign. Remaining: auto-insulation and other dialogs, complete UI inventory and real host tests. CI packages for this checkpoint are WIP only.
+
+## 4.7.2 checkpoint 1 CI
+47747635588: four Revit target builds/packages and UI audit passed. Live insulation cancellation and WPF visual acceptance still pending.
+
+## 4.7.2 checkpoint 2: auto-insulation
+Owned WPF Fluent dialog replaces WinForms; shared tables and dropdowns, editable plain draft values, group options, visible rule count, explicit move up/down, add/remove and diameter generation, inline validation, save/cancel/apply-existing. Sorting disabled for rule grid; persisted order remains first-match precedence. Existing AutoInsulationCommand transaction and updater unchanged apart from dialog invocation. Existing missing type names preserved. Non-finite numeric values rejected (input safety). Shared text box template now forwards scrollbar visibility for multiline logs. Added source-linked tests for numeric parsing, rule ordering and defaults. Version remains 4.7.2 WIP, same 4.7.1 pinned seed. Live Revit tests pending. Linked files and remaining dialogs not yet migrated.

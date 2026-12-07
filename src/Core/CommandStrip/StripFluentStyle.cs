@@ -56,6 +56,8 @@ namespace VKiPT.Utilities
             frame.SetBinding(Border.BorderThicknessProperty,Parent("BorderThickness"));
             var content=new FrameworkElementFactory(typeof(ScrollViewer),"PART_ContentHost");
             content.SetBinding(FrameworkElement.MarginProperty,Parent("Padding"));
+            content.SetBinding(ScrollViewer.VerticalScrollBarVisibilityProperty,new Binding{Path=new PropertyPath("(0)",ScrollViewer.VerticalScrollBarVisibilityProperty),RelativeSource=new RelativeSource(RelativeSourceMode.TemplatedParent)});
+            content.SetBinding(ScrollViewer.HorizontalScrollBarVisibilityProperty,new Binding{Path=new PropertyPath("(0)",ScrollViewer.HorizontalScrollBarVisibilityProperty),RelativeSource=new RelativeSource(RelativeSourceMode.TemplatedParent)});
             frame.AppendChild(content);
             var template=new ControlTemplate(typeof(TextBox)){VisualTree=frame};
             var focus=new Trigger{Property=UIElement.IsKeyboardFocusWithinProperty,Value=true};

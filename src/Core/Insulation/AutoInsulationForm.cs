@@ -1,172 +1,154 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
-using System.Globalization;
+using System.Collections.ObjectModel;
 using System.Linq;
-using System.Windows.Forms;
-using DB = Autodesk.Revit.DB;
-using PipeType = Autodesk.Revit.DB.Plumbing.PipeType;
-using PipingSystemType = Autodesk.Revit.DB.Plumbing.PipingSystemType;
+using System.Windows;
+using System.Windows.Controls;
+using DB=Autodesk.Revit.DB;
+using PipeType=Autodesk.Revit.DB.Plumbing.PipeType;
+using PipingSystemType=Autodesk.Revit.DB.Plumbing.PipingSystemType;
 
 namespace VKiPT.Utilities
 {
-    /// <summary>Правила автоизоляции: система · тип трубы · диаметр от–до → тип изоляции и толщина. Первое подходящее правило сверху.</summary>
-    public class AutoInsulationForm : Form
+    // Rule priority is the physical source order, never a sorted grid view.
+    internal sealed class AutoInsulationForm
     {
-        const string AnyType = "<любой>", NoIns = "<без изоляции>";
         readonly DB.Document _doc;
         readonly List<PipeType> _pipeTypes;
-        readonly List<string> _insTypes;
-        readonly DataGridView _grid;
-        readonly CheckBox _cbEnabled, _cbFittings, _cbUpdate;
+        readonly ObservableCollection<AutoInsDraftRow> _rows=new ObservableCollection<AutoInsDraftRow>();
+        readonly ObservableCollection<string> _typeChoices=new ObservableCollection<string>();
+        readonly ObservableCollection<string> _insChoices=new ObservableCollection<string>();
+        readonly FluentDialog _window;
+        readonly DataGrid _grid;
+        readonly CheckBox _cbEnabled,_cbFittings,_cbUpdate;
         readonly ComboBox _cmbSizesType;
-        public bool EnabledResult => _cbEnabled.Checked;
-        public AutoInsRules Result { get; private set; }
-        public bool ApplyExistingRequested { get; private set; }
+        readonly TextBlock _notice,_counter;
+        public bool EnabledResult=>_cbEnabled.IsChecked==true;
+        public AutoInsRules Result{get;private set;}
+        public bool ApplyExistingRequested{get;private set;}
 
-        public AutoInsulationForm(DB.Document doc, bool enabled, string status)
+        internal AutoInsulationForm(DB.Document doc,bool enabled,string status,IntPtr owner)
         {
-            _doc = doc;
-            var rules = AutoInsRules.Load(doc);
-            _pipeTypes = new DB.FilteredElementCollector(doc).OfClass(typeof(PipeType)).Cast<PipeType>().OrderBy(t => t.Name, NaturalComparer.Instance).ToList();
-            _insTypes = InsulationData.InsulationTypes(doc).Select(t => t.Name).OrderBy(n => n, NaturalComparer.Instance).ToList();
-            var abbrevs = new DB.FilteredElementCollector(doc).OfClass(typeof(PipingSystemType)).Cast<PipingSystemType>()
-                .Select(s => s.Abbreviation).Where(a => !string.IsNullOrWhiteSpace(a)).Distinct().OrderBy(a => a, NaturalComparer.Instance).ToList();
+            _doc=doc;
+            var rules=AutoInsRules.Load(doc);
+            _pipeTypes=new DB.FilteredElementCollector(doc).OfClass(typeof(PipeType)).Cast<PipeType>().OrderBy(t=>t.Name,NaturalComparer.Instance).ToList();
+            var insTypes=InsulationData.InsulationTypes(doc).Select(t=>t.Name).OrderBy(n=>n,NaturalComparer.Instance).ToList();
+            var abbrevs=new DB.FilteredElementCollector(doc).OfClass(typeof(PipingSystemType)).Cast<PipingSystemType>()
+                .Select(s=>s.Abbreviation).Where(a=>!string.IsNullOrWhiteSpace(a)).Distinct().OrderBy(a=>a,NaturalComparer.Instance).ToList();
+            _typeChoices.Add(AutoInsDraftRow.AnyType);
+            foreach(var t in _pipeTypes)if(!_typeChoices.Contains(t.Name))_typeChoices.Add(t.Name);
+            _insChoices.Add(AutoInsDraftRow.NoIns);
+            foreach(var n in insTypes)if(!_insChoices.Contains(n))_insChoices.Add(n);
 
-            Text = "Автоизоляция труб — " + VersionInfo.Full;
-            Font = new Font("Segoe UI", 9f);
-            FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false;
-            StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(900, 600);
-
-            var g1 = new GroupBox { Text = "Работа", Left = 8, Top = 6, Width = 884, Height = 104 };
-            _cbEnabled = new CheckBox { Text = "Автоизоляция включена на этом компьютере", Left = 10, Top = 22, Width = 420, Checked = enabled };
-            _cbFittings = new CheckBox { Text = "Также фитинги и арматура (по трубе, к которой подключены)", Left = 10, Top = 48, Width = 430, Checked = rules.Fittings };
-            _cbUpdate = new CheckBox { Text = "Пересчитывать при смене диаметра, типа или системы трубы", Left = 450, Top = 48, Width = 420, Checked = rules.Update };
-            var st = new Label { Text = status, Left = 450, Top = 24, Width = 424, ForeColor = SystemColors.GrayText };
-            g1.Controls.Add(new Label
+            _window=new FluentDialog(owner,"Автоизоляция труб — "+VersionInfo.Full,1100,750,720,560);
+            var root=new DockPanel{LastChildFill=true};
+            var options=new StackPanel();
+            options.Children.Add(_window.Text("Работа",14));
+            _cbEnabled=_window.Check("Автоизоляция включена на этом компьютере",enabled);
+            _cbFittings=_window.Check("Также фитинги и арматура (по подключённой трубе)",rules.Fittings);
+            _cbUpdate=_window.Check("Пересчитывать при смене диаметра, типа или системы",rules.Update);
+            options.Children.Add(_cbEnabled);options.Children.Add(_window.Text(status,12,_window.Muted));
+            options.Children.Add(_cbFittings);options.Children.Add(_cbUpdate);
+            options.Children.Add(_window.Text("Новая труба получает изоляцию в той же операции (Ctrl+Z отменяет вместе). Правила хранятся в модели.",12,_window.Muted));
+            var optionsPanel=_window.Panel(options);DockPanel.SetDock(optionsPanel,Dock.Top);root.Children.Add(optionsPanel);
+            var bottom=new StackPanel();
+            _notice=_window.Text("",12,_window.Muted);_notice.Margin=new Thickness(6,4,6,4);bottom.Children.Add(_notice);
+            var footer=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
+            var apply=_window.MakeButton("Применить к трубам без изоляции");
+            apply.Click+=(o,e)=>{if(Collect()){ApplyExistingRequested=true;_window.DialogResult=true;}};
+            var cancel=_window.MakeButton("Отмена");cancel.IsCancel=true;
+            var save=_window.MakeButton("Сохранить",true);save.IsDefault=true;save.Click+=(o,e)=>{if(Collect())_window.DialogResult=true;};
+            footer.Children.Add(apply);footer.Children.Add(cancel);footer.Children.Add(save);bottom.Children.Add(footer);
+            DockPanel.SetDock(bottom,Dock.Bottom);root.Children.Add(bottom);
+            var panel=new DockPanel();
+            var header=new StackPanel();
+            header.Children.Add(_window.Text("Правила автоизоляции",14));
+            header.Children.Add(_window.Text("Первое подходящее правило сверху имеет приоритет. Частные правила ставьте выше общих.",12,_window.Muted));
+            _counter=_window.Text("",12,_window.Muted);header.Children.Add(_counter);
+            var actions=new WrapPanel();
+            void ActionButton(string title,Action action)
             {
-                Text = "Новая труба получает изоляцию в той же операции, в которой проложена (Ctrl+Z отменяет вместе). Правила хранятся в модели — общие для всех; " +
-                       "у коллег без плагина модель открывается без предупреждений.",
-                Left = 10, Top = 72, Width = 864, Height = 30, ForeColor = SystemColors.GrayText
-            });
-            g1.Controls.AddRange(new Control[] { _cbEnabled, st, _cbFittings, _cbUpdate });
-            Controls.Add(g1);
-
-            var g2 = new GroupBox { Text = "Правила (срабатывает первое подходящее сверху — частные правила ставьте выше общих)", Left = 8, Top = 116, Width = 884, Height = 420 };
-            _grid = new DataGridView
-            {
-                Left = 10, Top = 22, Width = 760, Height = 388, AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false,
-                RowHeadersVisible = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, EditMode = DataGridViewEditMode.EditOnEnter,
-                SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false
-            };
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Система", FillWeight = 16, ToolTipText = "Сокращения систем через «;»; пусто — любая. В модели: " + string.Join(", ", abbrevs) });
-            var cType = new DataGridViewComboBoxColumn { HeaderText = "Тип трубы", FillWeight = 30, FlatStyle = FlatStyle.Flat };
-            cType.Items.Add(AnyType); foreach (var t in _pipeTypes) cType.Items.Add(t.Name);
-            _grid.Columns.Add(cType);
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Ø от, мм", FillWeight = 10 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Ø до, мм", FillWeight = 10 });
-            var cIns = new DataGridViewComboBoxColumn { HeaderText = "Тип изоляции", FillWeight = 30, FlatStyle = FlatStyle.Flat };
-            cIns.Items.Add(NoIns); foreach (var n in _insTypes) cIns.Items.Add(n);
-            _grid.Columns.Add(cIns);
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Толщина, мм", FillWeight = 12 });
-            _grid.DataError += (o, e) => { e.ThrowException = false; };
-            foreach (var r in rules.Rules) AddRow(r);
-            g2.Controls.Add(_grid);
-
-            int bx = 780, by = 22;
-            Button Side(string text, Action a)
-            {
-                var b = new Button { Text = text, Left = bx, Top = by, Width = 94, Height = 30 };
-                b.Click += (o, e) => { try { a(); } catch (Exception ex) { CrashLog.Write(ex, "автоизоляция: окно"); } };
-                g2.Controls.Add(b); by += 36;
-                return b;
+                var button=_window.MakeButton(title);button.Click+=(o,e)=>{try{action();}catch(Exception ex){CrashLog.Write(ex,"автоизоляция: окно");_notice.Text=ex.Message;}};actions.Children.Add(button);
             }
-            Side("Добавить", () => AddRow(new AutoInsRule()));
-            Side("Удалить", () => { if (_grid.CurrentRow != null) _grid.Rows.Remove(_grid.CurrentRow); });
-            Side("▲ Выше", () => MoveRow(-1));
-            Side("▼ Ниже", () => MoveRow(1));
-            by += 12;
-            g2.Controls.Add(new Label { Text = "Строки по диаметрам типа:", Left = bx, Top = by, Width = 96, Height = 32 });
-            by += 34;
-            _cmbSizesType = new ComboBox { Left = bx, Top = by, Width = 94, DropDownStyle = ComboBoxStyle.DropDownList, DropDownWidth = 320 };
-            foreach (var t in _pipeTypes) _cmbSizesType.Items.Add(t.Name);
-            if (_cmbSizesType.Items.Count > 0) _cmbSizesType.SelectedIndex = 0;
-            g2.Controls.Add(_cmbSizesType);
-            by += 30;
-            Side("Добавить", AddSizes);
-            Controls.Add(g2);
-
-            var apply = new Button { Text = "Применить к трубам без изоляции", Left = 8, Top = 552, Width = 250, Height = 32 };
-            apply.Click += (o, e) => { if (Collect()) { ApplyExistingRequested = true; DialogResult = DialogResult.OK; Close(); } };
-            var ok = new Button { Text = "Сохранить", Left = 706, Top = 552, Width = 90, Height = 32 };
-            var cancel = new Button { Text = "Отмена", Left = 802, Top = 552, Width = 90, Height = 32, DialogResult = DialogResult.Cancel };
-            ok.Click += (o, e) => { if (Collect()) { DialogResult = DialogResult.OK; Close(); } };
-            Controls.AddRange(new Control[] { apply, ok, cancel });
-            AcceptButton = ok; CancelButton = cancel;
-            FluentTheme.Apply(this);
+            ActionButton("Добавить правило",()=>{Commit();AddRow(new AutoInsRule());Select(_rows.Last());});
+            ActionButton("Удалить",()=>{Commit();if(_grid.SelectedItem is AutoInsDraftRow row)_rows.Remove(row);});
+            ActionButton("↑ Выше",()=>MoveRow(-1));ActionButton("↓ Ниже",()=>MoveRow(1));
+            header.Children.Add(actions);
+            var sizes=new WrapPanel();
+            sizes.Children.Add(_window.Text("Строки по диаметрам типа:",12,_window.Muted));
+            _cmbSizesType=FluentTable.Combo(_window,_pipeTypes.Select(t=>t.Name).ToArray());_cmbSizesType.Width=280;
+            if(_pipeTypes.Count>0)_cmbSizesType.SelectedIndex=0;
+            sizes.Children.Add(_cmbSizesType);
+            var addSizes=_window.MakeButton("Добавить по диаметрам");addSizes.Click+=(o,e)=>{try{AddSizes();}catch(Exception ex){CrashLog.Write(ex,"автоизоляция: диаметры");_notice.Text=ex.Message;}};sizes.Children.Add(addSizes);
+            header.Children.Add(sizes);
+            DockPanel.SetDock(header,Dock.Top);panel.Children.Add(header);
+            _grid=FluentTable.Create(_window);
+            _grid.SelectionMode=DataGridSelectionMode.Single;
+            _grid.CanUserSortColumns=false;_grid.ItemsSource=_rows;
+            var sys=FluentTable.TextColumn(_window,"Система",nameof(AutoInsDraftRow.System),1.5,false,95);
+            sys.Header=new TextBlock{Text="Система",ToolTip="Сокращения через «;»; пусто — любая. В модели: "+string.Join(", ",abbrevs)};
+            _grid.Columns.Add(sys);
+            _grid.Columns.Add(FluentTable.ComboColumn(_window,"Тип трубы",nameof(AutoInsDraftRow.PipeType),_typeChoices,2.4,150));
+            _grid.Columns.Add(FluentTable.TextColumn(_window,"Ø от, мм",nameof(AutoInsDraftRow.Min),0.8,false,75));
+            _grid.Columns.Add(FluentTable.TextColumn(_window,"Ø до, мм",nameof(AutoInsDraftRow.Max),0.8,false,75));
+            _grid.Columns.Add(FluentTable.ComboColumn(_window,"Тип изоляции",nameof(AutoInsDraftRow.Insulation),_insChoices,2.4,150));
+            _grid.Columns.Add(FluentTable.TextColumn(_window,"Толщина, мм",nameof(AutoInsDraftRow.Thickness),1,false,95));
+            foreach(var column in _grid.Columns)column.CanUserSort=false;
+            panel.Children.Add(_grid);root.Children.Add(_window.Panel(panel));
+            _rows.CollectionChanged+=(o,e)=>_counter.Text="Правил: "+_rows.Count;
+            foreach(var r in rules.Rules)AddRow(r);
+            _counter.Text="Правил: "+_rows.Count;
+            _window.SetBody(root);
         }
-
-        static string N(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
-
+        internal bool ShowDialog()=>_window.ShowDialog()==true;
+        void Commit(){_grid.CommitEdit(DataGridEditingUnit.Cell,true);_grid.CommitEdit(DataGridEditingUnit.Row,true);}
+        void Select(AutoInsDraftRow row)
+        {
+            _grid.SelectedItem=row;_grid.ScrollIntoView(row);
+            _grid.CurrentCell=new DataGridCellInfo(row,_grid.Columns[0]);
+        }
         void AddRow(AutoInsRule r)
         {
-            string type = string.IsNullOrWhiteSpace(r.PipeType) ? AnyType : r.PipeType;
-            string ins = r.None ? NoIns : r.Insulation;
-            var typeCol = (DataGridViewComboBoxColumn)_grid.Columns[1];
-            var insCol = (DataGridViewComboBoxColumn)_grid.Columns[4];
-            if (!typeCol.Items.Contains(type)) typeCol.Items.Add(type);       // тип из правил, которого нет в модели
-            if (!insCol.Items.Contains(ins)) insCol.Items.Add(ins);
-            _grid.Rows.Add(r.System, type, N(r.DMin), r.DMax >= 10000 ? "" : N(r.DMax), ins, r.ThickMm > 0 ? N(r.ThickMm) : "");
+            string type=string.IsNullOrWhiteSpace(r.PipeType)?AutoInsDraftRow.AnyType:r.PipeType;
+            string ins=r.None?AutoInsDraftRow.NoIns:r.Insulation;
+            // Keep names of types missing in the current model, as the original dialog did.
+            if(!_typeChoices.Contains(type))_typeChoices.Add(type);
+            if(!_insChoices.Contains(ins))_insChoices.Add(ins);
+            _rows.Add(new AutoInsDraftRow{System=r.System,PipeType=type,Min=AutoInsDraftRow.Format(r.DMin),
+                Max=r.DMax>=10000?"":AutoInsDraftRow.Format(r.DMax),Insulation=ins,Thickness=r.ThickMm>0?AutoInsDraftRow.Format(r.ThickMm):""});
         }
-
         void MoveRow(int dir)
         {
-            var row = _grid.CurrentRow;
-            if (row == null) return;
-            int i = row.Index, j = i + dir;
-            if (j < 0 || j >= _grid.Rows.Count) return;
-            _grid.Rows.RemoveAt(i);
-            _grid.Rows.Insert(j, row);
-            _grid.CurrentCell = _grid.Rows[j].Cells[0];
+            Commit();
+            if(!(_grid.SelectedItem is AutoInsDraftRow row))return;
+            int i=_rows.IndexOf(row),j=i+dir;if(i<0||j<0||j>=_rows.Count)return;
+            _rows.Move(i,j);Select(row);
         }
-
         void AddSizes()
         {
-            var pt = _pipeTypes.FirstOrDefault(t => t.Name == (_cmbSizesType.SelectedItem as string));
-            if (pt == null) return;
-            var sizes = AutoInsulation.PipeTypeSizes(_doc, pt);
-            if (sizes.Count == 0) { MessageBox.Show(this, "У этого типа трубы не найдены диаметры в настройках трассировки.", Text); return; }
-            foreach (var d in sizes) AddRow(new AutoInsRule { PipeType = pt.Name, DMin = d, DMax = d });
+            Commit();_notice.Text="";
+            var pt=_pipeTypes.FirstOrDefault(t=>t.Name==(_cmbSizesType.SelectedItem as string));if(pt==null)return;
+            var sizes=AutoInsulation.PipeTypeSizes(_doc,pt);
+            if(sizes.Count==0){_notice.Text="У этого типа трубы не найдены диаметры в настройках трассировки.";return;}
+            foreach(var d in sizes)AddRow(new AutoInsRule{PipeType=pt.Name,DMin=d,DMax=d});
         }
-
-        static double Num(object v, double def)
-        {
-            var s = (v as string ?? "").Trim().Replace(',', '.');
-            return s.Length == 0 ? def : double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double r) ? r : double.NaN;
-        }
-
         bool Collect()
         {
-            _grid.EndEdit();
-            var res = new AutoInsRules { Fittings = _cbFittings.Checked, Update = _cbUpdate.Checked };
-            foreach (DataGridViewRow row in _grid.Rows)
+            Commit();_notice.Text="";
+            var res=new AutoInsRules{Fittings=_cbFittings.IsChecked==true,Update=_cbUpdate.IsChecked==true};
+            for(int i=0;i<_rows.Count;i++)
             {
-                string type = row.Cells[1].Value as string ?? AnyType, ins = row.Cells[4].Value as string ?? NoIns;
-                double dmin = Num(row.Cells[2].Value, 0), dmax = Num(row.Cells[3].Value, 10000), th = Num(row.Cells[5].Value, 0);
-                if (double.IsNaN(dmin) || double.IsNaN(dmax) || double.IsNaN(th))
-                { MessageBox.Show(this, $"Строка {row.Index + 1}: числа введены неверно.", Text); _grid.CurrentCell = row.Cells[2]; return false; }
-                if (ins != NoIns && th <= 0)
-                { MessageBox.Show(this, $"Строка {row.Index + 1}: укажите толщину изоляции.", Text); _grid.CurrentCell = row.Cells[5]; return false; }
-                if (dmax < dmin) { var x = dmin; dmin = dmax; dmax = x; }
-                res.Rules.Add(new AutoInsRule
+                var row=_rows[i];
+                if(!row.TryRead(out double dmin,out double dmax,out double th,out int col,out string error))
                 {
-                    System = (row.Cells[0].Value as string ?? "").Trim(), PipeType = type == AnyType ? "" : type,
-                    DMin = dmin, DMax = dmax, Insulation = ins == NoIns ? "" : ins, ThickMm = th
-                });
+                    _notice.Text=$"Строка {i+1}: {error}";Select(row);
+                    _grid.CurrentCell=new DataGridCellInfo(row,_grid.Columns[col]);_grid.Focus();return false;
+                }
+                string type=row.PipeType??AutoInsDraftRow.AnyType,ins=row.Insulation??AutoInsDraftRow.NoIns;
+                res.Rules.Add(new AutoInsRule{System=(row.System??"").Trim(),PipeType=type==AutoInsDraftRow.AnyType?"":type,
+                    DMin=dmin,DMax=dmax,Insulation=ins==AutoInsDraftRow.NoIns?"":ins,ThickMm=th});
             }
-            Result = res;
-            return true;
+            Result=res;return true;
         }
     }
 }

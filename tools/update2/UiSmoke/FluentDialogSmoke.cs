@@ -28,6 +28,14 @@ static class FluentDialogSmoke
             int rows=grid.RowDefinitions.Count;
             for(int i=0;i<count;i++)Check(Grid.GetRow(grid.Children[i])==i%rows&&Grid.GetColumn(grid.Children[i])==i/rows,"column order "+count+"/"+columns+"/"+i);
         }
+        var draft=new AutoInsDraftRow{Min="50",Max="20,5",Thickness="15,5",Insulation="A"};
+        Check(draft.TryRead(out double lo,out double hi,out double th,out int col,out string err)&&lo==20.5&&hi==50&&th==15.5,"auto insulation numeric format and range");
+        draft.Thickness="";Check(!draft.TryRead(out lo,out hi,out th,out col,out err)&&col==5,"auto insulation requires thickness");
+        draft.Insulation=AutoInsDraftRow.NoIns;Check(draft.TryRead(out lo,out hi,out th,out col,out err)&&th==0,"auto insulation no-insulation rule");
+        draft.Min="Infinity";Check(!draft.TryRead(out lo,out hi,out th,out col,out err)&&col==2,"auto insulation rejects non-finite input");
+        draft.Min="";draft.Max="";Check(draft.TryRead(out lo,out hi,out th,out col,out err)&&lo==0&&hi==10000,"auto insulation open range");
+        var ordered=new System.Collections.ObjectModel.ObservableCollection<AutoInsDraftRow>{draft,new AutoInsDraftRow{System="В1"}};
+        var specific=ordered[1];ordered.Move(1,0);Check(ReferenceEquals(ordered[0],specific),"auto insulation explicit rule order");
         foreach(bool dark in new[]{false,true})
         {
             var p=FluentPaletteFactory.Make(dark);

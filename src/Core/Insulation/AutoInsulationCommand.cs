@@ -2,7 +2,6 @@ using System;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
-using DialogResult = System.Windows.Forms.DialogResult;
 using TaskDialog = Autodesk.Revit.UI.TaskDialog;
 
 namespace VKiPT.Utilities
@@ -22,9 +21,8 @@ namespace VKiPT.Utilities
                 string status = AutoInsulation.IsRegistered(app)
                     ? $"Сейчас работает. За сеанс изолировано элементов: {AutoInsulation.Added}."
                     : "Сейчас выключена.";
-                AutoInsulationForm f;
-                using (f = new AutoInsulationForm(doc, AutoInsulation.Enabled, status))
-                    if (f.ShowDialog(new WindowWrapper(app.MainWindowHandle)) != DialogResult.OK) return Result.Cancelled;
+                var f=new AutoInsulationForm(doc,AutoInsulation.Enabled,status,app.MainWindowHandle);
+                if(!f.ShowDialog())return Result.Cancelled;
 
                 try
                 {
