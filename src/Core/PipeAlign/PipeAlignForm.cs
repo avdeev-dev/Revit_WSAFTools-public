@@ -1,224 +1,226 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Windows.Forms;
-using DB = Autodesk.Revit.DB;
-using UIDocument = Autodesk.Revit.UI.UIDocument;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using Forms=System.Windows.Forms;
+using DB=Autodesk.Revit.DB;
+using UIDocument=Autodesk.Revit.UI.UIDocument;
 
 namespace VKiPT.Utilities
 {
-    /// <summary>«Выравнивание труб по связям».</summary>
-    public class PipeAlignForm : Form
+    // Revit API operations stay in the modal command context. No dockable pane.
+    public class PipeAlignForm : IDisposable
     {
-        static readonly string[] SysParams = { InsulationData.ParamAbbrev, "Имя системы", "Классификация системы" };
-
+        static readonly string[] SysParams={InsulationData.ParamAbbrev,"Имя системы","Классификация системы"};
         readonly UIDocument _uidoc;
         readonly DB.Document _doc;
         readonly List<DB.RevitLinkInstance> _links;
-        List<AlignPair> _pairs = new List<AlignPair>();
-
-        ComboBox _cmbLink, _cmbSys;
-        RadioButton _rbView, _rbSel, _rbRun, _rbSingle;
-        NumericUpDown _nZone, _nGap, _nTol;
-        CheckBox _cbFree, _cbSys, _cbPlan, _cbHeight, _cbGap, _cbShowOk;
-        DataGridView _grid;
-        TextBox _tbLog;
-        Label _lblSummary;
-
+        List<AlignPair> _pairs=new List<AlignPair>();
+        List<Row> _rows=new List<Row>();
+        FluentDialog _window;
+        ComboBox _cmbLink,_cmbSys;
+        FluentChoice _scope,_move;
+        TextBox _nZone,_nGap,_nTol,_tbLog;
+        CheckBox _cbFree,_cbSys,_cbPlan,_cbHeight,_cbGap,_cbShowOk;
+        DataGrid _grid;
+        TextBlock _lblSummary;
+        bool closed,ready;
+        AlignOptions _analyzed;
         public PipeAlignForm(UIDocument uidoc)
         {
-            FormHandle.Ensure(this);   // дескриптор — до заполнения полей (см. FormHandle)
             _uidoc = uidoc;
             _doc = uidoc.Document;
             _links = new DB.FilteredElementCollector(_doc).OfClass(typeof(DB.RevitLinkInstance)).Cast<DB.RevitLinkInstance>()
                 .Where(i => i.GetLinkDocument() != null).OrderBy(i => i.Name, NaturalComparer.Instance).ToList();
-            BuildUi();
-            LoadSettings();
-            FluentTheme.Apply(this);
-        }
 
+        }
+        public void ShowDialog(Forms.IWin32Window owner)
+        {
+            if(_window!=null)throw new InvalidOperationException("Окно уже было открыто.");
+            _window=new FluentDialog(owner?.Handle??IntPtr.Zero,"Выравнивание труб по связям — "+VersionInfo.Full,1220,760,720,500);
+            _window.Closed+=(o,e)=>closed=true;
+            BuildUi();LoadSettings();ready=true;
+            _window.Closing+=(o,e)=>SaveSettings();
+            _window.ShowDialog();
+        }
+        public void Dispose(){if(_window!=null&&!closed)_window.Close();}
+        Button ButtonFor(string text,Action run,bool primary=false)
+        {
+            var b=_window.MakeButton(text,primary);
+            b.Click+=(o,e)=>{try{run();}catch(Exception ex){Log("ОШИБКА: "+ex.Message);}};
+            return b;
+        }
+        void Heading(StackPanel panel,string text)
+        {
+            var h=_window.Text(text,15);h.FontWeight=FontWeights.SemiBold;h.Margin=new Thickness(3,6,3,4);panel.Children.Add(h);
+        }
+        void Label(StackPanel panel,string text)
+        {
+            var t=_window.Text(text,12,_window.Muted);t.Margin=new Thickness(3,4,3,2);panel.Children.Add(t);
+        }
+        TextBox Number(StackPanel panel,string label,double value,double min,double max)
+        {
+            Label(panel,label);var t=_window.Edit(value.ToString(CultureInfo.CurrentCulture),24);
+            t.Margin=new Thickness(3);t.ToolTip="Допустимый диапазон: "+min+"–"+max+" мм";
+            panel.Children.Add(t);t.TextChanged+=(o,e)=>Invalidate();return t;
+        }
+        CheckBox Check(StackPanel panel,string text,bool value)
+        {
+            var b=_window.Check("",value);
+            b.Content=_window.Text(text);b.ToolTip=text;panel.Children.Add(b);return b;
+        }
         void BuildUi()
         {
-            Text = "Выравнивание труб по связям — " + VersionInfo.Full;
-            Font = new Font("Segoe UI", 9f);
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = MinimizeBox = false;
-            StartPosition = FormStartPosition.CenterParent;
-            AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(1020, 700);
-
-            // --- Связь и область
-            var gb = Group("1. Связанная часть здания и область анализа", 8, 6, 1004, 88);
-            Lbl(gb, "Связь (та же дисциплина, другая часть):", 10, 26, 250);
-            _cmbLink = new ComboBox { Left = 262, Top = 22, Width = 450, DropDownStyle = ComboBoxStyle.DropDownList };
-            foreach (var l in _links) _cmbLink.Items.Add(l.Name);
-            if (_cmbLink.Items.Count > 0) _cmbLink.SelectedIndex = 0;
-            int sel = _uidoc.Selection.GetElementIds().Count;
-            _rbView = new RadioButton { Text = "Трубы на активном виде", Left = 728, Top = 18, Width = 200, Checked = true };
-            _rbSel = new RadioButton { Text = $"Выбранные трубы ({sel})", Left = 728, Top = 42, Width = 200, Enabled = sel > 0 };
-            Lbl(gb, "Имя системы из параметра:", 10, 58, 250);
-            _cmbSys = new ComboBox { Left = 262, Top = 54, Width = 250, DropDownStyle = ComboBoxStyle.DropDown };
-            _cmbSys.Items.AddRange(SysParams);
-            _cmbSys.Text = SysParams[0];
-            gb.Controls.AddRange(new Control[] { _cmbLink, _rbView, _rbSel, _cmbSys });
-
-            // --- Параметры поиска
-            var gp = Group("2. Поиск несовпадений", 8, 98, 1004, 84);
-            Lbl(gp, "Диаметр зоны поиска поперёк оси, мм:", 10, 26, 240);
-            _nZone = Num(gp, 252, 22, 100, 2, 5000, 10);
-            Lbl(gp, "Макс. зазор/нахлёст между торцами, мм:", 360, 26, 250);
-            _nGap = Num(gp, 612, 22, 1500, 1, 20000, 50);
-            Lbl(gp, "Допуск совпадения, мм:", 720, 26, 150);
-            _nTol = Num(gp, 872, 22, 1, 0, 50, 1);
-            _cbFree = new CheckBox { Text = "Только свободные (неподключённые) торцы", Left = 10, Top = 54, Width = 300, Checked = true };
-            _cbSys = new CheckBox { Text = "Сверять имя системы (выравнивать только совпадающие)", Left = 320, Top = 54, Width = 380, Checked = true };
-            var btnFind = new Button { Text = "Найти", Left = 884, Top = 50, Width = 110, Height = 28 };
-            btnFind.Click += (o, e) => Analyze();
-            gp.Controls.AddRange(new Control[] { _cbFree, _cbSys, btnFind });
-
-            // --- Результаты
-            _lblSummary = new Label { Left = 8, Top = 188, Width = 812, Text = "Нажмите «Найти»." };
-            _cbShowOk = new CheckBox { Text = "Показывать совпадающие", Left = 826, Top = 186, Width = 190 };
-            _cbShowOk.CheckedChanged += (o, e) => FillGrid();
-            Controls.AddRange(new Control[] { _lblSummary, _cbShowOk });
-            _grid = new DataGridView
+            var root=new DockPanel{LastChildFill=true};
+            var footer=new DockPanel();
+            var close=ButtonFor("Закрыть",()=>_window.Close());close.IsCancel=true;DockPanel.SetDock(close,Dock.Right);footer.Children.Add(close);
+            _tbLog=_window.Edit("",int.MaxValue);_tbLog.IsReadOnly=true;_tbLog.AcceptsReturn=true;_tbLog.TextWrapping=TextWrapping.Wrap;_tbLog.Height=82;
+            _tbLog.VerticalContentAlignment=VerticalAlignment.Top;_tbLog.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;FluentTable.ThemeResources(_tbLog,_window);footer.Children.Add(_tbLog);
+            var logCard=_window.Panel(footer);DockPanel.SetDock(logCard,Dock.Bottom);root.Children.Add(logCard);
+            var split=new Grid();split.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(285)});split.ColumnDefinitions.Add(new ColumnDefinition());
+            var options=new StackPanel();
+            Heading(options,"1. Связь и область");
+            Label(options,"Связанная часть здания");
+            _cmbLink=FluentTable.Combo(_window,_links.Select(l=>l.Name).ToList());if(_links.Count>0)_cmbLink.SelectedIndex=0;options.Children.Add(_cmbLink);
+            int sel=_uidoc.Selection.GetElementIds().Count;
+            _scope=new FluentChoice(_window,new[]{"Активный вид","Выбранные ("+sel+")"},0);_scope.SetOptionEnabled(1,sel>0);options.Children.Add(_scope);
+            Label(options,"Имя системы из параметра");
+            _cmbSys=new ComboBox{IsEditable=true,IsTextSearchEnabled=false,Background=_window.Card,Foreground=_window.Ink,BorderBrush=_window.BorderBrushSoft,MinHeight=30,Margin=new Thickness(3)};
+            FluentTable.ThemeResources(_cmbSys,_window);foreach(var p in SysParams)_cmbSys.Items.Add(p);_cmbSys.Text=SysParams[0];options.Children.Add(_cmbSys);
+            Heading(options,"2. Поиск несовпадений");
+            _nZone=Number(options,"Диаметр зоны поиска, мм",100,2,5000);
+            _nGap=Number(options,"Максимальный зазор / нахлёст, мм",1500,1,20000);
+            _nTol=Number(options,"Допуск совпадения, мм",1,0,50);
+            _cbFree=Check(options,"Только свободные торцы",true);
+            _cbSys=Check(options,"Сверять имя системы",true);
+            options.Children.Add(ButtonFor("Найти",Analyze,true));
+            Heading(options,"3. Что выравнивать");
+            _cbPlan=Check(options,"По оси (в плане)",true);
+            _cbHeight=Check(options,"По высоте (горизонтальные)",true);
+            _cbGap=Check(options,"Сомкнуть торцы",true);
+            _move=new FluentChoice(_window,new[]{"Весь прямой участок","Крайняя труба"},0);options.Children.Add(_move);
+            var settingsCard=_window.Panel(_window.Scroll(options));split.Children.Add(settingsCard);
+            var results=new DockPanel{LastChildFill=true};
+            var top=new StackPanel();Heading(top,"Результаты анализа");
+            _lblSummary=_window.Text("Нажмите «Найти».",13,_window.Muted);top.Children.Add(_lblSummary);
+            _cbShowOk=Check(top,"Показывать совпадающие",false);
+            DockPanel.SetDock(top,Dock.Top);results.Children.Add(top);
+            var actions=new WrapPanel();
+            actions.Children.Add(ButtonFor("Выделить в модели",SelectInModel));
+            actions.Children.Add(ButtonFor("Выровнять отмеченные",DoAlign,true));
+            DockPanel.SetDock(actions,Dock.Bottom);results.Children.Add(actions);
+            _grid=FluentTable.Create(_window);_grid.CanUserSortColumns=false;_grid.SelectionMode=DataGridSelectionMode.Extended;
+            _grid.Columns.Add(FluentTable.CheckColumn(_window,nameof(Row.Checked)));
+            string[] names={"ID трубы","Тип","Система: модель / связь","Ø: модель / связь","В плане, мм","По высоте, мм","Зазор, мм","Проблемы"};
+            string[] props={nameof(Row.Id),nameof(Row.Type),nameof(Row.System),nameof(Row.Diameter),nameof(Row.Plan),nameof(Row.Height),nameof(Row.Gap),nameof(Row.Problems)};
+            double[] min={95,85,160,105,90,100,90,180};
+            for(int i=0;i<names.Length;i++)
             {
-                Left = 8, Top = 210, Width = 1004, Height = 300, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
-                AllowUserToResizeRows = false, RowHeadersVisible = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-                MultiSelect = true, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, ReadOnly = false
-            };
-            void Col(string h, float w, bool chk = false) => _grid.Columns.Add(chk
-                ? (DataGridViewColumn)new DataGridViewCheckBoxColumn { HeaderText = h, FillWeight = w, ReadOnly = true }
-                : new DataGridViewTextBoxColumn { HeaderText = h, FillWeight = w, ReadOnly = true });
-            Col("✓", 4, true); Col("ID трубы", 8); Col("Тип", 8); Col("Система: модель / связь", 18); Col("Ø: модель / связь", 12);
-            Col("В плане, мм", 9); Col("По высоте, мм", 9); Col("Зазор, мм", 9); Col("Проблемы", 23);
-            _grid.CellClick += (o, e) =>
-            {
-                if (e.RowIndex < 0 || e.ColumnIndex != 0) return;
-                var c = _grid.Rows[e.RowIndex].Cells[0];
-                c.Value = !(c.Value is bool b && b);
-            };
-            Controls.Add(_grid);
-
-            // --- Выравнивание
-            var ga = Group("3. Выравнивание труб основной модели по трубам связи", 8, 516, 1004, 88);
-            _cbPlan = new CheckBox { Text = "По оси (в плане)", Left = 10, Top = 24, Width = 150, Checked = true };
-            _cbHeight = new CheckBox { Text = "По привязке (по высоте, для горизонтальных)", Left = 166, Top = 24, Width = 310, Checked = true };
-            _cbGap = new CheckBox { Text = "Сомкнуть торцы (удлинить / укоротить)", Left = 482, Top = 24, Width = 280, Checked = true };
-            _rbRun = new RadioButton { Text = "Сдвигать весь прямой участок (стояк целиком)", Left = 10, Top = 54, Width = 320, Checked = true };
-            _rbSingle = new RadioButton { Text = "Сдвигать только крайнюю трубу", Left = 336, Top = 54, Width = 240 };
-            var btnSel = new Button { Text = "Выделить в модели", Left = 686, Top = 50, Width = 148, Height = 28 };
-            var btnAlign = new Button { Text = "Выровнять отмеченные", Left = 838, Top = 50, Width = 160, Height = 28 };
-            btnSel.Click += (o, e) => SelectInModel();
-            btnAlign.Click += (o, e) => DoAlign();
-            ga.Controls.AddRange(new Control[] { _cbPlan, _cbHeight, _cbGap, _rbRun, _rbSingle, btnSel, btnAlign });
-
-            _tbLog = new TextBox { Left = 8, Top = 610, Width = 904, Height = 82, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
-            var close = new Button { Text = "Закрыть", Left = 922, Top = 662, Width = 90, Height = 30, DialogResult = DialogResult.Cancel };
-            Controls.AddRange(new Control[] { _tbLog, close });
-            CancelButton = close;
-            FormClosing += (o, e) => SaveSettings();
-            if (_links.Count == 0) Log("Нет загруженных связанных моделей.");
+                var c=FluentTable.TextColumn(_window,names[i],props[i],1,true,min[i]);
+                c.Width=new DataGridLength(min[i]);var style=new Style(typeof(TextBlock),c.ElementStyle);
+                style.Setters.Add(new Setter(FrameworkElement.ToolTipProperty,new System.Windows.Data.Binding(props[i])));c.ElementStyle=style;_grid.Columns.Add(c);
+            }
+            results.Children.Add(_grid);var resultCard=_window.Panel(results);Grid.SetColumn(resultCard,1);split.Children.Add(resultCard);
+            root.Children.Add(split);_window.SetBody(root);
+            _cbShowOk.Checked+=(o,e)=>FillGrid();_cbShowOk.Unchecked+=(o,e)=>FillGrid();
+            _cmbLink.SelectionChanged+=(o,e)=>Invalidate();_scope.Changed+=i=>Invalidate();
+            _cmbSys.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((o,e)=>Invalidate()));
+            _cmbSys.SelectionChanged+=(o,e)=>Invalidate();
+            _cbFree.Checked+=(o,e)=>Invalidate();_cbFree.Unchecked+=(o,e)=>Invalidate();
+            _cbSys.Checked+=(o,e)=>Invalidate();_cbSys.Unchecked+=(o,e)=>Invalidate();
+            if(_links.Count==0)Log("Нет загруженных связанных моделей.");
         }
-
-        AlignOptions Options() => new AlignOptions
+        static double Numeric(TextBox t,double min,double max)
         {
-            ZoneDiameterMm = (double)_nZone.Value, MaxGapMm = (double)_nGap.Value, TolMm = (double)_nTol.Value,
-            FreeEndsOnly = _cbFree.Checked, CheckSystem = _cbSys.Checked, SystemParam = _cmbSys.Text.Trim()
+            string v=t.Text.Trim();
+            if((!double.TryParse(v,NumberStyles.Float,CultureInfo.CurrentCulture,out var n)&&!double.TryParse(v.Replace(',','.'),NumberStyles.Float,CultureInfo.InvariantCulture,out n))||double.IsNaN(n)||double.IsInfinity(n)||n<min||n>max)
+            {t.Focus();throw new ArgumentException("Введите число от "+min+" до "+max+" мм.");}
+            return n;
+        }
+        AlignOptions Options()=>new AlignOptions
+        {
+            ZoneDiameterMm=Numeric(_nZone,2,5000),MaxGapMm=Numeric(_nGap,1,20000),TolMm=Numeric(_nTol,0,50),
+            FreeEndsOnly=_cbFree.IsChecked==true,CheckSystem=_cbSys.IsChecked==true,SystemParam=_cmbSys.Text.Trim()
         };
-
-        // ------------------------------------------------------------ анализ
-
+        void Invalidate()
+        {
+            if(!ready)return;
+            _analyzed=null;_pairs.Clear();_rows.Clear();_grid.ItemsSource=null;
+            _lblSummary.Text="Параметры изменились. Нажмите «Найти» повторно.";
+        }
+        public sealed class Row
+        {
+            internal AlignPair Pair;
+            public bool Checked{get;set;}
+            public string Id=>Pair.Host.Id.Value.ToString(CultureInfo.InvariantCulture);
+            public string Type=>Pair.Vertical?"стояк":"горизонт.";
+            public string System=>Pair.HostSys+" / "+Pair.LinkSys;
+            public string Diameter=>$"{Pair.HostDmm:0} / {Pair.LinkDmm:0}";
+            public string Plan=>Pair.PlanMm.ToString("0.#");
+            public string Height=>Pair.Vertical?"—":Pair.HeightMm.ToString("0.#");
+            public string Gap=>Pair.GapMm.ToString("0.#");
+            public string Problems{get;set;}
+        }
         void Analyze()
         {
-            if (_cmbLink.SelectedIndex < 0) { Log("Выберите связь."); return; }
-            var link = _links[_cmbLink.SelectedIndex];
-            var log = new List<string>();
-            Cursor = Cursors.WaitCursor;
-            try { _pairs = PipeAlignService.Analyze(_uidoc, link, _rbSel.Checked, Options(), log); }
-            catch (Exception ex) { log.Add("ОШИБКА: " + ex.Message); _pairs = new List<AlignPair>(); }
-            finally { Cursor = Cursors.Default; }
-            foreach (var l in log) Log(l);
+            if(_cmbLink.SelectedIndex<0){Log("Выберите связь.");return;}
+            var o=Options();var log=new List<string>();_window.Cursor=Cursors.Wait;
+            try{_pairs=PipeAlignService.Analyze(_uidoc,_links[_cmbLink.SelectedIndex],_scope.SelectedIndex==1,o,log);_analyzed=o;}
+            catch(Exception ex){log.Add("ОШИБКА: "+ex.Message);_pairs=new List<AlignPair>();_analyzed=null;}
+            finally{_window.Cursor=null;}
+            foreach(var l in log)Log(l);
+            _rows=new List<Row>();
+            foreach(var p in _pairs.OrderByDescending(p=>!p.Aligned(o.TolMm)).ThenBy(p=>p.HostSys,NaturalComparer.Instance))
+            {
+                var probs=new List<string>();
+                if(p.PlanMm>o.TolMm)probs.Add("ось");
+                if(p.HeightMm>o.TolMm)probs.Add("привязка");
+                if(Math.Abs(p.GapMm)>o.TolMm)probs.Add(p.GapMm>0?"зазор":"нахлёст");
+                if(!p.SysOk)probs.Add("ДРУГАЯ СИСТЕМА");
+                if(!p.DiamOk)probs.Add("другой диаметр");
+                _rows.Add(new Row{Pair=p,Checked=!p.Aligned(o.TolMm)&&(p.SysOk||!o.CheckSystem),Problems=probs.Count==0?"совпадает":string.Join(", ",probs)});
+            }
             FillGrid();
         }
-
+        void CommitGrid(){_grid.CommitEdit(DataGridEditingUnit.Cell,true);_grid.CommitEdit(DataGridEditingUnit.Row,true);}
         void FillGrid()
         {
-            var o = Options();
-            _grid.Rows.Clear();
-            int bad = 0, sys = 0, diam = 0;
-            foreach (var p in _pairs.OrderByDescending(p => !p.Aligned(o.TolMm)).ThenBy(p => p.HostSys, NaturalComparer.Instance))
-            {
-                bool ok = p.Aligned(o.TolMm);
-                if (!ok) bad++;
-                if (!p.SysOk) sys++;
-                if (!p.DiamOk) diam++;
-                if (ok && !_cbShowOk.Checked && p.SysOk && p.DiamOk) continue;
-
-                var probs = new List<string>();
-                if (p.PlanMm > o.TolMm) probs.Add("ось");
-                if (p.HeightMm > o.TolMm) probs.Add("привязка");
-                if (Math.Abs(p.GapMm) > o.TolMm) probs.Add(p.GapMm > 0 ? "зазор" : "нахлёст");
-                if (!p.SysOk) probs.Add("ДРУГАЯ СИСТЕМА");
-                if (!p.DiamOk) probs.Add("другой диаметр");
-                bool canAlign = !ok && (p.SysOk || !o.CheckSystem);
-                int i = _grid.Rows.Add(canAlign, p.Host.Id.Value, p.Vertical ? "стояк" : "горизонт.",
-                    $"{p.HostSys} / {p.LinkSys}", $"{p.HostDmm:0} / {p.LinkDmm:0}",
-                    p.PlanMm.ToString("0.#"), p.Vertical ? "—" : p.HeightMm.ToString("0.#"), p.GapMm.ToString("0.#"),
-                    probs.Count == 0 ? "совпадает" : string.Join(", ", probs));
-                var row = _grid.Rows[i];
-                row.Tag = p;
-                if (!p.SysOk) row.Cells[3].Style.ForeColor = Color.FromArgb(220, 50, 50);
-                if (!p.DiamOk) row.Cells[4].Style.ForeColor = Color.FromArgb(220, 50, 50);
-            }
-            _lblSummary.Text = _pairs.Count == 0
-                ? "Пар «торец в модели — торец в связи» не найдено (проверьте зону поиска, зазор и галку «Только свободные торцы»)."
-                : $"Найдено пар: {_pairs.Count}; не совпадают: {bad}; другая система: {sys}; другой диаметр: {diam}.";
+            if(_analyzed==null)return;
+            CommitGrid();var o=_analyzed;
+            _grid.ItemsSource=_rows.Where(r=>_cbShowOk.IsChecked==true||!r.Pair.Aligned(o.TolMm)||!r.Pair.SysOk||!r.Pair.DiamOk).ToList();
+            _lblSummary.Text=_pairs.Count==0?"Пар не найдено. Проверьте зону поиска, зазор и свободные торцы.":$"Найдено: {_pairs.Count}; не совпадают: {_pairs.Count(p=>!p.Aligned(o.TolMm))}; другая система: {_pairs.Count(p=>!p.SysOk)}; другой диаметр: {_pairs.Count(p=>!p.DiamOk)}.";
         }
-
-        List<AlignPair> Checked() => _grid.Rows.Cast<DataGridViewRow>()
-            .Where(r => r.Cells[0].Value is bool b && b && r.Tag is AlignPair).Select(r => (AlignPair)r.Tag).ToList();
-
+        List<AlignPair> Checked()
+        {
+            CommitGrid();return _grid.ItemsSource==null?new List<AlignPair>():_grid.ItemsSource.Cast<Row>().Where(r=>r.Checked).Select(r=>r.Pair).ToList();
+        }
         void SelectInModel()
         {
-            var rows = _grid.SelectedRows.Cast<DataGridViewRow>().Where(r => r.Tag is AlignPair).ToList();
-            var pairs = rows.Count > 0 ? rows.Select(r => (AlignPair)r.Tag).ToList() : Checked();
-            if (pairs.Count == 0) pairs = _pairs.Where(p => !p.Aligned(Options().TolMm)).ToList();
-            var ids = pairs.Select(p => p.Host.Id).Distinct().ToList();
-            if (ids.Count == 0) return;
-            try
-            {
-                _uidoc.Selection.SetElementIds(ids);
-                try { _uidoc.ShowElements(ids); } catch { }
-                Log($"Выделено труб в модели: {ids.Count}.");
-            }
-            catch (Exception ex) { Log("ОШИБКА: " + ex.Message); }
+            if(_analyzed==null){Log("Сначала выполните поиск.");return;}
+            var rows=_grid.SelectedItems.Cast<Row>().ToList();var pairs=rows.Count>0?rows.Select(r=>r.Pair).ToList():Checked();
+            if(pairs.Count==0)pairs=_pairs.Where(p=>!p.Aligned(_analyzed.TolMm)).ToList();
+            var ids=pairs.Select(p=>p.Host.Id).Distinct().ToList();if(ids.Count==0)return;
+            try{_uidoc.Selection.SetElementIds(ids);try{_uidoc.ShowElements(ids);}catch{}Log($"Выделено труб в модели: {ids.Count}.");}
+            catch(Exception ex){Log("ОШИБКА: "+ex.Message);}
         }
-
         void DoAlign()
         {
-            var pairs = Checked();
-            if (pairs.Count == 0) { Log("Отметьте строки для выравнивания."); return; }
-            if (!_cbPlan.Checked && !_cbHeight.Checked && !_cbGap.Checked) { Log("Выберите, что выравнивать."); return; }
-            if (MessageBox.Show(this, $"Выровнять {pairs.Count} труб основной модели по трубам связи?", Text,
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            Cursor = Cursors.WaitCursor;
-            try
-            {
-                foreach (var l in PipeAlignService.Align(_doc, pairs, _cbPlan.Checked, _cbHeight.Checked, _cbGap.Checked, _rbRun.Checked, Options()))
-                    Log(l);
-            }
-            catch (Exception ex) { Log("ОШИБКА: " + ex.Message); }
-            finally { Cursor = Cursors.Default; }
-            Analyze();   // пересчитать — что осталось
+            if(_analyzed==null){Log("Сначала выполните поиск.");return;}
+            var pairs=Checked();if(pairs.Count==0){Log("Отметьте строки для выравнивания.");return;}
+            bool plan=_cbPlan.IsChecked==true,height=_cbHeight.IsChecked==true,gap=_cbGap.IsChecked==true;
+            if(!plan&&!height&&!gap){Log("Выберите, что выравнивать.");return;}
+            if(MessageBox.Show(_window,$"Выровнять {pairs.Count} труб основной модели по трубам связи?",_window.Title,MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+            var o=Options();_window.Cursor=Cursors.Wait;
+            try{foreach(var l in PipeAlignService.Align(_doc,pairs,plan,height,gap,_move.SelectedIndex==0,o))Log(l);}
+            catch(Exception ex){Log("ОШИБКА: "+ex.Message);}
+            finally{_window.Cursor=null;}
+            Analyze();
         }
-
-        // ------------------------------------------------------------ настройки
-
         static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "pipe_align.ini");
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -229,17 +231,20 @@ namespace VKiPT.Utilities
                 if (!File.Exists(FilePath)) return;
                 var d = File.ReadAllLines(FilePath, Encoding.UTF8).Select(l => l.Split(new[] { '\t' }, 2)).Where(p => p.Length == 2)
                     .GroupBy(p => p[0]).ToDictionary(g => g.Key, g => g.Last()[1]);
-                decimal N(string k, NumericUpDown n) => d.TryGetValue(k, out var v) && decimal.TryParse(v, NumberStyles.Float, Inv, out var r)
-                    ? Math.Max(n.Minimum, Math.Min(n.Maximum, r)) : n.Value;
-                _nZone.Value = N("Zone", _nZone); _nGap.Value = N("Gap", _nGap); _nTol.Value = N("Tol", _nTol);
+                void N(string k,TextBox n,double min,double max)
+                {
+                    if(d.TryGetValue(k,out var v)&&double.TryParse(v,NumberStyles.Float,Inv,out var r)&&!double.IsNaN(r)&&!double.IsInfinity(r))
+                        n.Text=Math.Max(min,Math.Min(max,r)).ToString(CultureInfo.CurrentCulture);
+                }
+                N("Zone",_nZone,2,5000);N("Gap",_nGap,1,20000);N("Tol",_nTol,0,50);
                 if (d.TryGetValue("Sys", out var s)) _cmbSys.Text = s;
-                if (d.TryGetValue("Free", out var f)) _cbFree.Checked = f == "1";
-                if (d.TryGetValue("CheckSys", out var c)) _cbSys.Checked = c == "1";
+                if (d.TryGetValue("Free", out var f)) _cbFree.IsChecked = f == "1";
+                if (d.TryGetValue("CheckSys", out var c)) _cbSys.IsChecked = c == "1";
                 if (d.TryGetValue("Link", out var ln)) { int i = _cmbLink.Items.IndexOf(ln); if (i >= 0) _cmbLink.SelectedIndex = i; }
-                if (d.TryGetValue("Plan", out var pl)) _cbPlan.Checked = pl == "1";
-                if (d.TryGetValue("Height", out var hg)) _cbHeight.Checked = hg == "1";
-                if (d.TryGetValue("CloseGap", out var cg)) _cbGap.Checked = cg == "1";
-                if (d.TryGetValue("WholeRun", out var wr)) { _rbRun.Checked = wr == "1"; _rbSingle.Checked = wr != "1"; }
+                if (d.TryGetValue("Plan", out var pl)) _cbPlan.IsChecked = pl == "1";
+                if (d.TryGetValue("Height", out var hg)) _cbHeight.IsChecked = hg == "1";
+                if (d.TryGetValue("CloseGap", out var cg)) _cbGap.IsChecked = cg == "1";
+                if (d.TryGetValue("WholeRun", out var wr)) { _move.Select(wr=="1"?0:1); }
             }
             catch { }
         }
@@ -250,41 +255,24 @@ namespace VKiPT.Utilities
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
                 var sb = new StringBuilder();
-                sb.AppendLine("Zone\t" + _nZone.Value.ToString(Inv));
-                sb.AppendLine("Gap\t" + _nGap.Value.ToString(Inv));
-                sb.AppendLine("Tol\t" + _nTol.Value.ToString(Inv));
+                sb.AppendLine("Zone\t" + Numeric(_nZone,2,5000).ToString(Inv));
+                sb.AppendLine("Gap\t" + Numeric(_nGap,1,20000).ToString(Inv));
+                sb.AppendLine("Tol\t" + Numeric(_nTol,0,50).ToString(Inv));
                 sb.AppendLine("Sys\t" + _cmbSys.Text);
-                sb.AppendLine("Free\t" + (_cbFree.Checked ? 1 : 0));
-                sb.AppendLine("CheckSys\t" + (_cbSys.Checked ? 1 : 0));
+                sb.AppendLine("Free\t" + (_cbFree.IsChecked==true ? 1 : 0));
+                sb.AppendLine("CheckSys\t" + (_cbSys.IsChecked==true ? 1 : 0));
                 if (_cmbLink.SelectedItem is string ln) sb.AppendLine("Link\t" + ln);
                 // для быстрой кнопки «Выровнять выделенные»: что выравнивать и как
-                sb.AppendLine("Plan\t" + (_cbPlan.Checked ? 1 : 0));
-                sb.AppendLine("Height\t" + (_cbHeight.Checked ? 1 : 0));
-                sb.AppendLine("CloseGap\t" + (_cbGap.Checked ? 1 : 0));
-                sb.AppendLine("WholeRun\t" + (_rbRun.Checked ? 1 : 0));
+                sb.AppendLine("Plan\t" + (_cbPlan.IsChecked==true ? 1 : 0));
+                sb.AppendLine("Height\t" + (_cbHeight.IsChecked==true ? 1 : 0));
+                sb.AppendLine("CloseGap\t" + (_cbGap.IsChecked==true ? 1 : 0));
+                sb.AppendLine("WholeRun\t" + (_move.SelectedIndex==0 ? 1 : 0));
                 File.WriteAllText(FilePath, sb.ToString(), Encoding.UTF8);
             }
             catch { }
         }
 
-        void Log(string text) => _tbLog.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}\r\n");
 
-        GroupBox Group(string text, int x, int y, int w, int h)
-        {
-            var g = new GroupBox { Text = text, Left = x, Top = y, Width = w, Height = h };
-            Controls.Add(g);
-            return g;
-        }
-
-        static void Lbl(Control p, string text, int x, int y, int w) =>
-            p.Controls.Add(new Label { Text = text, Left = x, Top = y, Width = w, AutoEllipsis = true });
-
-        static NumericUpDown Num(Control p, int x, int y, double v, int min, int max, int inc)
-        {
-            var n = new NumericUpDown { Left = x, Top = y, Width = 90, Minimum = min, Maximum = max, Increment = inc,
-                                        Value = (decimal)Math.Max(min, Math.Min(max, v)), ThousandsSeparator = true };
-            p.Controls.Add(n);
-            return n;
-        }
+        void Log(string text){_tbLog.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}\r\n");_tbLog.ScrollToEnd();}
     }
 }

@@ -54,3 +54,6 @@ Owned WPF FluentDialog with distinct node summary, destination mode, linked/mode
 
 ## 4.7.2 checkpoint 8: network reports
 Migrated NetworkReportForm and NetworkGapForm to owned modal WPF FluentDialog with scrollable virtualized tables, typed row identity, summary, observation filter/count and explicit selection/export actions. Kept read-only graph/gap algorithms, exact thresholds, Excel export body, ID text representation and Revit selection after modal disposal. No changes to model, Bootstrap, channels or Command Strip. Native SaveFileDialog retained. CI and actual UI acceptance pending.
+
+## 4.7.2 checkpoint 9: pipe alignment
+Owned modal WPF FluentDialog with scrollable settings column, scoped table and explicit result/align actions, typed rows, wrapping descriptions/tooltips and log. Kept PipeAlignService geometry, transaction and confirmation, scope, whole-run option, tolerances and pipe_align.ini keys. Invalid/out-of-range numeric input rejects the action; changed search parameters invalidate prior results and require new analysis. Previously checked rows retain their state when toggling display of matching rows. Existing command adapter unchanged. CI pending (checkpoint 8 also pending); live Revit and DPI acceptance required.
