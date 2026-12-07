@@ -1,22 +1,62 @@
-"""Static UI inventory; not a visual or live Revit test."""
+"""Static UI inventory. It classifies source-level UI implementations; it is not a visual or live Revit test."""
 from pathlib import Path
 import re
-root=Path(__file__).resolve().parents[2]
-rows=[]
-legacy=[]
-for f in sorted((root/"src").rglob("*.cs")):
-    p=f.relative_to(root).as_posix()
-    c=f.read_text(encoding="utf-8-sig")
-    if re.search(r"RegisterDockablePane\s*\(|GetDockablePane\s*\(|IDockablePaneProvider",c):
-        legacy.append(p)
-    windows=bool(re.search(r":\s*(?:System\.Windows\.Forms\.)?Form\b|new\s+(?:System\.Windows\.Forms\.)?Form\s*[{(]|:\s*(?:System\.Windows\.)?Window\b|new\s+(?:System\.Windows\.)?Window\s*[{(]|new\s+FluentDialog\s*\(",c))
-    if windows:
-        style=", ".join(sorted(set(re.findall(r"(?:FluentTheme|TkSkin|WindowLayout|UiFit)\.(?:Apply|Attach)|FluentDialog",c)))) or "manual review"
-        rows.append((p,style))
-report=["# UI source inventory","", "Source-level detection only; visual/DPI/host acceptance remains manual.","","| File | Theme entry point detected |","|---|---|"]
-report.extend("| "+p+" | "+s+" |" for p,s in rows)
-report.extend(["","Native pane registrations/providers: "+str(len(legacy)),*legacy])
-out=root/"ui-audit.md"
-out.write_text("\n".join(report)+"\n",encoding="utf-8")
-print("Dialog source files:",len(rows),"; native pane references:",len(legacy))
-if legacy: raise SystemExit("Native pane implementation remains")
+
+root = Path(__file__).resolve().parents[2]
+rows = []
+panes = []
+counts = {"WPF FluentDialog": 0, "WPF custom window": 0, "WinForms with FluentTheme": 0, "WinForms pending redesign": 0}
+for f in sorted((root / "src").rglob("*.cs")):
+    path = f.relative_to(root).as_posix()
+    source = f.read_text(encoding="utf-8-sig")
+    if re.search(r"RegisterDockablePane\s*\(|GetDockablePane\s*\(|IDockablePaneProvider", source):
+        panes.append(path)
+
+    is_form = bool(re.search(
+        r":\s*(?:System\.Windows\.Forms\.)?Form\b|new\s+(?:System\.Windows\.Forms\.)?Form\s*[{(]",
+        source))
+    is_wpf_window = bool(re.search(
+        r":\s*(?:System\.Windows\.)?Window\b|new\s+(?:System\.Windows\.)?Window\s*[{(]",
+        source))
+    is_fluent_dialog = bool(re.search(r"new\s+FluentDialog\s*\(", source))
+    if not (is_form or is_wpf_window or is_fluent_dialog):
+        continue
+
+    if is_form:
+        if re.search(r"FluentTheme\.Apply\s*\(", source):
+            kind = "WinForms with FluentTheme (review layout/control coverage)"
+            counts["WinForms with FluentTheme"] += 1
+        else:
+            kind = "WinForms pending redesign"
+            counts["WinForms pending redesign"] += 1
+    elif is_fluent_dialog:
+        kind = "WPF FluentDialog"
+        counts["WPF FluentDialog"] += 1
+    else:
+        kind = "WPF custom window (manual review)"
+        counts["WPF custom window"] += 1
+    rows.append((path, kind))
+
+report = [
+    "# UI source inventory",
+    "",
+    "Static source classification only. It does not validate layout, DPI, theme switching, keyboard access, or live Revit behavior.",
+    "",
+    "| Implementation | Files |",
+    "|---|---:|",
+]
+report.extend(f"| {kind} | {count} |" for kind, count in counts.items())
+report.extend(["| **Total window/dialog source files** | **" + str(len(rows)) + "** |", "",
+               "| File | Implementation |", "|---|---|"])
+report.extend(f"| {path} | {kind} |" for path, kind in rows)
+report.extend(["", "Native dockable pane registrations/providers: " + str(len(panes)), *panes])
+report.extend(["", "Remaining WinForms requiring full per-file review:"])
+report.extend("- " + path for path, kind in rows if kind.startswith("WinForms"))
+out = root / "ui-audit.md"
+out.write_text("\n".join(report) + "\n", encoding="utf-8")
+print("Dialog source files:", len(rows), "; WPF FluentDialog:", counts["WPF FluentDialog"],
+      "; custom WPF:", counts["WPF custom window"],
+      "; WinForms:", counts["WinForms with FluentTheme"] + counts["WinForms pending redesign"],
+      "; native pane references:", len(panes))
+if panes:
+    raise SystemExit("Native pane implementation remains")

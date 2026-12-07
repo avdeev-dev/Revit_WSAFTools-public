@@ -1,20 +1,15 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Windows.Forms;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Selection;
-using Form = System.Windows.Forms.Form;
-using Label = System.Windows.Forms.Label;
-using Button = System.Windows.Forms.Button;
-using CheckBox = System.Windows.Forms.CheckBox;
-using Control = System.Windows.Forms.Control;
 using TaskDialog = Autodesk.Revit.UI.TaskDialog;
+using System.Windows;
+using System.Windows.Controls;
 
 namespace VKiPT.Utilities
 {
@@ -61,40 +56,31 @@ namespace VKiPT.Utilities
                     }
                 }
                 catch { }
-                using (var f = new Form
-                {
-                    Text = Title, Font = new Font("Segoe UI", 9f), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
-                    StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(440, 252)
-                })
-                {
-                    FormHandle.Ensure(f);
-                    f.Controls.Add(new Label { Text = $"Выбрано элементов: {sel.Count}. Угол поворота, °:", Left = 10, Top = 12, Width = 420 });
-                    f.Controls.Add(new Label { Text = "по часовой:", Left = 10, Top = 43, Width = 110 });
-                    var nCw = new NumericUpDown { Left = 124, Top = 40, Width = 90, Minimum = 0, Maximum = 360, DecimalPlaces = 2, Increment = 5, Value = (decimal)Math.Max(0, Math.Min(360, cw)) };
-                    f.Controls.Add(new Label { Text = "против часовой:", Left = 228, Top = 43, Width = 110 });
-                    var nCcw = new NumericUpDown { Left = 340, Top = 40, Width = 90, Minimum = 0, Maximum = 360, DecimalPlaces = 2, Increment = 5, Value = (decimal)Math.Max(0, Math.Min(360, ccw)) };
-                    if (nCw.Value > 0 && nCcw.Value > 0) nCcw.Value = 0;
-                    // заполняется одно поле — второе обнуляется
-                    nCw.ValueChanged += (s, e) => { if (nCw.Value > 0) nCcw.Value = 0; };
-                    nCcw.ValueChanged += (s, e) => { if (nCcw.Value > 0) nCw.Value = 0; };
-                    var cbBranch = new CheckBox { Text = "Поворачивать всё ответвление (присоединённые элементы за выбранными)", Left = 10, Top = 76, Width = 420, Checked = branch };
-                    UiTips.New().SetToolTip(cbBranch, "Отмечено — вместе с выбранными поворачиваются присоединённые к ним трубы, фитинги, арматура и приборы дальше по ответвлению. " +
-                                                      "Элементы на оси поворота (магистраль) не поворачиваются и не сдвигаются.");
-                    f.Controls.Add(new Label
-                    {
-                        Text = "После «OK» выберите трубу, вокруг оси которой поворачивать (только трубы, присоединённые к выбранным элементам). " +
-                               "Направление: если ось направлена «на вас» на текущем виде (стояк на плане) — как видно на экране; иначе — если смотреть " +
-                               "от выбранных элементов вдоль выбранной трубы. Уклон трубы учитывается.",
-                        Left = 10, Top = 106, Width = 420, Height = 94, ForeColor = SystemColors.GrayText
-                    });
-                    var ok = new Button { Text = "OK", Left = 250, Top = 212, Width = 86, Height = 30, DialogResult = DialogResult.OK };
-                    var cancel = new Button { Text = "Отмена", Left = 344, Top = 212, Width = 86, Height = 30, DialogResult = DialogResult.Cancel };
-                    f.Controls.AddRange(new Control[] { nCw, nCcw, cbBranch, ok, cancel });
-                    f.AcceptButton = ok; f.CancelButton = cancel;
-                    FluentTheme.Apply(f);
-                    if (f.ShowDialog(new WindowWrapper(data.Application.MainWindowHandle)) != DialogResult.OK) return Result.Cancelled;
-                    cw = (double)nCw.Value; ccw = (double)nCcw.Value; branch = cbBranch.Checked;
-                }
+                var dialog=new FluentDialog(data.Application.MainWindowHandle,Title,720,540,540,420);
+                var body=new StackPanel();
+                body.Children.Add(dialog.Text($"Выбрано элементов: {sel.Count}. Угол поворота, °",15));
+                var grid=new Grid();
+                grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition());
+                var cwPanel=new StackPanel();var ccwPanel=new StackPanel();
+                var nCw=new FluentNumberField(dialog,cwPanel,"По часовой",cw,0,360,2);
+                var nCcw=new FluentNumberField(dialog,ccwPanel,"Против часовой",ccw,0,360,2);
+                Grid.SetColumn(ccwPanel,1);grid.Children.Add(cwPanel);grid.Children.Add(ccwPanel);
+                if(nCw.TryRead(out var initialCw)&&initialCw>0)nCcw.Box.Text="0";
+                else if(nCcw.TryRead(out var initialCcw)&&initialCcw>0)nCw.Box.Text="0";
+                nCw.Box.TextChanged+=(s,e)=>{if(nCw.TryRead(out var v)&&v>0)nCcw.Box.Text="0";};
+                nCcw.Box.TextChanged+=(s,e)=>{if(nCcw.TryRead(out var v)&&v>0)nCw.Box.Text="0";};
+                body.Children.Add(grid);
+                var cbBranch=dialog.Check("",branch);cbBranch.Content=dialog.Text("Поворачивать всё ответвление (присоединённые элементы за выбранными)");cbBranch.ToolTip="Отмечено — вместе с выбранными поворачиваются присоединённые к ним трубы, фитинги, арматура и приборы дальше по ответвлению. Элементы на оси поворота (магистраль) не поворачиваются и не сдвигаются.";
+                body.Children.Add(cbBranch);
+                body.Children.Add(dialog.Panel(dialog.Text("После подтверждения выберите трубу, вокруг оси которой поворачивать (только трубы, присоединённые к выбранным элементам). Направление: если ось направлена «на вас» на текущем виде (стояк на плане) — как видно на экране; иначе — если смотреть от выбранных элементов вдоль выбранной трубы. Уклон трубы учитывается.",12,dialog.Muted)));
+                dialog.SetBody(dialog.Scroll(body));
+                dialog.SetActions("Продолжить",()=>{
+                    if(!nCw.Validate(dialog,out var vCw)||!nCcw.Validate(dialog,out var vCcw))return false;
+                    cw=vCw;ccw=vCcw;branch=cbBranch.IsChecked==true;
+                    if(cw>0)ccw=0;else if(ccw>0)cw=0;
+                    return true;
+                });
+                if(dialog.ShowDialog()!=true)return Result.Cancelled;
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(Ini));
