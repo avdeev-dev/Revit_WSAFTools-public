@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Autodesk.Revit.DB;
+using WpfGrid = System.Windows.Controls.WpfGrid;
 using BIC = Autodesk.Revit.DB.BuiltInCategory;
 
 namespace VKiPT.Utilities
@@ -94,12 +95,12 @@ namespace VKiPT.Utilities
         {
             var p=new StackPanel{Margin=new Thickness(4,3,4,5)};p.Children.Add(_dialog.Text(caption,12,_dialog.Muted));p.Children.Add(control);return p;
         }
-        Grid Two(UIElement left,UIElement right,double leftWeight=1,double rightWeight=1)
+        WpfGrid Two(UIElement left,UIElement right,double leftWeight=1,double rightWeight=1)
         {
-            var g=new Grid{Margin=new Thickness(0,2,0,2)};
+            var g=new WpfGrid{Margin=new Thickness(0,2,0,2)};
             g.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(leftWeight,GridUnitType.Star)});
             g.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(rightWeight,GridUnitType.Star)});
-            Grid.SetColumn(right,1);g.Children.Add(left);g.Children.Add(right);return g;
+            WpfGrid.SetColumn(right,1);g.Children.Add(left);g.Children.Add(right);return g;
         }
         Button MakeAction(string text,Action click){var b=_dialog.MakeButton(text);b.Click+=(s,e)=>click();return b;}
         void AddTabs(StackPanel body,string[] names,UIElement[] pages)
@@ -108,17 +109,6 @@ namespace VKiPT.Utilities
             for(int i=0;i<pages.Length;i++){pages[i].Visibility=i==0?Visibility.Visible:Visibility.Collapsed;body.Children.Add(pages[i]);}
             tabs.Changed+=i=>{for(int k=0;k<pages.Length;k++)pages[k].Visibility=k==i?Visibility.Visible:Visibility.Collapsed;};
         }
-        FluentCheckList CheckList(IEnumerable values)
-        {
-            var list=new FluentCheckList(_dialog){Height=165};
-            foreach(var value in values)
-            {
-                if(value is ModelSource src)list.Add(src,src.DisplayName,true);
-                else if(value is CatItem cat)list.Add(cat,cat.Name,true);
-            }
-            return list;
-        }
-
         void BuildUi()
         {
             var body=new StackPanel();
@@ -192,7 +182,7 @@ namespace VKiPT.Utilities
             table.Children.Add(_grid);
             var bulk=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
             _nBulk=new FluentNumberField(_dialog,bulk,"Высота для выделенных строк, мм",Clamp(_s.MinClearHeightMm,100,20000),100,20000);
-            bulk.Children.Add(MakeAction("Применить",ApplyBulk));table.Children.Add(bulk);
+            _btnBulk=MakeAction("Применить",ApplyBulk);bulk.Children.Add(_btnBulk);table.Children.Add(bulk);
             _cbOutside=_dialog.Check("Проверять места вне помещений (по общей минимальной высоте)",_s.CheckOutsideRooms);
             table.Children.Add(_cbOutside);
             table.Children.Add(_dialog.Text("Отмечаются только места, где расстояние от пола до низа элемента меньше высоты, заданной для типа помещения. Снимите «Проверять», чтобы исключить тип из проверки.",12,_dialog.Muted));
@@ -212,6 +202,7 @@ namespace VKiPT.Utilities
             if(_btnLoad!=null)_btnLoad.IsEnabled=on;
             if(_grid!=null)_grid.IsEnabled=on;
             if(_nBulk!=null)_nBulk.Box.IsEnabled=on;
+            if(_btnBulk!=null)_btnBulk.IsEnabled=on;
             if(_cbOutside!=null)_cbOutside.IsEnabled=on;
         }
         string CurrentParam()
@@ -294,14 +285,14 @@ namespace VKiPT.Utilities
         void RebuildDisciplineRows()
         {
             _disciplineRows.Children.Clear();_discEditors.Clear();
-            var header=new Grid{Margin=new Thickness(3,0,3,4)};
+            var header=new WpfGrid{Margin=new Thickness(3,0,3,4)};
             header.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(150)});
             header.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
             header.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(110)});
             header.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(38)});
             var h0=_dialog.Text("Раздел",12,_dialog.Muted);header.Children.Add(h0);
-            var h1=_dialog.Text("Ключевые слова",12,_dialog.Muted);Grid.SetColumn(h1,1);header.Children.Add(h1);
-            var h2=_dialog.Text("Цвет",12,_dialog.Muted);Grid.SetColumn(h2,2);header.Children.Add(h2);
+            var h1=_dialog.Text("Ключевые слова",12,_dialog.Muted);WpfGrid.SetColumn(h1,1);header.Children.Add(h1);
+            var h2=_dialog.Text("Цвет",12,_dialog.Muted);WpfGrid.SetColumn(h2,2);header.Children.Add(h2);
             _disciplineRows.Children.Add(header);
             foreach(var d in _discs)
             {
@@ -311,12 +302,12 @@ namespace VKiPT.Utilities
                 ed.Name.LostFocus+=(s,e)=>{SyncDiscs();RefreshSources();};
                 ed.Keywords.LostFocus+=(s,e)=>{SyncDiscs();RefreshSources();};
                 PaintDisc(ed);
-                var row=new Grid{Margin=new Thickness(3,2,3,2)};
+                var row=new WpfGrid{Margin=new Thickness(3,2,3,2)};
                 row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(150)});
                 row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
                 row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(110)});
                 row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(38)});
-                row.Children.Add(ed.Name);Grid.SetColumn(ed.Keywords,1);row.Children.Add(ed.Keywords);Grid.SetColumn(ed.Color,2);row.Children.Add(ed.Color);Grid.SetColumn(ed.Remove,3);row.Children.Add(ed.Remove);
+                row.Children.Add(ed.Name);WpfGrid.SetColumn(ed.Keywords,1);row.Children.Add(ed.Keywords);WpfGrid.SetColumn(ed.Color,2);row.Children.Add(ed.Color);WpfGrid.SetColumn(ed.Remove,3);row.Children.Add(ed.Remove);
                 _disciplineRows.Children.Add(row);_discEditors.Add(ed);
             }
         }
@@ -349,23 +340,23 @@ namespace VKiPT.Utilities
         void BuildSourceRows()
         {
             _sourceRows.Children.Clear();_sourceEditors.Clear();
-            var header=new Grid{Margin=new Thickness(3,0,3,4)};
+            var header=new WpfGrid{Margin=new Thickness(3,0,3,4)};
             header.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(2,GridUnitType.Star)});
             header.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
             header.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
             var h0=_dialog.Text("Модель",12,_dialog.Muted);header.Children.Add(h0);
-            var h1=_dialog.Text("Определено автоматически",12,_dialog.Muted);Grid.SetColumn(h1,1);header.Children.Add(h1);
-            var h2=_dialog.Text("Назначить",12,_dialog.Muted);Grid.SetColumn(h2,2);header.Children.Add(h2);
+            var h1=_dialog.Text("Определено автоматически",12,_dialog.Muted);WpfGrid.SetColumn(h1,1);header.Children.Add(h1);
+            var h2=_dialog.Text("Назначить",12,_dialog.Muted);WpfGrid.SetColumn(h2,2);header.Children.Add(h2);
             _sourceRows.Children.Add(header);
             foreach(var src in _sources)
             {
                 var ed=new SourceDisciplineEditor{Source=src,Auto=_dialog.Text("",12),Assigned=FluentTable.Combo(_dialog,new[]{AutoItem})};
-                var row=new Grid{Margin=new Thickness(3,2,3,2)};
+                var row=new WpfGrid{Margin=new Thickness(3,2,3,2)};
                 row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(2,GridUnitType.Star)});
                 row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
                 row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
                 var name=_dialog.Text(src.DisplayName,12);name.ToolTip=src.DisplayName;row.Children.Add(name);
-                Grid.SetColumn(ed.Auto,1);row.Children.Add(ed.Auto);Grid.SetColumn(ed.Assigned,2);row.Children.Add(ed.Assigned);
+                WpfGrid.SetColumn(ed.Auto,1);row.Children.Add(ed.Auto);WpfGrid.SetColumn(ed.Assigned,2);row.Children.Add(ed.Assigned);
                 _sourceRows.Children.Add(row);_sourceEditors.Add(ed);
             }
         }

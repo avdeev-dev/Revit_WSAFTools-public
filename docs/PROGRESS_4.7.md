@@ -163,3 +163,7 @@ Migrated the low-height settings form to owned WPF FluentDialog with four task-o
 
 ## 4.7.3 WIP: clear-height settings migration
 Migrated the clear-height settings form to owned WPF FluentDialog with four pages, WPF DataGrid for room rules, typed checklists, editable discipline/source assignment rows, color picker and tile-template validation. Preserved CheckSettings and INI schema, room parameter semantics, source defaults, validation ranges, Revit-side RoomReader/PlanRegionTiles calls, and command analysis/transaction flow. Build and live Revit validation pending.
+
+
+## 4.7.3 WPF migration compile fixes
+The first SettingsForm compile exposed the Revit `Grid`/WPF `Grid` ambiguity and an unused non-generic IEnumerable helper. Added an explicit WPF Grid alias, removed the unused helper, and wired the bulk-height button to the rooms enable state. Moved low-height vertical threshold restore into the settings parse path. CI rerun pending.

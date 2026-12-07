@@ -446,7 +446,7 @@ namespace VKiPT.Utilities
                 _cbPaintZone.IsChecked=S("PaintZone","1")=="1";
                 _cmbLabelMode.SelectedIndex=int.TryParse(S("LabelMode","0"),out int lm)?Math.Max(0,Math.Min(2,lm)):0;
                 _nCluster.Box.Text=S("Cluster","2000");_cbSkipVert.IsChecked=S("SkipVert","0")=="1";
-                _cbVisible.IsChecked=S("VisibleOnly","1")=="1";_cbLight.IsChecked=S("Light","1")=="1";
+                _cbVisible.IsChecked=S("VisibleOnly","1")=="1";_cbLight.IsChecked=S("Light","1")=="1";_nVertDeg.Box.Text=S("VertDeg","45");
                 _cbZoneColors.IsChecked=S("ZoneColors","0")=="1";_cbLightDepth.IsChecked=S("LightDepth","0")=="1";
                 _cmbLightSet.SelectedIndex=S("LightSet","1")=="0"?0:1;_nDedupe.Box.Text=S("Dedupe","5000");
                 _cbSpread.IsChecked=S("Spread","1")=="1";_cbCombine.IsChecked=S("Combine","1")=="1";_cbDriveDepth.IsChecked=S("DriveDepth","0")=="1";
@@ -465,13 +465,8 @@ namespace VKiPT.Utilities
                 _cbPaint.IsChecked=S("Paint","1")=="1";_cbDelete.IsChecked=S("Delete","1")=="1";
             }
             finally{_loading=false;}
-            _nVertDeg.Box.Text=SValue(FilePath,"VertDeg","45");_nVertDeg.Box.IsEnabled=_cbSkipVert.IsChecked==true;
+            _nVertDeg.Box.IsEnabled=_cbSkipVert.IsChecked==true;
             _cmbFloorWs.IsEnabled=_cmbHeightFrom.SelectedIndex>0;
-        }
-        static string SValue(string path,string key,string fallback)
-        {
-            try{if(File.Exists(path))foreach(var line in File.ReadAllLines(path,Encoding.UTF8)){var p=line.Split('\t');if(p.Length>=2&&p[0]==key)return p[1];}}catch{}
-            return fallback;
         }
         void SaveSettings(string catName)
         {
