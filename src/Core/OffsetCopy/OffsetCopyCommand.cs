@@ -63,40 +63,25 @@ namespace VKiPT.Utilities
                 catch { }
                 var systems = new FilteredElementCollector(doc).OfClass(typeof(PipingSystemType)).Cast<PipingSystemType>()
                     .Select(s => s.Name).OrderBy(n => n, NaturalComparer.Instance).ToList();
-                using (var f = new Form
-                {
-                    Text = title, Font = new Font("Segoe UI", 9f), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
-                    StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(540, 280)
-                })
-                {
-                    FormHandle.Ensure(f);
-                    f.Controls.Add(new Label { Text = $"Выбрано труб: {pipes.Count}", Left = 10, Top = 12, Width = 520 });
-                    f.Controls.Add(new Label { Text = "Смещение от оси, мм:", Left = 10, Top = 43, Width = 180 });
-                    var off = new NumericUpDown { Left = 194, Top = 40, Width = 100, Minimum = 1, Maximum = 100000, Increment = 10, Value = (decimal)Math.Max(1, Math.Min(100000, o.OffsetMm)) };
-                    f.Controls.Add(new Label { Text = "Количество копий:", Left = 310, Top = 43, Width = 140 });
-                    var cnt = new NumericUpDown { Left = 454, Top = 40, Width = 76, Minimum = 1, Maximum = 20, Value = Math.Max(1, Math.Min(20, o.Copies)) };
-                    var same = new CheckBox { Text = "Оставить такую же систему", Left = 10, Top = 76, Width = 460, Checked = o.SameSystem };
-                    f.Controls.Add(new Label { Text = "Система копий:", Left = 10, Top = 109, Width = 180 });
-                    var sys = new ComboBox { Left = 194, Top = 106, Width = 336, DropDownStyle = ComboBoxStyle.DropDownList };
-                    foreach (var s in systems) sys.Items.Add(s);
-                    int si = sys.Items.IndexOf(o.SystemName); if (sys.Items.Count > 0) sys.SelectedIndex = Math.Max(0, si);
-                    sys.Enabled = !same.Checked;
-                    same.CheckedChanged += (s, e) => sys.Enabled = !same.Checked;
-                    var insul = new CheckBox { Text = "Копировать изоляцию труб", Left = 10, Top = 138, Width = 460, Checked = o.CopyInsulation };
-                    f.Controls.Add(new Label
-                    {
-                        Text = "После «ОК» щёлкните на плане с той стороны трассы, куда сместить копию. Несколько копий — каждая на шаг дальше.",
-                        Left = 10, Top = 168, Width = 520, Height = 60, ForeColor = SystemColors.GrayText
-                    });
-                    var ok = new Button { Text = "ОК", Left = 346, Top = 240, Width = 90, Height = 30, DialogResult = DialogResult.OK };
-                    var cancel = new Button { Text = "Отмена", Left = 440, Top = 240, Width = 90, Height = 30, DialogResult = DialogResult.Cancel };
-                    f.Controls.AddRange(new Control[] { off, cnt, same, sys, insul, ok, cancel });
-                    f.AcceptButton = ok; f.CancelButton = cancel;
-                    FluentTheme.Apply(f);
-                    if (f.ShowDialog(new WindowWrapper(data.Application.MainWindowHandle)) != DialogResult.OK) return Result.Cancelled;
-                    o.OffsetMm = (double)off.Value; o.Copies = (int)cnt.Value; o.SameSystem = same.Checked;
-                    o.SystemName = sys.SelectedItem as string ?? ""; o.CopyInsulation = insul.Checked;
-                }
+                var d=new FluentDialog(data.Application.MainWindowHandle,title,560,490,420,340);
+                var body=new System.Windows.Controls.StackPanel();
+                body.Children.Add(d.Text($"Выбрано труб: {pipes.Count}",15));
+                var off=new FluentNumberField(d,body,"Смещение от оси, мм",o.OffsetMm,1,100000);
+                var cnt=new FluentNumberField(d,body,"Количество копий",o.Copies,1,20);
+                var same=d.Check("Оставить такую же систему",o.SameSystem);body.Children.Add(same);
+                body.Children.Add(d.Text("Система копий",12,d.Muted));
+                var sys=FluentTable.Combo(d,systems);int si=systems.IndexOf(o.SystemName);
+                if(systems.Count>0)sys.SelectedIndex=Math.Max(0,si);
+                sys.IsEnabled=same.IsChecked!=true;body.Children.Add(sys);
+                same.Checked+=(s,e)=>sys.IsEnabled=false;same.Unchecked+=(s,e)=>sys.IsEnabled=true;
+                var insul=d.Check("Копировать изоляцию труб",o.CopyInsulation);body.Children.Add(insul);
+                body.Children.Add(d.Text("После продолжения щёлкните на плане с той стороны трассы, куда сместить копию. Несколько копий — каждая на шаг дальше.",12,d.Muted));
+                d.SetBody(d.Scroll(body));d.SetActions("Продолжить",()=>{
+                    if(!off.Validate(d,out var distance)||!cnt.Validate(d,out var copies))return false;
+                    o.OffsetMm=distance;o.Copies=(int)copies;o.SameSystem=same.IsChecked==true;
+                    o.SystemName=sys.SelectedItem as string??"";o.CopyInsulation=insul.IsChecked==true;return true;
+                });
+                if(d.ShowDialog()!=true)return Result.Cancelled;
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(Ini));

@@ -232,31 +232,20 @@ namespace VKiPT.Utilities
         }
         static Options Ask(IntPtr owner,int count)
         {
-            using(var f=new WF.Form{Text=Title,Font=new Font("Segoe UI",9),AutoScaleDimensions=new SizeF(96,96),AutoScaleMode=WF.AutoScaleMode.Dpi,
-                StartPosition=WF.FormStartPosition.CenterParent,FormBorderStyle=WF.FormBorderStyle.FixedDialog,ShowInTaskbar=false,MinimizeBox=false,MaximizeBox=false,ClientSize=new Size(520,265)})
-            {
-                var layout=new WF.TableLayoutPanel{Dock=WF.DockStyle.Fill,Padding=new WF.Padding(12),ColumnCount=1,RowCount=7};
-                layout.RowStyles.Add(new WF.RowStyle(WF.SizeType.AutoSize));
-                layout.RowStyles.Add(new WF.RowStyle(WF.SizeType.AutoSize));
-                for(int i=0;i<3;i++)layout.RowStyles.Add(new WF.RowStyle(WF.SizeType.AutoSize));
-                layout.RowStyles.Add(new WF.RowStyle(WF.SizeType.Percent,100));
-                layout.RowStyles.Add(new WF.RowStyle(WF.SizeType.AutoSize));
-                layout.Controls.Add(new WF.Label{Text="Межосевое расстояние, мм ("+count+" труб)",AutoSize=true},0,0);
-                var value=new WF.NumericUpDown{Minimum=1,Maximum=100000,DecimalPlaces=1,Increment=10,Value=200,Dock=WF.DockStyle.Top};
-                layout.Controls.Add(value,0,1);
-                var connected=new WF.CheckBox{Text="Перемещать подключённые трубы (с проверкой соединений)",Checked=true,AutoSize=true};
-                var groups=new WF.CheckBox{Text="Перемещать экземпляры групп целиком",Checked=true,AutoSize=true};
-                var whole=new WF.CheckBox{Text="Вместе с соосным участком и его деталями",Checked=false,AutoSize=true};
-                connected.CheckedChanged+=(s,e)=>whole.Enabled=connected.Checked;
-                layout.Controls.Add(connected,0,2);layout.Controls.Add(groups,0,3);layout.Controls.Add(whole,0,4);
-                layout.Controls.Add(new WF.Label{Text="Крайняя левая (для горизонтальных на экране — верхняя) труба неподвижна. Смежные участки Revit может подстроить; группы не разбираются.",Dock=WF.DockStyle.Fill},0,5);
-                var buttons=new WF.FlowLayoutPanel{AutoSize=true,FlowDirection=WF.FlowDirection.RightToLeft,Dock=WF.DockStyle.Fill};
-                var ok=new WF.Button{Text="Выставить",AutoSize=true,DialogResult=WF.DialogResult.OK};
-                var cancel=new WF.Button{Text="Отмена",AutoSize=true,DialogResult=WF.DialogResult.Cancel};
-                buttons.Controls.Add(cancel);buttons.Controls.Add(ok);layout.Controls.Add(buttons,0,6);
-                f.Controls.Add(layout);f.AcceptButton=ok;f.CancelButton=cancel;FluentTheme.Apply(f);
-                return f.ShowDialog(new WindowWrapper(owner))==WF.DialogResult.OK?new Options{Gap=(double)value.Value,Connected=connected.Checked,Groups=groups.Checked,WholeRun=connected.Checked&&whole.Checked}:null;
-            }
+            var d=new FluentDialog(owner,Title,560,450,420,320);
+            var body=new System.Windows.Controls.StackPanel();
+            var value=new FluentNumberField(d,body,"Межосевое расстояние, мм ("+count+" труб)",200,1,100000,1);
+            var connected=d.Check("",true);connected.Content=d.Text("Перемещать подключённые трубы (с проверкой соединений)");body.Children.Add(connected);
+            var groups=d.Check("",true);groups.Content=d.Text("Перемещать экземпляры групп целиком");body.Children.Add(groups);
+            var whole=d.Check("",false);whole.Content=d.Text("Вместе с соосным участком и его деталями");body.Children.Add(whole);
+            connected.Checked+=(s,e)=>whole.IsEnabled=true;connected.Unchecked+=(s,e)=>whole.IsEnabled=false;
+            body.Children.Add(d.Text("Крайняя левая (для горизонтальных на экране — верхняя) труба неподвижна. Смежные участки Revit может подстроить; группы не разбираются.",12,d.Muted));
+            Options answer=null;
+            d.SetBody(d.Scroll(body));d.SetActions("Выставить",()=>{
+                if(!value.Validate(d,out var gap))return false;
+                answer=new Options{Gap=gap,Connected=connected.IsChecked==true,Groups=groups.IsChecked==true,WholeRun=connected.IsChecked==true&&whole.IsChecked==true};return true;
+            });
+            return d.ShowDialog()==true?answer:null;
         }
         public Result Execute(ExternalCommandData data,ref string message,ElementSet elements)
         {

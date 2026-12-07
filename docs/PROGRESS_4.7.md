@@ -117,3 +117,6 @@ AutoTagForm now uses owned WPF FluentDialog; separate command modes with indepen
 
 ## 4.7.2 checkpoint 22: ribbon settings
 Migrated RibbonSettingsCommand (ordinary Revit ribbon, not Command Strip) to owned FluentDialog with grouped nested functions, search, counts, expand/collapse, select all and tooltip preference. Preserve independent block and item choices, skip/filter rules, hidden-file names and format, loader refresh callback, settings panel exclusion. No loader, Bootstrap or channel changes. CI pending. Remaining audit must distinguish historical coordination forms, active auxiliary dialogs and native OS/Revit dialogs. Manual visual acceptance pending.
+
+## 4.7.2 checkpoint 23: inline auxiliary dialogs
+Source audit found inline WinForms dialogs missed by filename-based inventory. Migrated offset copy, pipe spacing and multi-build settings to owned FluentDialog. Added scoped FluentNumberField with finite, bounded, precision-aware validation. Preserve original option defaults/ranges, save timing, selection and geometry/transaction code. Remaining known inline forms: ModelAnglesCommand and BoxCorrectSettingsCommand; continue complete source audit. No Bootstrap or channel changes. CI pending.
