@@ -1,89 +1,98 @@
 using System;
-using System.Drawing;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Windows.Forms;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
 
 namespace VKiPT.Utilities
 {
-    /// <summary>Всплывающее напоминание в правом нижнем углу экрана; не забирает фокус у Revit.</summary>
-    internal sealed class TkToast : Form
+    // A normal transient WPF notification, never a dockable pane or AppBar.
+    // WS_EX_NOACTIVATE plus WM_MOUSEACTIVATE prevent mouse actions stealing
+    // Revit's focus; the buttons still receive clicks.
+    internal sealed class TkToast:Window
     {
         public readonly string TaskId;
         readonly TkApp _app;
-        readonly string _path, _key;
-        readonly bool _shared;
-
-        protected override bool ShowWithoutActivation => true;
-
-        protected override CreateParams CreateParams
-        {
-            get
-            {
-                var cp = base.CreateParams;
-                cp.ExStyle |= 0x08000000 | 0x00000080;    // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW — без кнопки на панели задач и без фокуса
-                return cp;
-            }
-        }
-
+        readonly string _path,_key;
+        readonly bool _shared,_overdue;
+        readonly Border frame;
+        readonly TextBlock head,title,info;
+        readonly ScrollViewer textScroll;
+        readonly List<Tuple<Button,bool>> buttons=new List<Tuple<Button,bool>>();
+        const int GWL_EXSTYLE=-20,WS_EX_NOACTIVATE=0x08000000,WS_EX_TOOLWINDOW=0x80;
+        const int WM_MOUSEACTIVATE=0x21,MA_NOACTIVATE=3;
+        [DllImport("user32.dll",EntryPoint="GetWindowLongW")]static extern int GetWindowLong(IntPtr h,int index);
+        [DllImport("user32.dll",EntryPoint="SetWindowLongW")]static extern int SetWindowLong(IntPtr h,int index,int value);
         static string WhenText(int code) =>
             code == 0 ? "Сегодня срок задачи" :
             code == -1 ? "⚠ Срок задачи наступил" :
             code >= 60 ? $"Через {code / 60} ч срок задачи" : $"Через {code} мин срок задачи";
 
-        public TkToast(TkApp app, TaskItem t, string path, bool shared, int code, string key)
+
+        public TkToast(TkApp app,TaskItem t,string path,bool shared,int code,string key)
         {
-            _app = app; _path = path; _shared = shared; _key = key; TaskId = t.Id;
-            FormBorderStyle = FormBorderStyle.None;
-            ShowInTaskbar = false;
-            TopMost = true;
-            StartPosition = FormStartPosition.Manual;
-            Font = new Font("Segoe UI", 9f);
-            Width = 390;
-            AutoSize = true;
-            AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            Padding = new Padding(2);
-
-            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(10, 8, 10, 10) };
-            var head = new Label { Text = "⏰ " + WhenText(code), AutoSize = true, MaximumSize = new Size(360, 0), Tag = "dim" };
-            var title = new Label { Text = t.Title, AutoSize = true, MaximumSize = new Size(360, 0), Font = new Font(Font.FontFamily, 11f, FontStyle.Bold), Margin = new Padding(0, 4, 0, 2) };
-            string where = shared ? "Проект «" + Path.GetFileName(path).Replace(".tasks.json", "") + "»" : "Личная задача";
-            var info = new Label
-            {
-                Text = $"Срок: {t.DueText()}   ·   {where}" + (t.Link != null ? $"\n{(t.Link.IsSheet ? "📄 " : "🔗 ")}{t.Link.ViewName}" : ""),
-                AutoSize = true, MaximumSize = new Size(360, 0), Tag = "dim"
+            _app=app;_path=path;_shared=shared;_key=key;TaskId=t.Id;_overdue=code==-1;
+            Title="Напоминание — Задачи ВКиПТ";
+            WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;ShowInTaskbar=false;Topmost=true;ShowActivated=false;
+            SizeToContent=SizeToContent.Height;Width=390;MaxHeight=Math.Max(180,SystemParameters.WorkArea.Height*0.65);
+            WindowStartupLocation=WindowStartupLocation.Manual;Left=SystemParameters.WorkArea.Right-Width-12;Top=Math.Max(SystemParameters.WorkArea.Top+12,SystemParameters.WorkArea.Bottom-240);
+            FontFamily=new FontFamily("Segoe UI");FontSize=13;UseLayoutRounding=true;SnapsToDevicePixels=true;
+            SourceInitialized+=(o,e)=>{
+                var h=new WindowInteropHelper(this).Handle;
+                SetWindowLong(h,GWL_EXSTYLE,GetWindowLong(h,GWL_EXSTYLE)|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW);
+                HwndSource.FromHwnd(h)?.AddHook(MouseActivate);
             };
-            var btns = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, Margin = new Padding(0, 8, 0, 0), MaximumSize = new Size(366, 0) };
-            Button B(string text, Action a, bool primary = false)
+            var body=new DockPanel{LastChildFill=true};
+            var actions=new WrapPanel{Margin=new Thickness(0,8,0,0)};
+            Button B(string caption,Action action,bool primary=false)
             {
-                var b = new Button { Text = text, AutoSize = true, Padding = new Padding(4, 1, 4, 1), Margin = new Padding(0, 0, 6, 4), Tag = primary ? "primary" : null };
-                b.Click += (s, e) => a();
-                return b;
+                var b=new Button{Content=caption,MinHeight=30,Padding=new Thickness(10,4,10,4),Margin=new Thickness(2),BorderThickness=new Thickness(1),Cursor=Cursors.Hand};
+                b.Click+=(o,e)=>CrashLog.Safe(action,"задачи: напоминание");buttons.Add(Tuple.Create(b,primary));return b;
             }
-            btns.Controls.Add(B("Открыть", () => { OpenTask(); Close(); }, true));
-            if (t.Link != null) btns.Controls.Add(B("К виду", () => _app.GoTo(t.Link)));
-            btns.Controls.Add(B("Выполнено", () => { Done(); Close(); }));
-            btns.Controls.Add(B("Отложить 15 мин", () => { ReminderLog.Snooze(_key, DateTime.Now.AddMinutes(15)); Close(); }));
-            btns.Controls.Add(B("✕ Закрыть", Close));                // просто закрыть (напоминание уже показано — повторно не всплывёт)
-
-            flow.Controls.AddRange(new Control[] { head, title, info, btns });
-            Controls.Add(flow);
-            // крестик в правом верхнем углу и Esc — тоже закрыть
-            var closeX = new Label { Text = "✕", AutoSize = false, Size = new Size(22, 22), TextAlign = ContentAlignment.MiddleCenter, Cursor = Cursors.Hand, Tag = "dim" };
-            closeX.Click += (s, e) => { try { Close(); } catch { } };
-            Controls.Add(closeX);
-            closeX.BringToFront();
-            Layout += (s, e) => { try { closeX.Location = new Point(ClientSize.Width - closeX.Width - 6, 6); } catch { } };
-            KeyPreview = true;
-            KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) try { Close(); } catch { } };
-            TkSkin.Apply(this);
-            BackColor = code == -1 ? TkSkin.Red : TkSkin.Accent;     // цветная рамка вокруг карточки
-            flow.BackColor = TkSkin.Card;
-            foreach (Control c in flow.Controls) if (c is Label) c.BackColor = TkSkin.Card;
-            closeX.BackColor = TkSkin.Card; closeX.ForeColor = TkSkin.Text2;
-            btns.BackColor = TkSkin.Card;
+            actions.Children.Add(B("Открыть",()=>{OpenTask();Close();},true));
+            if(t.Link!=null)actions.Children.Add(B("К виду",()=>_app.GoTo(t.Link)));
+            actions.Children.Add(B("Выполнено",()=>{Done();Close();}));
+            actions.Children.Add(B("Отложить 15 мин",()=>{ReminderLog.Snooze(_key,DateTime.Now.AddMinutes(15));Close();}));
+            actions.Children.Add(B("Закрыть",Close));
+            DockPanel.SetDock(actions,Dock.Bottom);body.Children.Add(actions);
+            var labels=new StackPanel();
+            head=new TextBlock{Text="⏰ "+WhenText(code),TextWrapping=TextWrapping.Wrap,FontSize=12};
+            title=new TextBlock{Text=t.Title,FontSize=16,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,5,0,5)};
+            string where=shared?"Проект «"+Path.GetFileName(path).Replace(".tasks.json","")+"»":"Личная задача";
+            info=new TextBlock{Text=$"Срок: {t.DueText()} · {where}"+(t.Link!=null?$"\n{(t.Link.IsSheet?"Лист: ":"Вид: ")}{t.Link.ViewName}":""),TextWrapping=TextWrapping.Wrap,FontSize=12};
+            labels.Children.Add(head);labels.Children.Add(title);labels.Children.Add(info);
+            textScroll=new ScrollViewer{Content=labels,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,MaxHeight=Math.Max(65,MaxHeight-145)};
+            body.Children.Add(textScroll);
+            frame=new Border{Child=body,Padding=new Thickness(12),BorderThickness=new Thickness(2),CornerRadius=new CornerRadius(8)};
+            Content=frame;ApplyTheme();
+            PreviewKeyDown+=(o,e)=>{if(e.Key==Key.Escape){e.Handled=true;Close();}};
         }
-
+        IntPtr MouseActivate(IntPtr hwnd,int message,IntPtr wp,IntPtr lp,ref bool handled)
+        {
+            if(message!=WM_MOUSEACTIVATE)return IntPtr.Zero;
+            handled=true;return new IntPtr(MA_NOACTIVATE);
+        }
+        internal void ApplyTheme()
+        {
+            var p=FluentPaletteFactory.Make(TkSkin.Dark);bool hc=SystemParameters.HighContrast;
+            Brush B(System.Drawing.Color c)=>StripFluentStyle.BrushOf(c);
+            var card=hc?SystemColors.WindowBrush:B(p.Card);var ink=hc?SystemColors.WindowTextBrush:B(p.Text);
+            var muted=hc?ink:B(p.Text2);var accent=hc?SystemColors.HighlightBrush:B(p.Accent);var onAccent=hc?SystemColors.HighlightTextBrush:B(p.OnAccent);
+            var border=hc?ink:B(p.CtlBorder);
+            Background=card;Foreground=ink;frame.Background=card;frame.BorderBrush=hc?ink:_overdue?B(TkSkin.Red):accent;
+            head.Foreground=hc?ink:_overdue?B(TkSkin.Red):muted;title.Foreground=ink;info.Foreground=muted;
+            foreach(var pair in buttons)
+            {
+                var b=pair.Item1;bool primary=pair.Item2;b.Background=primary?accent:card;b.Foreground=primary?onAccent:ink;b.BorderBrush=primary?accent:border;
+                b.Template=StripFluentStyle.ButtonTemplate(accent);
+            }
+            FluentScroll.Apply(textScroll,card,border,accent);
+        }
         TaskItem Fresh() => TaskStore.Load(_path).FirstOrDefault(x => x.Id == TaskId);
 
         void OpenTask()
@@ -100,5 +109,6 @@ namespace VKiPT.Utilities
             try { TaskStore.Save(_path, new[] { t }); _app.TasksChanged(); }
             catch (Exception ex) { CrashLog.Write(ex, "задачи"); MessageBox.Show("Не удалось сохранить задачу:\n" + ex.Message, "Задачи ВКиПТ"); }
         }
+
     }
 }

@@ -115,6 +115,8 @@ namespace VKiPT.Utilities
             _editors.Clear();
             try { _main?.Close(); } catch { }
             _main=null;
+            foreach(var toast in _toasts.ToList())try{toast.Close();}catch{}
+            _toasts.Clear();
             foreach (var f in _forms.ToList()) try { f.Close(); } catch { }
             try { Bridge.Dispose(); } catch (Exception ex) { CrashLog.Write(ex, "задачи: освобождение ExternalEvent"); }
             try { _ui.Dispose(); } catch { }
@@ -175,6 +177,7 @@ namespace VKiPT.Utilities
                     _themeFromRevit = true;
                     TkSkin.Init(snap.Dark);
                     foreach (var f in _forms.ToList()) TkSkin.Apply(f);
+                    foreach(var toast in _toasts.ToList())toast.ApplyTheme();
                 }
                 _main?.OnContextChanged();
             });
@@ -526,24 +529,27 @@ namespace VKiPT.Utilities
         {
             if (_disposed || _toasts.Any(w => w.TaskId == p.Task.Id)) return;
             var toast = new TkToast(this, p.Task, p.Path, p.Shared, p.Code, p.Key);
-            Register(toast);
-            toast.FormClosed += (s, e) => { _toasts.Remove(toast); Restack(); };
+            toast.Closed+=(s,e)=>{_toasts.Remove(toast);if(!_disposed)Restack();};
             _toasts.Add(toast);
-            Restack();
-            toast.Show();
+            try{toast.Show();Restack();}
+            catch{_toasts.Remove(toast);try{toast.Close();}catch{}throw;}
             try { System.Media.SystemSounds.Asterisk.Play(); } catch { }
         }
 
         void Restack()
         {
-            var wa = Screen.PrimaryScreen.WorkingArea;
-            int y = wa.Bottom - 12;
-            foreach (var w in _toasts.ToList())
+            // WPF WorkArea and window dimensions are DIPs (primary monitor,
+            // same placement policy as before). No reserved screen area.
+            var wa=System.Windows.SystemParameters.WorkArea;
+            double y=wa.Bottom-12;
+            foreach(var w in _toasts.ToList())
             {
-                w.PerformLayout();
-                y -= w.Height;
-                w.Location = new Point(wa.Right - w.Width - 12, y);
-                y -= 8;
+                if(!w.IsVisible)continue;
+                w.UpdateLayout();
+                y-=w.ActualHeight;
+                w.Left=wa.Right-w.ActualWidth-12;
+                w.Top=y;
+                y-=8;
             }
         }
     }

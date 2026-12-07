@@ -99,3 +99,6 @@ Migrated main legend editor to owned WPF FluentDialog with editable typed rows, 
 
 ## 4.7.2 checkpoint 17: shared progress
 Replaced WinForms ProgressForm internals with ordinary owned WPF FluentProgressView; kept IProgressSink, Show(owner), Close/Dispose, IsDisposed and CancelRequested adapter. Preserve main-thread execution, 100 ms dispatcher pump and OperationCanceledException cancellation. Escape and caption close request cancellation; actual disposal closes the window. Added source-linked light/dark smoke assertions for zero totals, bounded count and cancellation. No model algorithm/loader/channel changes. CI pending; live Revit cancellation/DPI acceptance remains required.
+
+## 4.7.2 checkpoint 18: task reminders
+WPF Fluent task toast with theme-aware palette, wrapped/scrollable long text and explicit action buttons. Preserve reminder identity, task/editor navigation, completion, snooze, notification sound, primary-monitor stacking and nonactivation. Retain WS_EX_NOACTIVATE/TOOLWINDOW and explicit WM_MOUSEACTIVATE guard. Track WPF windows independently of WinForms forms, close them on session disposal, restack after show/close and update theme without recreating them. No DockablePane/AppBar registration. CI pending; live Revit foreground focus, multi-notification stacking, DPI and reminder timing must be checked manually.
