@@ -1,27 +1,19 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Windows.Forms;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
-using Form = System.Windows.Forms.Form;
-using Label = System.Windows.Forms.Label;
-using Button = System.Windows.Forms.Button;
-using Control = System.Windows.Forms.Control;
-using TaskDialog = Autodesk.Revit.UI.TaskDialog;
-using TreeView = System.Windows.Forms.TreeView;
-using TreeNode = System.Windows.Forms.TreeNode;
-using TreeViewAction = System.Windows.Forms.TreeViewAction;
+using W=System.Windows;
+using C=System.Windows.Controls;
+using TaskDialog=Autodesk.Revit.UI.TaskDialog;
 
 namespace VKiPT.Utilities
 {
-    /// <summary>«Панель быстрого доступа»: отметить любые функции плагина — они появятся на панели быстрого доступа Revit.</summary>
     [Transaction(TransactionMode.ReadOnly)]
-    public class QatSettingsCommand : IExternalCommand
+    public class QatSettingsCommand:IExternalCommand
     {
         const string Tab = "ВКиПТ Утилиты";
         static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "qat_functions.txt");
@@ -36,73 +28,90 @@ namespace VKiPT.Utilities
             return t.Length > 0 ? t : it.Name;
         }
 
-        public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
+
+        public Result Execute(ExternalCommandData data,ref string message,ElementSet elements)
         {
             try
             {
-                var current = new HashSet<string>(File.Exists(FilePath) ? File.ReadAllLines(FilePath, Encoding.UTF8) : new string[0]);
-                using (var f = new Form
+                var current=new HashSet<string>(File.Exists(FilePath)?File.ReadAllLines(FilePath,Encoding.UTF8):Array.Empty<string>());
+                var d=new FluentDialog(data.Application.MainWindowHandle,"Панель быстрого доступа — "+VersionInfo.Full,620,690,440,420);
+                var root=new C.DockPanel{LastChildFill=true};
+                var top=new C.StackPanel();
+                top.Children.Add(d.Text("Отмеченные функции появятся на панели быстрого доступа Revit со своими значками. Порядок соответствует списку.",13,d.Muted));
+                var search=d.Edit("",200);search.ToolTip="Поиск по названию функции или раздела";
+                top.Children.Add(d.Text("Поиск",12,d.Muted));top.Children.Add(search);
+                var actions=new C.WrapPanel();var clear=d.MakeButton("Снять все");actions.Children.Add(clear);
+                var count=d.Text("",12,d.Muted);actions.Children.Add(count);top.Children.Add(actions);
+                C.DockPanel.SetDock(top,C.Dock.Top);root.Children.Add(top);
+                var panel=new C.StackPanel();root.Children.Add(d.Scroll(panel));
+                var groups=new List<Group>();bool busy=false;
+                void Count()=>count.Text="Выбрано: "+groups.Sum(g=>g.Rows.Count(r=>r.Box.IsChecked==true));
+                void Sync(Group g){g.All.IsChecked=g.Rows.Count>0&&g.Rows.All(r=>r.Box.IsChecked==true);}
+                foreach(var p in data.Application.GetRibbonPanels(Tab))
                 {
-                    Text = "Панель быстрого доступа — " + VersionInfo.Full, Font = new Font("Segoe UI", 9f), FormBorderStyle = FormBorderStyle.FixedDialog,
-                    MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(500, 600)
-                })
-                {
-                    FormHandle.Ensure(f);
-                    f.Controls.Add(new Label
+                    var g=new Group{Name=p.Name,Body=new C.StackPanel()};
+                    var card=new C.StackPanel();g.Card=d.Panel(card);
+                    var head=new C.DockPanel();var toggle=d.MakeButton("Развернуть");
+                    C.DockPanel.SetDock(toggle,C.Dock.Right);head.Children.Add(toggle);
+                    g.All=d.Check("",false);g.All.Content=d.Text(g.Name,14);head.Children.Add(g.All);card.Children.Add(head);
+                    foreach(var it in p.GetItems())
                     {
-                        Text = "Отмеченные функции появятся на панели быстрого доступа Revit — со своими значками, в том числе пункты кнопок-списков. " +
-                               "Порядок — как в списке.", Left = 10, Top = 8, Width = 480, Height = 48, ForeColor = SystemColors.GrayText
-                    });
-                    var tree = new TreeView { Left = 10, Top = 58, Width = 480, Height = 488, CheckBoxes = true, ShowLines = true, HideSelection = false };
-                    var order = new List<string>();
-                    foreach (var p in data.Application.GetRibbonPanels(Tab))
-                    {
-                        var pn = tree.Nodes.Add(p.Name);
-                        pn.NodeFont = new Font("Segoe UI", 9f, FontStyle.Bold);
-                        foreach (var it in p.GetItems())
+                        var kids=it is PulldownButton pd?pd.GetItems().Cast<RibbonItem>().ToList():new List<RibbonItem>{it};
+                        foreach(var k in kids)
                         {
-                            var kids = it is PulldownButton pd ? pd.GetItems().Cast<RibbonItem>().ToList() : new List<RibbonItem> { it };
-                            foreach (var k in kids)
-                            {
-                                if (Skip(k)) continue;
-                                string cap = it is PulldownButton && !(it is SplitButton) ? Caption(it) + " → " + Caption(k) : Caption(k);
-                                var n = pn.Nodes.Add(cap);
-                                n.Tag = k.Name; n.Checked = current.Contains(k.Name);
-                                order.Add(k.Name);
-                            }
+                            if(Skip(k))continue;
+                            string caption=it is PulldownButton&&!(it is SplitButton)?Caption(it)+" → "+Caption(k):Caption(k);
+                            var cb=d.Check("",current.Contains(k.Name));cb.Content=d.Text(caption);cb.ToolTip=caption;
+                            cb.Margin=new W.Thickness(22,3,3,3);g.Body.Children.Add(cb);
+                            g.Rows.Add(new Row{Id=k.Name,Caption=caption,Box=cb});
+                            void Changed(){if(busy)return;busy=true;try{Sync(g);}finally{busy=false;}Count();}
+                            cb.Checked+=(o,e)=>Changed();cb.Unchecked+=(o,e)=>Changed();
                         }
-                        if (pn.Nodes.Count == 0) pn.Remove();
-                        else if (pn.Nodes.Cast<TreeNode>().Any(x => x.Checked)) pn.Expand();
                     }
-                    tree.AfterCheck += (s, e) =>
+                    if(g.Rows.Count==0)continue;
+                    busy=true;Sync(g);busy=false;
+                    void SetGroup(bool on)
                     {
-                        if (e.Action == TreeViewAction.Unknown || e.Node.Tag != null) return;
-                        foreach (TreeNode c in e.Node.Nodes) c.Checked = e.Node.Checked;     // блок — отметить все его функции
-                    };
-                    var clear = new Button { Text = "Снять все", Left = 10, Top = 556, Width = 100, Height = 32 };
-                    clear.Click += (s, e) => { foreach (TreeNode p in tree.Nodes) { p.Checked = false; foreach (TreeNode c in p.Nodes) c.Checked = false; } };
-                    var ok = new Button { Text = "Применить", Left = 306, Top = 556, Width = 90, Height = 32, DialogResult = DialogResult.OK };
-                    var cancel = new Button { Text = "Отмена", Left = 400, Top = 556, Width = 90, Height = 32, DialogResult = DialogResult.Cancel };
-                    f.Controls.AddRange(new Control[] { tree, clear, ok, cancel });
-                    f.AcceptButton = ok; f.CancelButton = cancel;
-                    FluentTheme.Apply(f);
-                    if (f.ShowDialog(new WindowWrapper(data.Application.MainWindowHandle)) != DialogResult.OK) return Result.Cancelled;
-
-                    var chosen = new List<string>();
-                    foreach (TreeNode p in tree.Nodes) foreach (TreeNode c in p.Nodes) if (c.Checked && c.Tag is string nm) chosen.Add(nm);
-                    Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-                    File.WriteAllLines(FilePath, chosen, Encoding.UTF8);
-                    if (AppDomain.CurrentDomain.GetData("VKiPT.QatFunctions") is Action<string[]> apply) apply(chosen.ToArray());
-                    else TaskDialog.Show("Панель быстрого доступа", "Выбор сохранён — кнопки появятся после перезапуска Revit.");
+                        if(busy)return;busy=true;
+                        try{foreach(var r in g.Rows)r.Box.IsChecked=on;}finally{busy=false;}Count();
+                    }
+                    g.All.Checked+=(o,e)=>SetGroup(true);g.All.Unchecked+=(o,e)=>SetGroup(false);
+                    g.Body.Visibility=g.Rows.Any(r=>r.Box.IsChecked==true)?W.Visibility.Visible:W.Visibility.Collapsed;
+                    toggle.Content=g.Body.Visibility==W.Visibility.Visible?"Свернуть":"Развернуть";
+                    toggle.Click+=(o,e)=>{bool open=g.Body.Visibility!=W.Visibility.Visible;g.Body.Visibility=open?W.Visibility.Visible:W.Visibility.Collapsed;toggle.Content=open?"Свернуть":"Развернуть";};
+                    g.Toggle=toggle;card.Children.Add(g.Body);groups.Add(g);panel.Children.Add(g.Card);
                 }
+                clear.Click+=(o,e)=>{
+                    busy=true;try{foreach(var g in groups){foreach(var r in g.Rows)r.Box.IsChecked=false;Sync(g);}}finally{busy=false;}Count();
+                };
+                search.TextChanged+=(o,e)=>{
+                    string value=search.Text.Trim();
+                    foreach(var g in groups)
+                    {
+                        bool groupMatch=g.Name.IndexOf(value,StringComparison.CurrentCultureIgnoreCase)>=0;
+                        foreach(var r in g.Rows)r.Box.Visibility=groupMatch||r.Caption.IndexOf(value,StringComparison.CurrentCultureIgnoreCase)>=0?W.Visibility.Visible:W.Visibility.Collapsed;
+                        bool any=g.Rows.Any(r=>r.Box.Visibility==W.Visibility.Visible);
+                        g.Card.Visibility=any?W.Visibility.Visible:W.Visibility.Collapsed;
+                        if(value.Length>0&&any){g.Body.Visibility=W.Visibility.Visible;g.Toggle.Content="Свернуть";}
+                    }
+                };
+                Count();d.SetBody(root);d.SetActions("Применить",()=>true);
+                if(d.ShowDialog()!=true)return Result.Cancelled;
+                var chosen=groups.SelectMany(g=>g.Rows).Where(r=>r.Box.IsChecked==true).Select(r=>r.Id).ToList();
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                File.WriteAllLines(FilePath,chosen,Encoding.UTF8);
+                if(AppDomain.CurrentDomain.GetData("VKiPT.QatFunctions") is Action<string[]> apply)apply(chosen.ToArray());
+                else TaskDialog.Show("Панель быстрого доступа","Выбор сохранён — кнопки появятся после перезапуска Revit.");
                 return Result.Succeeded;
             }
-            catch (Exception ex)
-            {
-                message = ex.Message;
-                TaskDialog.Show("Панель быстрого доступа — ошибка", ex.ToString());
-                return Result.Failed;
-            }
+            catch(Exception ex){message=ex.Message;TaskDialog.Show("Панель быстрого доступа — ошибка",ex.ToString());return Result.Failed;}
+        }
+        sealed class Row{internal string Id,Caption;internal C.CheckBox Box;}
+        sealed class Group
+        {
+            internal string Name;internal C.Border Card;internal C.StackPanel Body;
+            internal C.CheckBox All;internal C.Button Toggle;
+            internal List<Row> Rows=new List<Row>();
         }
     }
 }

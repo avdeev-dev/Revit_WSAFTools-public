@@ -102,3 +102,9 @@ Replaced WinForms ProgressForm internals with ordinary owned WPF FluentProgressV
 
 ## 4.7.2 checkpoint 18: task reminders
 WPF Fluent task toast with theme-aware palette, wrapped/scrollable long text and explicit action buttons. Preserve reminder identity, task/editor navigation, completion, snooze, notification sound, primary-monitor stacking and nonactivation. Retain WS_EX_NOACTIVATE/TOOLWINDOW and explicit WM_MOUSEACTIVATE guard. Track WPF windows independently of WinForms forms, close them on session disposal, restack after show/close and update theme without recreating them. No DockablePane/AppBar registration. CI pending; live Revit foreground focus, multi-notification stacking, DPI and reminder timing must be checked manually.
+
+## 4.7.2 checkpoint 17–18 CI
+47758492512 and 47758727513: all four target packages and UI audit passed.
+
+## 4.7.2 checkpoint 19: auxiliary dialogs
+Migrated QatSettingsCommand (grouped function list, search, explicit group selection, counts) and DocumentationAuditForm (virtualized typed findings table, pair selection, preserved Excel export) to owned WPF FluentDialog. Preserve QAT function keys, traversal order, saved format and permissions filter, annotation audit limits, source model and command semantics. Group selections apply to all functions in the group, including hidden search results. CI pending. MultiStripSettingsCommand already uses FluentDialog. Bootstrap UpdateWindow is already WPF but is a pinned separate UI snapshot; this build route deliberately reuses the unchanged Bootstrap. Further styling is deferred until a separate full-update package path with version and compatibility evidence is established. No loader/bootstrap changes or publication.
