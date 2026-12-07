@@ -48,3 +48,9 @@ Replaced VfForm fixed WinForms geometry with owned modal WPF FluentDialog, three
 
 ## 4.7.2 checkpoint 7: copy with insertion
 Owned WPF FluentDialog with distinct node summary, destination mode, linked/model level source, typed level checklist and count, bulk selection, sorting and system parameter section. Existing CopyInsertCommand and CopyInsertService unchanged; compatible ShowDialog/IDisposable adapter retained. Same copy_insert.ini keys, selected-level order and names, vertical-mode guard and options. Theme and small-height scrolling require visual acceptance; CI pending. Checkpoint 6 CI is in progress and must be rechecked before acceptance. No channel publication.
+
+## 4.7.2 checkpoint 6–7 CI
+47754589663 and 47754765720: all four target builds/packages and UI audit passed. No live Revit acceptance.
+
+## 4.7.2 checkpoint 8: network reports
+Migrated NetworkReportForm and NetworkGapForm to owned modal WPF FluentDialog with scrollable virtualized tables, typed row identity, summary, observation filter/count and explicit selection/export actions. Kept read-only graph/gap algorithms, exact thresholds, Excel export body, ID text representation and Revit selection after modal disposal. No changes to model, Bootstrap, channels or Command Strip. Native SaveFileDialog retained. CI and actual UI acceptance pending.

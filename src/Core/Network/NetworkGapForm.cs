@@ -1,68 +1,61 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.Globalization;
 using System.Linq;
-using System.Windows.Forms;
+using System.Windows;
+using System.Windows.Controls;
+using Forms=System.Windows.Forms;
 using VKiPT.Utilities.Network;
 
 namespace VKiPT.Utilities
 {
-    internal sealed class NetworkGapForm : Form
+    internal sealed class NetworkGapForm : IDisposable
     {
         readonly GapResult _result;
-        readonly DataGridView _grid;
-        internal List<long> Picked { get; private set; } = new List<long>();
-        static string Num(double d) => d.ToString("0.##", CultureInfo.CurrentCulture);
-
-        internal NetworkGapForm(GapResult result, int excluded)
+        readonly int _excluded;
+        FluentDialog _window;
+        bool closed;
+        internal List<long> Picked{get;private set;}=new List<long>();
+        internal NetworkGapForm(GapResult result,int excluded){_result=result;_excluded=excluded;}
+        static string Num(double d)=>d.ToString("0.##",CultureInfo.CurrentCulture);
+        public sealed class Row
         {
-            _result=result;
-            Text="Возможные разрывы — Alpha";
-            Font=new Font("Segoe UI",9f);
-            AutoScaleDimensions=new SizeF(96,96);
-            AutoScaleMode=AutoScaleMode.Dpi;
-            ClientSize=new Size(900,510);
-            MinimumSize=new Size(390,350);
-            ShowInTaskbar=false;
-            MinimizeBox=false;
-            StartPosition=FormStartPosition.CenterParent;
-            var layout=new TableLayoutPanel { Dock=DockStyle.Fill, Padding=new Padding(10), ColumnCount=1, RowCount=3 };
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,126));
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            Controls.Add(layout);
-            var summary=new TextBox { Dock=DockStyle.Fill, Multiline=true, ReadOnly=true, ScrollBars=ScrollBars.Vertical, TabStop=false,
-                Text="Открытые торцы прямых труб одного типа системы. Расстояние ≤ 100 мм; смещение осей ≤ 3 мм; разница диаметров ≤ 1 мм; угол ≤ 5°.\r\n"+
-                "Пригодных торцов: "+result.Eligible+"; исключено из геометрического поиска: "+(excluded+result.Skipped)+". "+
-                (result.Limited?"Лимит поиска превышен, результаты не выведены. Выберите меньший участок.":"Пар: "+result.Pairs.Count+"; неоднозначных: "+result.Pairs.Count(p=>p.Ambiguous)+".")+
-                "\r\nКандидаты не являются подтверждёнными ошибками. Соединение не выполняется." };
-            layout.Controls.Add(summary,0,0);
-            _grid=new DataGridView { Dock=DockStyle.Fill, ReadOnly=true, RowHeadersVisible=false, AllowUserToAddRows=false,
-                AllowUserToDeleteRows=false, AllowUserToResizeRows=false, MultiSelect=false, SelectionMode=DataGridViewSelectionMode.FullRowSelect,
-                AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.None, ColumnHeadersHeightSizeMode=DataGridViewColumnHeadersHeightSizeMode.AutoSize };
-            string[] headers={"ID A","Порт A","ID B","Порт B","Зазор, мм","Смещение, мм","Угол, °","Варианты"};
-            int[] widths={120,70,120,70,110,120,90,150};
-            for(int i=0;i<headers.Length;i++) _grid.Columns.Add(new DataGridViewTextBoxColumn {HeaderText=headers[i],Width=widths[i],SortMode=DataGridViewColumnSortMode.NotSortable});
-            foreach(var p in result.Pairs)
-                _grid.Rows.Add(p.A.Id.ToString(),p.A.Port,p.B.Id.ToString(),p.B.Port,Num(p.Distance),Num(p.Offset),Num(p.Angle),
-                    p.Ambiguous ? "Несколько: "+p.AlternativesA+"/"+p.AlternativesB : "Одна пара");
-            layout.Controls.Add(_grid,0,1);
-            var buttons=new FlowLayoutPanel {Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,WrapContents=true};
-            var select=new Button {Text="Выделить обе трубы",AutoSize=true,MinimumSize=new Size(150,32),Enabled=result.Pairs.Count>0};
-            var close=new Button {Text="Закрыть",AutoSize=true,MinimumSize=new Size(90,32),DialogResult=DialogResult.Cancel};
-            select.Click+=(o,e)=> {
-                int index=_grid.CurrentCell?.RowIndex??-1;
-                if(index<0||index>=_result.Pairs.Count||_grid.SelectedRows.Count==0) return;
-                var p=_result.Pairs[index];
-                Picked=new List<long>{p.A.Id,p.B.Id};
-                DialogResult=DialogResult.OK; Close();
-            };
-            buttons.Controls.AddRange(new Control[]{select,close});
-            layout.Controls.Add(buttons,0,2);
-            CancelButton=close;
-            FluentTheme.Apply(this);
+            internal GapPair Pair;
+            public string A=>Pair.A.Id.ToString(CultureInfo.InvariantCulture);
+            public int PortA=>Pair.A.Port;
+            public string B=>Pair.B.Id.ToString(CultureInfo.InvariantCulture);
+            public int PortB=>Pair.B.Port;
+            public string Distance=>Num(Pair.Distance);
+            public string Offset=>Num(Pair.Offset);
+            public string Angle=>Num(Pair.Angle);
+            public string Alternatives=>Pair.Ambiguous?"Несколько: "+Pair.AlternativesA+"/"+Pair.AlternativesB:"Одна пара";
         }
+        internal Forms.DialogResult ShowDialog(Forms.IWin32Window owner)
+        {
+            if(_window!=null)throw new InvalidOperationException("Окно уже было открыто.");
+            _window=new FluentDialog(owner?.Handle??IntPtr.Zero,"Возможные разрывы — Alpha",960,550,540,410);
+            _window.Closed+=(o,e)=>closed=true;
+            var root=new DockPanel{LastChildFill=true};
+            var summary=new StackPanel();
+            var title=_window.Text("Кандидаты на разрывы",17);title.FontWeight=FontWeights.SemiBold;summary.Children.Add(title);
+            summary.Children.Add(_window.Text("Открытые торцы прямых труб одного типа системы. Расстояние ≤ 100 мм; смещение осей ≤ 3 мм; разница диаметров ≤ 1 мм; угол ≤ 5°.",12,_window.Muted));
+            summary.Children.Add(_window.Text("Пригодных торцов: "+_result.Eligible+" · Исключено: "+(_excluded+_result.Skipped)+" · "+(_result.Limited?"Лимит поиска превышен. Выберите меньший участок.":"Пар: "+_result.Pairs.Count+" · Неоднозначных: "+_result.Pairs.Count(p=>p.Ambiguous))));
+            summary.Children.Add(_window.Text("Кандидаты не являются подтверждёнными ошибками. Соединение не выполняется.",12,_window.Muted));
+            var card=_window.Panel(summary);DockPanel.SetDock(card,Dock.Top);root.Children.Add(card);
+            var grid=FluentTable.Create(_window);grid.IsReadOnly=true;grid.CanUserSortColumns=false;grid.SelectionMode=DataGridSelectionMode.Single;
+            string[] headers={"ID A","Порт A","ID B","Порт B","Зазор, мм","Смещение, мм","Угол, °","Варианты"};
+            string[] props={nameof(Row.A),nameof(Row.PortA),nameof(Row.B),nameof(Row.PortB),nameof(Row.Distance),nameof(Row.Offset),nameof(Row.Angle),nameof(Row.Alternatives)};
+            double[] widths={120,70,120,70,110,120,90,150};
+            for(int i=0;i<headers.Length;i++){var col=FluentTable.TextColumn(_window,headers[i],props[i],1,true,widths[i]);col.Width=new DataGridLength(widths[i]);grid.Columns.Add(col);}
+            grid.ItemsSource=_result.Pairs.Select(p=>new Row{Pair=p}).ToList();
+            var actions=new WrapPanel();var select=_window.MakeButton("Выделить обе трубы",true);select.IsEnabled=false;
+            grid.SelectionChanged+=(o,e)=>select.IsEnabled=grid.SelectedItem is Row;
+            select.Click+=(o,e)=>{if(grid.SelectedItem is Row row){Picked=new List<long>{row.Pair.A.Id,row.Pair.B.Id};_window.DialogResult=true;}};
+            var close=_window.MakeButton("Закрыть");close.IsCancel=true;close.Click+=(o,e)=>_window.Close();
+            actions.Children.Add(select);actions.Children.Add(close);DockPanel.SetDock(actions,Dock.Bottom);root.Children.Add(actions);
+            root.Children.Add(grid);_window.SetBody(root);
+            return _window.ShowDialog()==true?Forms.DialogResult.OK:Forms.DialogResult.Cancel;
+        }
+        public void Dispose(){if(_window!=null&&!closed)_window.Close();}
     }
 }

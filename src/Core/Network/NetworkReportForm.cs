@@ -1,138 +1,115 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.Globalization;
 using System.Linq;
-using System.Windows.Forms;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using Forms=System.Windows.Forms;
 using VKiPT.Utilities.Network;
 
 namespace VKiPT.Utilities
 {
-    internal sealed class NetworkReportForm : Form
+    // Read-only snapshot UI. Revit selection happens only after the command
+    // receives Picked and the modal window has closed.
+    internal sealed class NetworkReportForm : IDisposable
     {
         readonly NetworkSnapshot _snapshot;
-        readonly DataGridView _grid;
-        readonly CheckBox _filter;
-        List<NetworkNode> _shown = new List<NetworkNode>();
-        internal List<long> Picked { get; private set; } = new List<long>();
-        static readonly string[] Headers = { "Группа", "ID элемента", "Категория", "Имя", "Порты", "Открытые", "Границы", "Не определено" };
-
-        internal NetworkReportForm(NetworkSnapshot s)
+        FluentDialog _window;
+        DataGrid _grid;
+        CheckBox _filter;
+        TextBlock _count;
+        bool closed;
+        internal List<long> Picked{get;private set;}=new List<long>();
+        static readonly string[] Headers={"Группа","ID элемента","Категория","Имя","Порты","Открытые","Границы","Не определено"};
+        internal NetworkReportForm(NetworkSnapshot s){_snapshot=s;}
+        internal Forms.DialogResult ShowDialog(Forms.IWin32Window owner)
         {
-            _snapshot = s;
-            Text = "Анализ сетей — Alpha";
-            Font = new Font("Segoe UI", 9f);
-            AutoScaleDimensions = new SizeF(96, 96);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(980, 580);
-            MinimumSize = new Size(420, 360);
-            MinimizeBox = false;
-            ShowInTaskbar = false;
-            StartPosition = FormStartPosition.CenterParent;
-
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(10), ColumnCount = 1, RowCount = 4 };
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            Controls.Add(layout);
-            var summary = new TextBox
-            {
-                Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, TabStop = false,
-                Text = s.Scope + "\r\nЭлементов: " + s.Nodes.Count + "; групп: " + s.Groups +
-                    "; связей: " + s.Edges + "; открытых концов: " + s.Nodes.Sum(n => n.Open) +
-                    "; границ: " + s.Nodes.Sum(n => n.Boundary) + ".\r\n" +
-                    (s.Incomplete ? "Неполные данные: группы предварительные. " : "") +
-                    "Граф соседства, не расчёт потоков. Открытый конец может быть допустимым."
-            };
-            layout.Controls.Add(summary, 0, 0);
-            _filter = new CheckBox { AutoSize = true, Text = "Только наблюдения", Margin = new Padding(4, 6, 4, 6) };
-            layout.Controls.Add(_filter, 0, 1);
-            _grid = new DataGridView
-            {
-                Dock = DockStyle.Fill, ReadOnly = true, VirtualMode = true, RowHeadersVisible = false,
-                AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false,
-                SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false,
-                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None, AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None,
-                ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize
-            };
-            int[] widths = { 70, 116, 150, 240, 76, 90, 84, 120 };
-            for (int i = 0; i < Headers.Length; i++)
-                _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = Headers[i], Width = widths[i], SortMode = DataGridViewColumnSortMode.NotSortable });
-            _grid.CellValueNeeded += (sender, args) =>
-            {
-                if (args.RowIndex >= 0 && args.RowIndex < _shown.Count && args.ColumnIndex >= 0 && args.ColumnIndex < Headers.Length)
-                    args.Value = Cells(_shown[args.RowIndex])[args.ColumnIndex];
-            };
-            _grid.CellToolTipTextNeeded += (sender, args) =>
-            {
-                if (args.RowIndex >= 0 && args.RowIndex < _shown.Count && args.ColumnIndex >= 0 && args.ColumnIndex < Headers.Length)
-                    args.ToolTipText = Convert.ToString(Cells(_shown[args.RowIndex])[args.ColumnIndex], CultureInfo.CurrentCulture);
-            };
-            layout.Controls.Add(_grid, 0, 2);
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true };
-            var close = new Button { AutoSize = true, Text = "Закрыть", DialogResult = DialogResult.Cancel, MinimumSize = new Size(90, 32) };
-            buttons.Controls.AddRange(new Control[] { MakeButton("Выделить элемент", () => Choose(false)),
-                MakeButton("Выделить группу", () => Choose(true)), MakeButton("Возможные разрывы…", ShowGaps), MakeButton("Выгрузить Excel…", Export), close });
-            layout.Controls.Add(buttons, 0, 3);
-            CancelButton = close;
-            _filter.CheckedChanged += (sender, args) => RefreshRows();
-            RefreshRows();
-            FluentTheme.Apply(this);
+            if(_window!=null)throw new InvalidOperationException("Окно уже было открыто.");
+            _window=new FluentDialog(owner?.Handle??IntPtr.Zero,"Анализ сетей — Alpha",1050,650,560,440);
+            _window.Closed+=(o,e)=>closed=true;
+            Build();
+            return _window.ShowDialog()==true?Forms.DialogResult.OK:Forms.DialogResult.Cancel;
         }
-
-        Button MakeButton(string title, Action action)
+        public void Dispose(){if(_window!=null&&!closed)_window.Close();}
+        void Build()
         {
-            var b = new Button { AutoSize = true, Text = title, MinimumSize = new Size(100, 32) };
-            b.Click += (sender, args) =>
+            var s=_snapshot;
+            var root=new DockPanel{LastChildFill=true};
+            var top=new StackPanel();
+            var heading=_window.Text("Сводка анализа",17);heading.FontWeight=FontWeights.SemiBold;top.Children.Add(heading);
+            top.Children.Add(_window.Text(s.Scope,12,_window.Muted));
+            top.Children.Add(_window.Text("Элементов: "+s.Nodes.Count+" · Групп: "+s.Groups+" · Связей: "+s.Edges+" · Открытых концов: "+s.Nodes.Sum(n=>n.Open)+" · Границ: "+s.Nodes.Sum(n=>n.Boundary)));
+            top.Children.Add(_window.Text((s.Incomplete?"Неполные данные: группы предварительные. ":"")+"Граф соседства, не расчёт потоков. Открытый конец может быть допустимым.",12,_window.Muted));
+            var filters=new DockPanel();
+            _count=_window.Text("",12,_window.Muted);DockPanel.SetDock(_count,Dock.Right);filters.Children.Add(_count);
+            _filter=_window.Check("Только наблюдения",false);filters.Children.Add(_filter);top.Children.Add(filters);
+            var summary=_window.Panel(top);DockPanel.SetDock(summary,Dock.Top);root.Children.Add(summary);
+            var actions=new WrapPanel();
+            actions.Children.Add(MakeButton("Выделить элемент",()=>Choose(false),true));
+            actions.Children.Add(MakeButton("Выделить группу",()=>Choose(true)));
+            var gaps=MakeButton("Возможные разрывы…",ShowGaps);gaps.IsEnabled=s.Gaps!=null;actions.Children.Add(gaps);
+            actions.Children.Add(MakeButton("Выгрузить Excel…",Export));
+            var close=MakeButton("Закрыть",()=>_window.Close());close.IsCancel=true;actions.Children.Add(close);
+            DockPanel.SetDock(actions,Dock.Bottom);root.Children.Add(actions);
+            _grid=FluentTable.Create(_window);_grid.IsReadOnly=true;_grid.CanUserSortColumns=false;_grid.SelectionMode=DataGridSelectionMode.Single;
+            string[] props={nameof(Row.Group),nameof(Row.Id),nameof(Row.Category),nameof(Row.Name),nameof(Row.Ports),nameof(Row.Open),nameof(Row.Boundary),nameof(Row.Unknown)};
+            double[] widths={70,116,150,240,76,90,84,120};
+            for(int i=0;i<Headers.Length;i++)
             {
-                try { action(); }
-                catch (Exception ex) { CrashLog.Write(ex, "анализ сетей: окно"); MessageBox.Show(this, ex.Message, Text); }
-            };
+                var col=FluentTable.TextColumn(_window,Headers[i],props[i],1,true,widths[i]);col.Width=new DataGridLength(widths[i]);
+                var style=new Style(typeof(TextBlock),col.ElementStyle);
+                style.Setters.Add(new Setter(FrameworkElement.ToolTipProperty,new System.Windows.Data.Binding(props[i])));
+                col.ElementStyle=style;_grid.Columns.Add(col);
+            }
+            root.Children.Add(_grid);_window.SetBody(root);
+            _filter.Checked+=(o,e)=>RefreshRows();_filter.Unchecked+=(o,e)=>RefreshRows();RefreshRows();
+        }
+        public sealed class Row
+        {
+            internal NetworkNode Node;
+            public int Group=>Node.Group;
+            public string Id=>Node.Id.ToString(CultureInfo.InvariantCulture);
+            public string Category=>Node.Category;
+            public string Name=>Node.Name;
+            public int Ports=>Node.Ports;
+            public int Open=>Node.Open;
+            public int Boundary=>Node.Boundary;
+            public int Unknown=>Node.Unknown;
+        }
+        Button MakeButton(string title,Action action,bool primary=false)
+        {
+            var b=_window.MakeButton(title,primary);
+            b.Click+=(o,e)=>{try{action();}catch(Exception ex){CrashLog.Write(ex,"анализ сетей: окно");MessageBox.Show(_window,ex.Message,_window.Title);}};
             return b;
         }
-
-        static object[] Cells(NetworkNode n) => new object[] {
-            n.Group, n.Id.ToString(CultureInfo.InvariantCulture), n.Category, n.Name, n.Ports, n.Open, n.Boundary, n.Unknown
-        };
-
+        static object[] Cells(NetworkNode n)=>new object[]{n.Group,n.Id.ToString(CultureInfo.InvariantCulture),n.Category,n.Name,n.Ports,n.Open,n.Boundary,n.Unknown};
         void RefreshRows()
         {
-            _grid.RowCount = 0;
-            _shown = _snapshot.Nodes.Where(n => !_filter.Checked || n.Observation).OrderBy(n => n.Group).ThenBy(n => n.Id).ToList();
-            _grid.RowCount = _shown.Count;
-            _grid.ClearSelection();
+            var rows=_snapshot.Nodes.Where(n=>_filter.IsChecked!=true||n.Observation).OrderBy(n=>n.Group).ThenBy(n=>n.Id).Select(n=>new Row{Node=n}).ToList();
+            _grid.ItemsSource=rows;_grid.SelectedIndex=-1;_count.Text="Показано: "+rows.Count+" / "+_snapshot.Nodes.Count;
         }
-
         void Choose(bool group)
         {
-            int index = _grid.CurrentCell?.RowIndex ?? -1;
-            if (index < 0 || index >= _shown.Count || _grid.SelectedRows.Count == 0)
-            { MessageBox.Show(this, "Выберите строку.", Text); return; }
-            var n = _shown[index];
-            Picked = group ? _snapshot.Nodes.Where(x => x.Group == n.Group).Select(x => x.Id).ToList() : new List<long> { n.Id };
-            DialogResult = DialogResult.OK;
-            Close();
+            if(!(_grid.SelectedItem is Row row)){MessageBox.Show(_window,"Выберите строку.",_window.Title);return;}
+            var n=row.Node;
+            Picked=group?_snapshot.Nodes.Where(x=>x.Group==n.Group).Select(x=>x.Id).ToList():new List<long>{n.Id};
+            _window.DialogResult=true;
         }
-
         void ShowGaps()
         {
-            if (_snapshot.Gaps == null) return;
-            using (var dialog = new NetworkGapForm(_snapshot.Gaps, _snapshot.GapExcluded))
+            if(_snapshot.Gaps==null)return;
+            using(var dialog=new NetworkGapForm(_snapshot.Gaps,_snapshot.GapExcluded))
             {
-                if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                Picked = dialog.Picked.ToList();
-                DialogResult = DialogResult.OK;
-                Close();
+                if(dialog.ShowDialog(new WindowWrapper(new WindowInteropHelper(_window).Handle))!=Forms.DialogResult.OK)return;
+                Picked=dialog.Picked.ToList();_window.DialogResult=true;
             }
         }
-
         void Export()
         {
-            using (var dialog = new SaveFileDialog { Filter = "Книга Excel (*.xlsx)|*.xlsx", FileName = "Анализ сетей.xlsx" })
+            using (var dialog = new Forms.SaveFileDialog { Filter = "Книга Excel (*.xlsx)|*.xlsx", FileName = "Анализ сетей.xlsx" })
             {
-                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                if (dialog.ShowDialog(new WindowWrapper(new WindowInteropHelper(_window).Handle)) != Forms.DialogResult.OK) return;
                 var summary = new XSheet { Name = "Сводка", Widths = new[] { 35.0, 100.0 } };
                 summary.Add("Показатель", "Значение");
                 summary.Add("Область", _snapshot.Scope);
@@ -181,5 +158,6 @@ namespace VKiPT.Utilities
                 XlsxWriter.Save(dialog.FileName, new List<XSheet> { summary, nodes, notes, edges, gaps });
             }
         }
+
     }
 }
