@@ -26,7 +26,7 @@ foreach($entry in @(@{Path=$core;Name='VKiPT.Utilities.Core'},@{Path=$loader;Nam
 }
 python tools/update2/panehost/pack.py --year $Year --core $core --loader $loader
 if($LASTEXITCODE -ne 0){throw 'Package verification failed'}
-dotnet run --project tools/update2/panehost/Verify/Verify.csproj -c Release -- tasks-baseline tasks-package $Year $v $env:GITHUB_SHA | Tee-Object -FilePath tasks-output/PACKAGE_SMOKE.txt
+dotnet run --project tools/update2/panehost/Verify/Verify.csproj -c Release -- tasks-baseline tasks-package $Year $p.version $v $env:GITHUB_SHA | Tee-Object -FilePath tasks-output/PACKAGE_SMOKE.txt
 if($LASTEXITCODE -ne 0){throw 'Next-start and folder smoke failed'}
 $hotRoot="tasks-hot-versions";New-Item -ItemType Directory -Force -Path $hotRoot | Out-Null
 foreach($hotVersion in @($p.hotVersion1,$p.hotVersion2)){

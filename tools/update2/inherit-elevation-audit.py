@@ -13,6 +13,7 @@ loader_project = read("src/Loader/VKiPT.Utilities.csproj")
 test_project = read("tools/network-tests/NetworkTests.csproj")
 workflow = read(".github/workflows/command-strip-4.7.0-wip.yml")
 build = read("tools/update2/panehost/build.ps1")
+verify = read("tools/update2/panehost/Verify/Program.cs")
 baseline = read("tools/update2/panehost/baseline.json")
 
 if "target.IsChecked = true;\n                        if (handler != null) handler.Execute(target);" not in source:
@@ -44,4 +45,7 @@ if "if($v -ne '4.7.4'" not in build:
     raise SystemExit("Candidate build script does not validate VERSION 4.7.4")
 if '"version": "4.7.3"' not in baseline or '"hotBaseVersion": "4.7.4"' not in baseline or '"hotVersion1": "4.7.5"' not in baseline or '"hotVersion2": "4.7.6"' not in baseline or '"changedLoaderVersion": "4.7.7"' not in baseline:
     raise SystemExit("Hot-update smoke fixture versions collide with candidate version")
+if "tasks-baseline tasks-package $Year $p.version $v $env:GITHUB_SHA" not in build or "x.Version==baseVersion&&y.Version==candidateVersion&&desc.Commit==a[5]" not in verify:
+    raise SystemExit("Package smoke verifier still assumes a fixed baseline version")
+print("PASS: package smoke verifier follows the pinned 4.7.3-to-4.7.4 baseline")
 print("PASS: 4.7.4 build gate and non-colliding hot-update fixture versions")

@@ -13,10 +13,12 @@ static class Program
   var l=new PackageLayout("bootstrap/VKiPT.Utilities.Bootstrap.dll","version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","VKiPT_Utilities.addin");
   int year=int.Parse(a[2]);
   var x=ReleaseDescriptor.Decode(File.ReadAllBytes(Path.Combine(a[0],"seed-release.txt"))).Identity;
-  string stem=ReleaseDescriptor.AssetStem("WFAS_Tools",year,Version.Parse(a[3]));
+  var baseVersion=Version.Parse(a[3]);
+  var candidateVersion=Version.Parse(a[4]);
+  string stem=ReleaseDescriptor.AssetStem("WFAS_Tools",year,candidateVersion);
   var desc=ReleaseDescriptor.Decode(File.ReadAllBytes(Path.Combine(a[1],stem+"-release.txt")));
   var y=desc.Identity;
-  Check(x.Product==y.Product&&x.Product=="WFAS_Tools"&&x.RevitYear==year&&y.RevitYear==year&&x.Version==new Version(4,7,1)&&y.Version==Version.Parse(a[3])&&desc.Commit==a[4]&&x.Channel==Channel.Alpha&&y.Channel==Channel.Alpha,"pinned source and candidate identity");
+  Check(x.Product==y.Product&&x.Product=="WFAS_Tools"&&x.RevitYear==year&&y.RevitYear==year&&x.Version==baseVersion&&y.Version==candidateVersion&&desc.Commit==a[5]&&x.Channel==Channel.Alpha&&y.Channel==Channel.Alpha,"pinned source and candidate identity");
   PackageVerifier.Verify(File.ReadAllBytes(Path.Combine(a[0],"seed.zip")),x,l);
   PackageVerifier.Verify(File.ReadAllBytes(Path.Combine(a[1],stem+".zip")),y,l);
   Check(x.BootstrapHash==y.BootstrapHash&&x.DependencyHash==y.DependencyHash&&x.LoaderHash!=y.LoaderHash&&x.CoreHash!=y.CoreHash,"exact Bootstrap and manifest; changed Loader/Core");
