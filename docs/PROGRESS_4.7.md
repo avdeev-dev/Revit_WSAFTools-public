@@ -75,3 +75,9 @@ Priority changed by owner: family parameters, sections, PDF/DWG, then remaining 
 
 ## 4.7.2 checkpoint 13: sections
 Migrated SectionForm to modal FluentDialog: geometry and view parameters, linked visibility/worksets, distance annotation. Typed link rows retain TypeName identity and saved flags. Same section.ini keys and defaults, scale, geometry ranges, template and annotation rules; explicit finite numeric validation. SectionCommand and SectionService unchanged. CI pending, no live model tests. No publication.
+
+## 4.7.2 checkpoint 12 CI
+47756678581: all four Revit builds/packages and audit passed.
+
+## 4.7.2 checkpoint 14: PDF/DWG
+Both export settings and destination picker migrated to owned WPF FluentDialog, with common/PDF/DWG navigation, favorites, path entry/browse, combined or separate PDFs and validated combined names. Existing ViewExportService, PdfOutputNames, defaults, file-size modes, temporary overrides/rollback, paths and save behavior retained. Native Windows folder browser remains. CI and real export/DPI acceptance pending. No release publication.
