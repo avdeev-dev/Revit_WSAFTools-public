@@ -182,6 +182,7 @@ static class Program
         BundleTests.Run(Check);
         HotUpdateTests.Run(Check);
         PipeSpacingTests.Run(Check);
+        PipeSpacingOptionsTests.Run(Check);
         CommandStripStateTests.Run(Check);
         InheritElevationTests.Run(Check);
         VisLinkNameTests.Run(Check);

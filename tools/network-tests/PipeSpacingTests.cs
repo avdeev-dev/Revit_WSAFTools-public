@@ -10,8 +10,13 @@ internal static class PipeSpacingTests
         var a=S(3000000001,10,0,10,100);var b=S(2,0,100,0,0);var c=S(3,30,0,30,100);
         var moves=G.Plan(new[]{c,a,b},20,out var n);
         check(moves[0].Id==2&&moves[0].Offset==0&&moves[1].Id==a.Id&&moves[1].Offset==10&&moves[2].Offset==10&&n.X==1,"left anchor and reversed direction");
-        var horizontal=G.Plan(new[]{S(1,0,0,100,0),S(2,100,50,0,50)},20,out n);
-        check(horizontal[0].Id==2&&horizontal[1].Offset==-30&&n.Y==-1,"top anchor for horizontal axes");
+        var horizontalAxes=new[]{S(1,0,0,100,0),S(2,100,50,0,50)};
+        check(G.AutoAnchorId(horizontalAxes)==1,"automatic anchor is bottommost for horizontal axes");
+        var horizontal=G.Plan(horizontalAxes,20,out n);
+        check(horizontal[0].Id==2&&Math.Abs(horizontal[0].Offset-30)<1e-8&&
+              horizontal[1].Id==1&&Math.Abs(horizontal[1].Offset)<1e-8&&n.Y==-1,
+              "bottom anchor for horizontal axes");
+        check(G.AutoAnchorId(new[]{c,a,b})==b.Id,"automatic anchor is leftmost for vertical axes");
         var middleAnchor=G.Plan(new[]{c,a,b},20,a.Id,out n);
         check(middleAnchor[0].Id==2&&Math.Abs(middleAnchor[0].Offset+10)<1e-8&&
               middleAnchor[1].Id==a.Id&&Math.Abs(middleAnchor[1].Offset)<1e-8&&

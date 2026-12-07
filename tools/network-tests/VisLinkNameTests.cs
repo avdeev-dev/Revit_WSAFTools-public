@@ -9,9 +9,15 @@ internal static class VisLinkNameTests
         check(VisLinkNames.Automatic(a)=="ВК","automatic discipline");
         check(VisLinkNames.Automatic("Other.rvt (#2)")=="Other (#2)","fallback filename");
         var aliases=new Dictionary<string,string>{{a,"ВК — корпус 1"}};
-        check(VisLinkNames.Display(a,aliases)=="ВК — корпус 1"&&VisLinkNames.Display(b,aliases)=="ВК","custom alias");
-        aliases.Clear();var labels=VisLinkNames.Labels(new[]{b,a},aliases);
-        check(labels[a]=="ВК"&&labels[b]=="ВК · 2","stable disambiguation");
+        check(VisLinkNames.Display(a,aliases)==a&&VisLinkNames.Display(b,aliases)==b,"full link names are default");
+        check(VisLinkNames.Display(a,aliases,true)=="ВК — корпус 1"&&VisLinkNames.Display(b,aliases,true)==b,
+              "custom short name is opt-in and empty alias keeps full name");
+        var labels=VisLinkNames.Labels(new[]{b,a},aliases);
+        check(labels[a]==a&&labels[b]==b,"full names in default list");
+        aliases[b]="ВК";var shortLabels=VisLinkNames.Labels(new[]{b,a},aliases,true);
+        check(shortLabels[a]=="ВК — корпус 1"&&shortLabels[b]=="ВК","manual short names");
+        aliases[a]=aliases[b]="ВК";shortLabels=VisLinkNames.Labels(new[]{b,a},aliases,true);
+        check(shortLabels[a]=="ВК"&&shortLabels[b]=="ВК · 2","stable disambiguation for short names");
         string encoded=VisLinkNames.Encode(a,"ВК — корпус 1");
         check(VisLinkNames.Decode(encoded,out var key,out var value)&&key==a&&value=="ВК — корпус 1","alias roundtrip");
         check(!VisLinkNames.Decode("AL\t!\t!",out _,out _),"malformed alias ignored");

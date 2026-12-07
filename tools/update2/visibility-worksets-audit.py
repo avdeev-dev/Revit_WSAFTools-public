@@ -1,0 +1,43 @@
+"""Static acceptance checks for link naming, visibility labels and host worksets."""
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[2]
+
+def read(path):
+    return (root / path).read_text(encoding="utf-8-sig")
+
+app = read("src/Core/Visibility/VisApp.cs")
+pane = read("src/Core/Visibility/VisPaneView.cs")
+settings = read("src/Core/Visibility/VisSettings.cs")
+names = read("src/Core/Visibility/VisLinkNames.cs")
+strip = read("src/Core/CommandStrip/StripView.cs")
+multi = read("src/Core/CommandStrip/MultiStripSettingsCommand.cs")
+tests = read("tools/network-tests/VisLinkNameTests.cs")
+
+if "public List<VisItem> Links = new List<VisItem>(), Worksets = new List<VisItem>()" not in app:
+    raise SystemExit("Visibility snapshot does not contain host worksets")
+if "new FilteredWorksetCollector(doc).OfKind(WorksetKind.UserWorkset)" not in app or "s.Worksets.Add(item)" not in app:
+    raise SystemExit("Visibility snapshot does not collect every user workset in the host model")
+if "foreach(var ws in _snap.Worksets" not in pane or "VisApp.ToggleWorkset(app,id)" not in pane:
+    raise SystemExit("Рабочие наборы view does not list and toggle host worksets")
+if 'SubButton("Рабочие наборы"' not in pane or 'SubButton("Связанные файлы"' not in pane:
+    raise SystemExit("Visibility panel labels are not renamed")
+if "VisLinkNames.Labels(_snap.Links.Select(x=>x.Name),_vs.LinkAliases,_vs.UseShortNames)" not in pane:
+    raise SystemExit("Link labels do not honor the per-user short-name toggle")
+if "public bool UseShortNames;" not in settings or 'case "SN": o.UseShortNames=p[1]=="1"; break;' not in settings:
+    raise SystemExit("Short-name mode is not persisted")
+if 'new List<string>{"SN\t"+(UseShortNames?"1":"0")}' not in settings:
+    raise SystemExit("Short-name mode is not written to settings")
+if "Полные имена связей отображаются по умолчанию" not in settings or "Сокращение наименований" not in settings:
+    raise SystemExit("Full-name default and explicit short-name toggle are missing")
+if "bool useShortNames=false" not in names or "useShortNames&&aliases!=null" not in names:
+    raise SystemExit("Link aliases are still used by default")
+if "VisibilityGroupLabel(key)" not in strip or 'key=="Связи"?"Связанные файлы":key=="РН связей"?"Рабочие наборы":key' not in strip:
+    raise SystemExit("Multi-ribbon visibility button labels are not renamed")
+if 'new[]{"Связи","Связанные файлы"}' not in multi or 'new[]{"РН связей","Рабочие наборы"}' not in multi:
+    raise SystemExit("Multi-ribbon settings still show legacy names")
+if "full link names are default" not in tests or "manual short names" not in tests:
+    raise SystemExit("Link naming regression tests are missing")
+print("PASS: full link names are default; manual short names are opt-in")
+print("PASS: all host user worksets are listed and toggled on the active view")
+print("PASS: multi-ribbon labels use Связанные файлы and Рабочие наборы")
