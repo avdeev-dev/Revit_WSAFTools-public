@@ -72,3 +72,6 @@ Owned modal FluentDialog with three independently scrollable sections for networ
 
 ## 4.7.2 checkpoint 12: family parameters
 Priority changed by owner: family parameters, sections, PDF/DWG, then remaining dialogs. WPF FluentDialog for main family parameter editor and error report; typed per-group parameter choices, multi-selection, bulk assignments, auto-mark on edit, progress/stop, scrollable log, existing Excel export and selection retained. Preserve FamilyParamFiller, transaction, cancellation, settings and tokens. Dispatcher pump replaces WinForms DoEvents; practical cancellation and keyboard/DPI acceptance pending. Require refreshed grouping if system parameter changes. No release publication. CI pending.
+
+## 4.7.2 checkpoint 13: sections
+Migrated SectionForm to modal FluentDialog: geometry and view parameters, linked visibility/worksets, distance annotation. Typed link rows retain TypeName identity and saved flags. Same section.ini keys and defaults, scale, geometry ranges, template and annotation rules; explicit finite numeric validation. SectionCommand and SectionService unchanged. CI pending, no live model tests. No publication.
