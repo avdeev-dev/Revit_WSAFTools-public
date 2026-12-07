@@ -24,15 +24,15 @@ namespace VKiPT.Utilities
             if(s.Length>80||s.Any(char.IsControl))throw new ArgumentException("Имя должно содержать не более 80 символов, без переносов строк.");
             return s;
         }
-        internal static string Display(string name,IDictionary<string,string> aliases)
-            =>aliases.TryGetValue(name,out var alias)&&!string.IsNullOrWhiteSpace(alias)?alias:Automatic(name);
-        internal static Dictionary<string,string> Labels(IEnumerable<string> names,IDictionary<string,string> aliases)
+        internal static string Display(string name,IDictionary<string,string> aliases,bool useShortNames=false)
+            =>useShortNames&&aliases!=null&&aliases.TryGetValue(name,out var alias)&&!string.IsNullOrWhiteSpace(alias)?alias:name;
+        internal static Dictionary<string,string> Labels(IEnumerable<string> names,IDictionary<string,string> aliases,bool useShortNames=false)
         {
             var result=new Dictionary<string,string>(StringComparer.Ordinal);
             var used=new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
             foreach(var name in names.Distinct(StringComparer.Ordinal).OrderBy(n=>n,StringComparer.Ordinal))
             {
-                string label=Display(name,aliases),candidate=label;
+                string label=Display(name,aliases,useShortNames),candidate=label;
                 for(int n=2;!used.Add(candidate);n++)candidate=label+" · "+n;
                 result.Add(name,candidate);
             }

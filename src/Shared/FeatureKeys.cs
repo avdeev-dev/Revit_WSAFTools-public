@@ -24,6 +24,7 @@ namespace VKiPT.Utilities.Shared
             if (Regex.IsMatch(k, @"^ExportFolder[1-8]$", RegexOptions.IgnoreCase)) return "ViewExportSettings";
             if (Regex.IsMatch(k, @"^SectionReturn[1-4]$", RegexOptions.IgnoreCase)) return "SectionReturn";
             if (string.Equals(k, "PipeGapPreviewSettings", StringComparison.OrdinalIgnoreCase)) return "PipeGapPreview";
+            if (string.Equals(k, "AutoPipeSpacing", StringComparison.OrdinalIgnoreCase)) return "PipeSpacing";
             return k;
         }
 

@@ -57,6 +57,8 @@ namespace VKiPT.Utilities
             ["РН связей"]=4, ["Фильтры"]=2
         };
         private readonly Dictionary<Button,Func<FrameworkElement>> menus=new Dictionary<Button,Func<FrameworkElement>>();
+        private static string VisibilityGroupLabel(string key)
+            =>key=="Связи"?"Связанные файлы":key=="РН связей"?"Рабочие наборы":key;
         internal StripView(IntPtr owner, bool dark, bool embedded, TkApp taskService, VisApp visService,bool showTasks,bool showVisibility,bool? atTop=null)
         {
             this.owner=owner; this.taskService=taskService; this.visService=visService; top=atTop??StripLocal.LoadTop(); density=StripLocal.LoadDensity();darkTheme=dark;
@@ -311,7 +313,7 @@ namespace VKiPT.Utilities
             foreach(var group in groups)
             {
                 string key=group.Key;
-                if(!hiddenButtons.Contains(key))AddMenu(row,(key=="Связи"?"Видимость связи":key)+" ▾",Ink,Surface,()=>VisibilityMenu(key));
+                if(!hiddenButtons.Contains(key))AddMenu(row,VisibilityGroupLabel(key)+" ▾",Ink,Surface,()=>VisibilityMenu(key));
             }
             if(!hiddenButtons.Contains("temporary-view"))
             {
@@ -439,7 +441,7 @@ namespace VKiPT.Utilities
         }
         private FrameworkElement VisibilityMenu(string key)
         {
-            var stack=MenuHeader(key=="Связи"?"Видимость связи":key);
+            var stack=MenuHeaderVisibilityGroupLabel(key);
             // Use current monitor limits; full mode uses multiple columns and
             // only scrolls when the list cannot physically fit.
             var screen=System.Windows.Forms.Screen.FromHandle(owner).WorkingArea;

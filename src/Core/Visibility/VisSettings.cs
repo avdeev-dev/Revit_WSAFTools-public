@@ -13,6 +13,7 @@ namespace VKiPT.Utilities
     internal sealed class VisSettings
     {
         public Dictionary<string,string> LinkAliases = new Dictionary<string,string>(StringComparer.Ordinal);
+        public bool UseShortNames;
         public HashSet<string> HiddenLinks = new HashSet<string>(), HiddenModel = new HashSet<string>(), HiddenAnnot = new HashSet<string>();
 
         static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "vis_pane.ini");
@@ -30,6 +31,7 @@ namespace VKiPT.Utilities
                     if (p.Length < 2) continue;
                     switch (p[0])
                     {
+                        case "SN": o.UseShortNames=p[1]=="1"; break;
                         case "HL": o.HiddenLinks.Add(p[1]); break;
                         case "HM": o.HiddenModel.Add(p[1]); break;
                         case "HA": o.HiddenAnnot.Add(p[1]); break;
@@ -42,7 +44,7 @@ namespace VKiPT.Utilities
 
         public void Save()
         {
-            var lines=new List<string>();
+            var lines=new List<string>{"SN\t"+(UseShortNames?"1":"0")};
             lines.AddRange(HiddenLinks.OrderBy(x=>x,StringComparer.Ordinal).Select(x=>"HL\t"+x));
             lines.AddRange(HiddenModel.OrderBy(x=>x,StringComparer.Ordinal).Select(x=>"HM\t"+x));
             lines.AddRange(HiddenAnnot.OrderBy(x=>x,StringComparer.Ordinal).Select(x=>"HA\t"+x));
@@ -62,19 +64,23 @@ namespace VKiPT.Utilities
             var s=Load();
             var d=new FluentDialog(owner?.Handle??IntPtr.Zero,"Фильтры и видимость — настройки",900,610,560,380);
             var layout=new DockPanel();
-            var hint=d.Text("Имена действуют только в панели. Пустое имя — автоматически. Флажок управляет показом в списке, а не видимостью на виде.",13,d.Muted);
+            var hint=d.Text("Полные имена связей отображаются по умолчанию. Включите сокращение наименований, чтобы использовать введённые вами короткие имена.",13,d.Muted);
             hint.Margin=new Thickness(4,0,4,8);DockPanel.SetDock(hint,Dock.Top);layout.Children.Add(hint);
             var tabs=new FluentChoice(d,new[]{"Связи","Элементы","Аннотации"},0);
             DockPanel.SetDock(tabs,Dock.Top);layout.Children.Add(tabs);
             var host=new ContentControl{HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};layout.Children.Add(host);
             var linkRows=new List<Tuple<string,CheckBox,TextBox>>();
             var linkList=new StackPanel();
+            var shortNames=d.Check("",s.UseShortNames);
+            shortNames.Content=d.Text("Сокращение наименований",12,d.Muted);
+            shortNames.ToolTip="При включении отображаются короткие имена, которые вы введёте в последнем столбце. Пустое поле оставляет полное имя.";
+            shortNames.Margin=new Thickness(5,6,5,8);
+            linkList.Children.Add(shortNames);
             Grid Columns()
             {
                 var row=new Grid{Margin=new Thickness(0,1,0,1)};
                 row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(65)});
-                row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(2,GridUnitType.Star),MinWidth=100});
-                row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(70)});
+                row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(2,GridUnitType.Star),MinWidth=120});
                 row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.3,GridUnitType.Star),MinWidth=110});
                 return row;
             }
@@ -84,7 +90,7 @@ namespace VKiPT.Utilities
                 row.Children.Add(item);
             }
             var headers=Columns();int h=0;
-            foreach(string name in new[]{"Показ","Имя связи","Авто","Отображаемое имя"})
+            foreach(string name in new[]{"Показ","Полное имя связи","Короткое имя"})
             {var label=d.Text(name,12,d.Muted);label.FontWeight=FontWeights.SemiBold;Cell(headers,label,h++);}
             linkList.Children.Add(headers);
             foreach(string name in links.Concat(s.HiddenLinks).Concat(s.LinkAliases.Keys).Distinct().OrderBy(n=>n,NaturalComparer.Instance))
@@ -94,11 +100,15 @@ namespace VKiPT.Utilities
                 var check=d.Check("",!s.HiddenLinks.Contains(name));check.HorizontalAlignment=HorizontalAlignment.Center;
                 System.Windows.Automation.AutomationProperties.SetName(check,"Показывать "+name);
                 var alias=d.Edit(s.LinkAliases.TryGetValue(name,out var value)?value:"",80);
-                System.Windows.Automation.AutomationProperties.SetName(alias,"Отображаемое имя "+name);
+                alias.IsEnabled=s.UseShortNames;
+                System.Windows.Automation.AutomationProperties.SetName(alias,"Короткое имя "+name);
                 var full=d.Text(name);full.ToolTip=name;
-                Cell(row,check,0);Cell(row,full,1);Cell(row,d.Text(VisLinkNames.Automatic(name),12,d.Muted),2);Cell(row,alias,3);
+                Cell(row,check,0);Cell(row,full,1);Cell(row,alias,2);
                 linkList.Children.Add(row);linkRows.Add(Tuple.Create(name,check,alias));
             }
+            void SetAliasEditors(bool enabled){foreach(var row in linkRows)row.Item3.IsEnabled=enabled;}
+            shortNames.Checked+=(o,e)=>SetAliasEditors(true);
+            shortNames.Unchecked+=(o,e)=>SetAliasEditors(false);
             FrameworkElement Page(UIElement list,Action<bool> select)
             {
                 var p=new DockPanel();
@@ -125,6 +135,7 @@ namespace VKiPT.Utilities
             d.SetActions("Сохранить",()=>{
                 try
                 {
+                    s.UseShortNames=shortNames.IsChecked==true;
                     s.HiddenLinks.Clear();s.LinkAliases.Clear();
                     foreach(var row in linkRows)
                     {

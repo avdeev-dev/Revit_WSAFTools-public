@@ -168,11 +168,13 @@ namespace VKiPT.Utilities.Loader
                 Button("VKiPT_PipeSpacing", "Выставить зазор у труб", asm, typeof(PipeSpacingCommand), "pipegap",
                     "Равное межосевое расстояние труб в проекции активного плана; уклон труб сохраняется."));
             var gapTools = va.AddStackedItems(
+                Button("VKiPT_AutoPipeSpacing", "Автозазор", asm, typeof(AutoPipeSpacingCommand), "pipegap",
+                    "Сразу выбрать трубы и выставить межосевое расстояние по последним сохранённым настройкам, без окна настроек."),
                 Button("VKiPT_PipeGapPreview", "Отображение зазора", asm, typeof(PipeGapPreviewCommand), "gappreview",
                     "Временное измерение межосевого расстояния в проекции активного плана при перетаскивании предварительно выделенной трубы."),
                 Button("VKiPT_PipeGapPreviewSettings", "Настройки отображения зазора…", asm, typeof(PipeGapPreviewSettingsCommand), "settings",
                     "Максимальное межосевое расстояние поиска ближайшей трубы."));
-            PipeGapPreview.Button = gapTools[0] as PushButton;
+            PipeGapPreview.Button = gapTools[1] as PushButton;
             PipeGapPreview.Init();
 
             // ===== Расстановка отверстий
@@ -750,6 +752,12 @@ namespace VKiPT.Utilities.Loader
     public class PipeSpacingCommand : ProxyCommand
     {
         protected override string TargetType => "VKiPT.Utilities.PipeSpacingCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class AutoPipeSpacingCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.AutoPipeSpacingCommand";
     }
 
     [Transaction(TransactionMode.Manual)]

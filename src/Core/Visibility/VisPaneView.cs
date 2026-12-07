@@ -32,7 +32,7 @@ namespace VKiPT.Utilities
         readonly DispatcherTimer _debounce;
         VisSnapshot _snap = new VisSnapshot();
         int _tab;             // 0 — связи, 1 — модель
-        int _linkMode;        // 0 — рабочие наборы связей, 1 — видимость связей
+        int _linkMode;        // 0 — рабочие наборы основной модели, 1 — связанные файлы
         int _section;         // 0 — элементы, 1 — аннотации, 2 — фильтры
         bool _detached;
         string _message;
@@ -122,6 +122,7 @@ namespace VKiPT.Utilities
             Render();
         }
         internal void SeedStrip(VisSnapshot snap){_snap=snap??new VisSnapshot{Problem="Обновление вида…"};Render();}
+        internal void ReloadSettings(){_vs=VisSettings.Load();RenderList();}
         public void Detach()
         {
             _detached = true;
@@ -175,10 +176,10 @@ namespace VKiPT.Utilities
             _sub.Children.Clear();
             if (!_strip && _tab == 0)
             {
-                _sub.Children.Add(SubButton("РН связи", _linkMode == 0, () => { _linkMode = 0; Render(); },
-                    "Подсвечены связи, рабочий набор которых включён на виде; щелчок — включить/выключить рабочий набор"));
-                _sub.Children.Add(SubButton("Видимость", _linkMode == 1, () => { _linkMode = 1; Render(); },
-                    "Подсвечены связи, видимые на виде; щелчок — показать/скрыть связь"));
+                _sub.Children.Add(SubButton("Рабочие наборы", _linkMode == 0, () => { _linkMode = 0; Render(); },
+                    "Все пользовательские рабочие наборы основной модели; щелчок — включить/выключить набор на текущем виде"));
+                _sub.Children.Add(SubButton("Связанные файлы", _linkMode == 1, () => { _linkMode = 1; Render(); },
+                    "Связанные файлы модели; щелчок — показать/скрыть экземпляр на текущем виде"));
             }
             else if(!_strip)
             {
@@ -239,24 +240,34 @@ namespace VKiPT.Utilities
 
             if (_tab == 0)
             {
-                var labels=VisLinkNames.Labels(_snap.Links.Select(x=>x.Name),_vs.LinkAliases);
-                foreach (var it in _snap.Links.Where(x => !_vs.HiddenLinks.Contains(x.Name) && (Match(x.Name) || Match(x.WsName)||Match(labels[x.Name]))).OrderBy(x=>labels[x.Name],StringComparer.CurrentCultureIgnoreCase).ThenBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(x=>x.Id))
+                if(_linkMode==0)
                 {
-                    string label=labels[it.Name];
-                    string details=it.Name+(string.IsNullOrEmpty(it.WsName)?"":"\nРН: "+it.WsName);
-                    if (_linkMode == 0)
+                    foreach(var ws in _snap.Worksets.Where(x=>Match(x.Name)).OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(x=>x.Id))
                     {
-                        long ws = it.WsId;
-                        _items.Children.Add(Item(label, "", it.WsOn && _snap.Workshared, _snap.Workshared,
-                            () => _svc.Do(expected, app => VisApp.ToggleWorkset(app, ws)),details,true));
+                        long id=ws.Id;
+                        _items.Children.Add(Item(ws.Name,"",ws.On,_snap.Workshared,
+                            ()=>_svc.Do(expected,app=>VisApp.ToggleWorkset(app,id)),
+                            "Рабочий набор основной модели",true));
                     }
-                    else
-                    {
-                        long id = it.Id;
-                        _items.Children.Add(Item(label, "", it.On, true, () => _svc.Do(expected, app => VisApp.ToggleLink(app, id)),details,true));
-                    }
+                    if(_snap.Worksets.Count==0)
+                        _items.Children.Add(Note(_snap.Workshared?"В основной модели нет пользовательских рабочих наборов.":"Модель не является совместно используемой."));
                 }
-                if (_snap.Links.Count == 0) _items.Children.Add(Note("Связей в модели нет."));
+                else
+                {
+                    var labels=VisLinkNames.Labels(_snap.Links.Select(x=>x.Name),_vs.LinkAliases,_vs.UseShortNames);
+                    foreach(var it in _snap.Links.Where(x=>!_vs.HiddenLinks.Contains(x.Name)&&
+                        (Match(x.Name)||Match(x.WsName)||Match(labels[x.Name])))
+                        .OrderBy(x=>labels[x.Name],StringComparer.CurrentCultureIgnoreCase)
+                        .ThenBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(x=>x.Id))
+                    {
+                        string label=labels[it.Name];
+                        string details=it.Name+(string.IsNullOrEmpty(it.WsName)?"":"\nРабочий набор основной модели: "+it.WsName);
+                        long id=it.Id;
+                        _items.Children.Add(Item(label,"",it.On,true,
+                            ()=>_svc.Do(expected,app=>VisApp.ToggleLink(app,id)),details,true));
+                    }
+                    if(_snap.Links.Count==0)_items.Children.Add(Note("Связанных файлов в модели нет."));
+                }
             }
             else
             {

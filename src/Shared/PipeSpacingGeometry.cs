@@ -53,6 +53,22 @@ namespace VKiPT.Utilities.Shared
             var u=a.Direction;var v=b.Direction;
             return Math.Abs(u.X*v.Y-u.Y*v.X)<=1e-6;
         }
+        internal static long AutoAnchorId(IList<Segment> pipes)
+        {
+            if(pipes==null||pipes.Count<2||pipes.Count>200)
+                throw new ArgumentException("Выберите от 2 до 200 труб.");
+            var first=pipes[0];
+            if(pipes.Any(p=>!Parallel(first,p))||pipes.Select(p=>p.Id).Distinct().Count()!=pipes.Count)
+                throw new ArgumentException("Выберите разные прямые трубы, параллельные в проекции активного плана.");
+            var n=Normal(first);
+            bool horizontalOnScreen=Math.Abs(first.Direction.X)>=Math.Abs(first.Direction.Y);
+            var ordered=pipes.Select(p=>new{p.Id,Offset=p.Mid.Dot(n)}).ToArray();
+            // Normal points right for vertical runs and down for horizontal runs.
+            // Therefore leftmost = minimum for vertical runs; bottommost = maximum for horizontal runs.
+            return horizontalOnScreen
+                ? ordered.OrderByDescending(p=>p.Offset).ThenBy(p=>p.Id).First().Id
+                : ordered.OrderBy(p=>p.Offset).ThenBy(p=>p.Id).First().Id;
+        }
         internal static List<Move> Plan(IList<Segment> pipes,double gap,out Point normal)
         {
             if(pipes==null||pipes.Count<2||pipes.Count>200||!Finite(gap)||gap<=0)
@@ -60,9 +76,7 @@ namespace VKiPT.Utilities.Shared
                 normal=default(Point);
                 throw new ArgumentException("Выберите от 2 до 200 труб и положительный зазор.");
             }
-            var n=Normal(pipes[0]);
-            long anchorId=pipes.OrderBy(p=>p.Mid.Dot(n)).ThenBy(p=>p.Id).First().Id;
-            return Plan(pipes,gap,anchorId,out normal);
+            return Plan(pipes,gap,AutoAnchorId(pipes),out normal);
         }
         internal static List<Move> Plan(IList<Segment> pipes,double gap,long anchorId,out Point normal)
         {

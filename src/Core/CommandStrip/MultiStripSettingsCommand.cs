@@ -18,7 +18,7 @@ namespace VKiPT.Utilities
             var options=new[]{
                 new[]{"mine","Мои задачи"},new[]{"late","Просрочено"},new[]{"today","Сегодня"},new[]{"chips","Карточки со сроками"},
                 new[]{"new","Новая задача"},new[]{"all","Все задачи"},new[]{"refresh","Обновить задачи"},
-                new[]{"Аннотации","Аннотации"},new[]{"Элементы","Элементы"},new[]{"Связи","Видимость связи"},new[]{"РН связей","РН связей"},new[]{"Фильтры","Фильтры"},new[]{"temporary-view","Временный вид"},new[]{"vis-settings","Настройки видимости"}
+                new[]{"Аннотации","Аннотации"},new[]{"Элементы","Элементы"},new[]{"Связи","Связанные файлы"},new[]{"РН связей","Рабочие наборы"},new[]{"Фильтры","Фильтры"},new[]{"temporary-view","Временный вид"},new[]{"vis-settings","Настройки видимости"}
             };
             var hidden=new HashSet<string>(StripLocal.Read("command-strip-hidden.txt").Split(new[]{'|'},StringSplitOptions.RemoveEmptyEntries),StringComparer.Ordinal);
             var d=new FluentDialog(data.Application.MainWindowHandle,"Мультилента — настройки",650,650,470,380);

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text;
 #if !PIPE_SPACING_TEST
 using System.Diagnostics;
 using Font=System.Drawing.Font;
@@ -13,6 +15,7 @@ using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Selection;
 using G=VKiPT.Utilities.Shared.PipeSpacingGeometry;
 using DI=VKiPT.Utilities.Shared.PipeSpacingDocumentIdentity;
+using VKiPT.Utilities.Shared;
 using WF=System.Windows.Forms;
 
 namespace VKiPT.Utilities
@@ -244,7 +247,30 @@ namespace VKiPT.Utilities
         sealed class Options
         {
             internal double Gap;
-            internal bool Connected,Groups,WholeRun;
+            internal bool Connected,Groups,WholeRun,ChooseFixedPipe;
+        }
+        static string SettingsPath=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"VKiPT_Utilities","pipe_spacing.ini");
+        static Options LoadOptions()
+        {
+            var saved=PipeSpacingOptionsCodec.Defaults;
+            try{if(File.Exists(SettingsPath))saved=PipeSpacingOptionsCodec.Decode(File.ReadAllText(SettingsPath,Encoding.UTF8));}
+            catch(Exception ex){CrashLog.Write(ex,"зазор: чтение настроек");}
+            return new Options{Gap=saved.GapMillimeters,Connected=saved.MoveConnected,Groups=saved.MoveGroups,
+                WholeRun=saved.MoveWholeRun,ChooseFixedPipe=saved.ChooseFixedPipe};
+        }
+        static void SaveOptions(Options value)
+        {
+            string temp=null;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath));
+                var saved=new PipeSpacingOptions(value.Gap,value.Connected,value.Groups,value.WholeRun,value.ChooseFixedPipe);
+                temp=SettingsPath+"."+Guid.NewGuid().ToString("N")+".tmp";
+                File.WriteAllText(temp,PipeSpacingOptionsCodec.Encode(saved),new UTF8Encoding(false));
+                if(File.Exists(SettingsPath))File.Replace(temp,SettingsPath,null);else File.Move(temp,SettingsPath);
+            }
+            catch(Exception ex){CrashLog.Write(ex,"зазор: сохранение настроек");}
+            finally{try{if(temp!=null&&File.Exists(temp))File.Delete(temp);}catch{}}
         }
         static double Diameter(Pipe p)
         {
@@ -253,31 +279,38 @@ namespace VKiPT.Utilities
             if(!G.Finite(d)||d<=0)throw new InvalidOperationException("Не определён наружный диаметр трубы "+p.Id.Value);
             return d;
         }
-        static Options Ask(IntPtr owner)
+        static Options Ask(IntPtr owner,Options saved)
         {
-            var d=new FluentDialog(owner,Title,560,450,420,320);
+            var d=new FluentDialog(owner,Title,560,470,420,340);
             var body=new System.Windows.Controls.StackPanel();
-            var value=new FluentNumberField(d,body,"Межосевое расстояние, мм",200,1,100000,1);
-            var connected=d.Check("",true);connected.Content=d.Text("Перемещать подключённые трубы (с проверкой соединений)");body.Children.Add(connected);
-            var groups=d.Check("",true);groups.Content=d.Text("Перемещать экземпляры групп целиком");body.Children.Add(groups);
-            var whole=d.Check("",false);whole.Content=d.Text("Вместе с соосным участком и его деталями");body.Children.Add(whole);
-            connected.Checked+=(s,e)=>whole.IsEnabled=true;connected.Unchecked+=(s,e)=>whole.IsEnabled=false;
-            body.Children.Add(d.Text("Сначала задайте расстояние, затем выберите трубы и укажите неподвижную. Она останется на месте; остальные будут выстроены с заданным шагом по обе стороны от неё.",12,d.Muted));
+            var value=new FluentNumberField(d,body,"Межосевое расстояние, мм",saved.Gap,1,100000,1);
+            var connected=d.Check("",saved.Connected);connected.Content=d.Text("Перемещать подключённые трубы (с проверкой соединений)");body.Children.Add(connected);
+            var groups=d.Check("",saved.Groups);groups.Content=d.Text("Перемещать экземпляры групп целиком");body.Children.Add(groups);
+            var whole=d.Check("",saved.WholeRun&&saved.Connected);whole.Content=d.Text("Вместе с соосным участком и его деталями");body.Children.Add(whole);
+            connected.Checked+=(s,e)=>whole.IsEnabled=true;connected.Unchecked+=(s,e)=>{whole.IsEnabled=false;whole.IsChecked=false;};
+            var fixedPipe=d.Check("",saved.ChooseFixedPipe);fixedPipe.Content=d.Text("Выбирать неподвижную трубу вручную");body.Children.Add(fixedPipe);
+            body.Children.Add(d.Text("Если флажок снят, неподвижная труба выбирается автоматически: самая левая для вертикальных труб или самая нижняя для горизонтальных на экране.",12,d.Muted));
             Options answer=null;
             d.SetBody(d.Scroll(body));d.SetActions("Далее",()=>{
                 if(!value.Validate(d,out var gap))return false;
-                answer=new Options{Gap=gap,Connected=connected.IsChecked==true,Groups=groups.IsChecked==true,WholeRun=connected.IsChecked==true&&whole.IsChecked==true};return true;
+                answer=new Options{Gap=gap,Connected=connected.IsChecked==true,Groups=groups.IsChecked==true,
+                    WholeRun=connected.IsChecked==true&&whole.IsChecked==true,ChooseFixedPipe=fixedPipe.IsChecked==true};return true;
             });
             return d.ShowDialog()==true?answer:null;
         }
         public Result Execute(ExternalCommandData data,ref string message,ElementSet elements)
+            =>ExecuteCore(data,ref message,elements,false);
+        internal static Result ExecuteAuto(ExternalCommandData data,ref string message,ElementSet elements)
+            =>ExecuteCore(data,ref message,elements,true);
+        static Result ExecuteCore(ExternalCommandData data,ref string message,ElementSet elements,bool quick)
         {
             var ui=data.Application;var uidoc=ui.ActiveUIDocument;var doc=uidoc?.Document;
             if(doc==null||doc.IsFamilyDocument||!(doc.ActiveView is ViewPlan view)||view.IsTemplate)
             {message="Откройте рабочий план проекта.";return Result.Cancelled;}
             try
             {
-                var answer=Ask(ui.MainWindowHandle);if(answer==null)return Result.Cancelled;
+                var answer=quick?LoadOptions():Ask(ui.MainWindowHandle,LoadOptions());if(answer==null)return Result.Cancelled;
+                if(!quick)SaveOptions(answer);
                 var picked=uidoc.Selection.PickObjects(ObjectType.Element,new PipeFilter(),"Выберите трубы для выравнивания и нажмите Готово");
                 var selectedRoots=picked.Select(r=>r.ElementId).Distinct().ToList();
                 var expanded=new List<ElementId>();
@@ -296,16 +329,21 @@ namespace VKiPT.Utilities
                 }
                 var ids=expanded.Distinct().ToList();
                 if(ids.Count<2||ids.Count>200)throw new InvalidOperationException("Выберите от 2 до 200 труб.");
-                var anchorRef=uidoc.Selection.PickObject(ObjectType.Element,new AnchorPipeFilter(anchorCandidates),"Выберите неподвижную трубу из выбранных");
-                var anchorElement=doc.GetElement(anchorRef.ElementId);
-                Pipe anchorPipe=anchorElement as Pipe;
-                if(anchorPipe==null&&anchorElement is Group anchorGroup)
+                long anchorId=0;
+                if(answer.ChooseFixedPipe)
                 {
-                    var anchorPipes=GroupPipes(doc,anchorGroup);
-                    if(anchorPipes.Count==1)anchorPipe=anchorPipes[0];
+                    var anchorRef=uidoc.Selection.PickObject(ObjectType.Element,new AnchorPipeFilter(anchorCandidates),"Выберите неподвижную трубу из выбранных");
+                    var anchorElement=doc.GetElement(anchorRef.ElementId);
+                    Pipe anchorPipe=anchorElement as Pipe;
+                    if(anchorPipe==null&&anchorElement is Group anchorGroup)
+                    {
+                        var anchorPipes=GroupPipes(doc,anchorGroup);
+                        if(anchorPipes.Count==1)anchorPipe=anchorPipes[0];
+                    }
+                    if(anchorPipe==null||!ids.Contains(anchorPipe.Id))
+                        throw new InvalidOperationException("Неподвижную трубу нужно выбрать из набора выбранных труб.");
+                    anchorId=anchorPipe.Id.Value;
                 }
-                if(anchorPipe==null||!ids.Contains(anchorPipe.Id))
-                    throw new InvalidOperationException("Неподвижную трубу нужно выбрать из набора выбранных труб.");
                 var snapshots=new List<Snapshot>();
                 foreach(var id in ids)
                 {
@@ -320,7 +358,9 @@ namespace VKiPT.Utilities
                     snapshots.Add(new Snapshot{Pipe=p,A=a,B=b,Axis=axis,Diameter=Diameter(p)});
                 }
                 double gap=answer.Gap/Foot;
-                var moves=G.Plan(snapshots.Select(s=>s.Axis).ToList(),gap,anchorPipe.Id.Value,out var n);
+                G.Point n;
+                var axes=snapshots.Select(s=>s.Axis).ToList();
+                var moves=answer.ChooseFixedPipe?G.Plan(axes,gap,anchorId,out n):G.Plan(axes,gap,out n);
                 var byId=snapshots.ToDictionary(s=>s.Axis.Id);
                 for(int i=1;i<moves.Count;i++)
                 {
@@ -431,6 +471,13 @@ namespace VKiPT.Utilities
             catch(Autodesk.Revit.Exceptions.OperationCanceledException){return Result.Cancelled;}
             catch(Exception ex){CrashLog.Write(ex,Title);message=ex.Message;TaskDialog.Show(Title,ex.Message);return Result.Failed;}
         }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public sealed class AutoPipeSpacingCommand:IExternalCommand
+    {
+        public Result Execute(ExternalCommandData data,ref string message,ElementSet elements)
+            =>PipeSpacingCommand.ExecuteAuto(data,ref message,elements);
     }
 }
 

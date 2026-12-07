@@ -27,7 +27,8 @@ namespace VKiPT.Utilities
         // Identity only; the WPF thread never reads Revit objects. Rechecked inside ExternalEvent.
         internal Document SourceDocument;
         internal string SourceViewUid;
-        public List<VisItem> Links = new List<VisItem>(), Model = new List<VisItem>(), Annot = new List<VisItem>(), Filters = new List<VisItem>();
+        public List<VisItem> Links = new List<VisItem>(), Worksets = new List<VisItem>(),
+            Model = new List<VisItem>(), Annot = new List<VisItem>(), Filters = new List<VisItem>();
     }
 
     /// <summary>
@@ -138,7 +139,10 @@ namespace VKiPT.Utilities
             var snap=_stripSnapshot;
             if(snap==null||_stripDirty)return;
             if(VisSettings.ShowDialog(owner,snap.Links.Select(x=>x.Name),snap.Model.Select(x=>x.Name),snap.Annot.Select(x=>x.Name)))
+            {
                 _stripDirty=true;
+                _view?.ReloadSettings();
+            }
         }
         internal void ReleaseStripView(VisPaneView view)
         {
@@ -262,6 +266,18 @@ namespace VKiPT.Utilities
                     s.Links.Add(it);
                 }
 
+                // All user worksets in the host model, not just worksets that contain link instances.
+                if(doc.IsWorkshared)
+                {
+                    foreach(Workset workset in new FilteredWorksetCollector(doc).OfKind(WorksetKind.UserWorkset))
+                    {
+                        var item=new VisItem{Id=workset.Id.IntegerValue,Name=workset.Name};
+                        try{item.On=v.IsWorksetVisible(workset.Id);}catch{item.On=false;}
+                        s.Worksets.Add(item);
+                    }
+                    s.Worksets=s.Worksets.OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
+                }
+
                 // категории, как в «Переопределении видимости/графики»
                 foreach (Category c in doc.Settings.Categories)
                 {
@@ -338,7 +354,7 @@ namespace VKiPT.Utilities
             });
 
         public static string ToggleWorkset(UIApplication app, long wsId) =>
-            InView(app, "Рабочий набор связи на виде", (doc, v) =>
+            InView(app, "Рабочий набор на виде", (doc, v) =>
             {
                 if (!doc.IsWorkshared) return;
                 var ws = new WorksetId((int)wsId);

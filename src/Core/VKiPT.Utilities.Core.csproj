@@ -30,6 +30,7 @@
     <Compile Include="..\Shared\FeatureKeys.cs" Link="Shared\FeatureKeys.cs" />
     <Compile Include="..\Shared\CommandStripState.cs" Link="Shared\CommandStripState.cs" />
     <Compile Include="..\Shared\PipeSpacingGeometry.cs" Link="Shared\PipeSpacingGeometry.cs" />
+    <Compile Include="..\Shared\PipeSpacingOptions.cs" Link="Shared\PipeSpacingOptions.cs" />
     <Compile Include="..\Shared\PipeSpacingDocumentIdentity.cs" Link="Shared\PipeSpacingDocumentIdentity.cs" />
     <Compile Include="..\Shared\VersionSnapshots.cs" Link="Shared\VersionSnapshots.cs" />
     <Compile Include="..\Shared\MetadataWorkerPackage.cs" Link="Shared\MetadataWorkerPackage.cs" />
