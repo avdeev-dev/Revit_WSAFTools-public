@@ -120,3 +120,9 @@ Migrated RibbonSettingsCommand (ordinary Revit ribbon, not Command Strip) to own
 
 ## 4.7.2 checkpoint 23: inline auxiliary dialogs
 Source audit found inline WinForms dialogs missed by filename-based inventory. Migrated offset copy, pipe spacing and multi-build settings to owned FluentDialog. Added scoped FluentNumberField with finite, bounded, precision-aware validation. Preserve original option defaults/ranges, save timing, selection and geometry/transaction code. Remaining known inline forms: ModelAnglesCommand and BoxCorrectSettingsCommand; continue complete source audit. No Bootstrap or channel changes. CI pending.
+
+## 4.7.2 checkpoint 20/22 CI
+47759271935 and 47759822153: success; all target builds/packages and UI audit passed.
+
+## 4.7.2 checkpoint 24: remaining known inline dialogs
+Model angle selection and box correction settings migrated to owned WPF FluentDialog. Keep angle grouping/default selection, picking and restore paths; retain box settings-only versus execute actions, dimensions, two threshold validation and existing model services. Shared numeric field reused. No algorithm, loader or Bootstrap changes. CI pending. Full inventory still required; no visual acceptance claimed.

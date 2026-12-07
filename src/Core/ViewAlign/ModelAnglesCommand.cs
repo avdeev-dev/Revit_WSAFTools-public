@@ -128,48 +128,36 @@ namespace VKiPT.Utilities
 
                 // окно выбора
                 int choice = -1; bool pick = false, restore = false;
-                using (var f = new Form
-                {
-                    Text = title, Font = new Font("Segoe UI", 9f), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
-                    StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(640, 400)
-                })
-                {
-                    FormHandle.Ensure(f);
-                    f.Controls.Add(new Label
-                    {
-                        Text = "Revit привязывает углы (90°, 45°, 30°…) относительно осей вида. Выберите угол осей — план повернётся так, что эти оси станут " +
-                               "на экране горизонтальными и вертикальными, и трубы будут чертиться ровно по ним обычными привязками.",
-                        Left = 10, Top = 10, Width = 620, Height = 48
-                    });
-                    f.Controls.Add(new Label
-                    {
-                        Text = $"Сейчас вид повёрнут на {ViewAlignService.Fmt(cur)} относительно внутреннего начала" +
-                               (orig.HasValue ? $"; исходный поворот (до плагина) — {ViewAlignService.Fmt(orig.Value)}." : "."),
-                        Left = 10, Top = 60, Width = 620, ForeColor = SystemColors.GrayText
-                    });
-                    var lb = new ListBox { Left = 10, Top = 86, Width = 620, Height = 230, IntegralHeight = false, HorizontalScrollbar = true };
-                    foreach (var g in groups) lb.Items.Add(g);
-                    if (groups.Count == 0) lb.Items.Add("Прямых осей в модели и связях не найдено — укажите ось или линию на виде.");
-                    // текущий угол вида — выделить, если совпадает
-                    double curMod = ((cur * 180 / Math.PI % 90) + 90) % 90;
-                    int ci = groups.FindIndex(g => Math.Abs(g.Deg - curMod) < 0.01 || Math.Abs(Math.Abs(g.Deg - curMod) - 90) < 0.01);
-                    // по умолчанию — первый угол, отличный от текущего положения вида
-                    int sel = -1;
-                    for (int k = 0; k < groups.Count; k++) if (k != ci) { sel = k; break; }
-                    lb.SelectedIndex = groups.Count == 0 ? -1 : (sel >= 0 ? sel : 0);
-                    var ok = new Button { Text = "Повернуть по выбранному углу", Left = 10, Top = 326, Width = 220, Height = 30 };
-                    var btnPick = new Button { Text = "Указать ось на виде…", Left = 236, Top = 326, Width = 170, Height = 30 };
-                    var btnRestore = new Button { Text = "Вернуть исходный поворот", Left = 412, Top = 326, Width = 218, Height = 30, Enabled = orig.HasValue };
-                    var cancel = new Button { Text = "Отмена", Left = 540, Top = 362, Width = 90, Height = 30, DialogResult = DialogResult.Cancel };
-                    ok.Click += (s, e) => { if (lb.SelectedItem is AngleGroup) { choice = lb.SelectedIndex; f.DialogResult = DialogResult.OK; } };
-                    lb.DoubleClick += (s, e) => { if (lb.SelectedItem is AngleGroup) { choice = lb.SelectedIndex; f.DialogResult = DialogResult.OK; } };
-                    btnPick.Click += (s, e) => { pick = true; f.DialogResult = DialogResult.OK; };
-                    btnRestore.Click += (s, e) => { restore = true; f.DialogResult = DialogResult.OK; };
-                    f.Controls.AddRange(new Control[] { lb, ok, btnPick, btnRestore, cancel });
-                    f.CancelButton = cancel;
-                    FluentTheme.Apply(f);
-                    if (f.ShowDialog(new WindowWrapper(data.Application.MainWindowHandle)) != DialogResult.OK) return Result.Cancelled;
-                }
+                var dialog=new FluentDialog(data.Application.MainWindowHandle,title,750,530,460,370);
+                var body=new System.Windows.Controls.DockPanel{LastChildFill=true};
+                var summary=new System.Windows.Controls.StackPanel();
+                summary.Children.Add(dialog.Text("Revit привязывает углы относительно осей вида. Выберите угол, чтобы эти оси стали горизонтальными и вертикальными на экране.",13));
+                summary.Children.Add(dialog.Text($"Сейчас вид повёрнут на {ViewAlignService.Fmt(cur)} относительно внутреннего начала"+(orig.HasValue?$"; исходный поворот — {ViewAlignService.Fmt(orig.Value)}.":"."),12,dialog.Muted));
+                System.Windows.Controls.DockPanel.SetDock(summary,System.Windows.Controls.Dock.Top);body.Children.Add(summary);
+                var actions=new System.Windows.Controls.WrapPanel();
+                var apply=dialog.MakeButton("Повернуть по углу",true);var axis=dialog.MakeButton("Указать ось на виде…");var back=dialog.MakeButton("Вернуть исходный поворот");
+                var cancel=dialog.MakeButton("Отмена");cancel.IsCancel=true;cancel.Click+=(s,e)=>dialog.Close();
+                back.IsEnabled=orig.HasValue;
+                actions.Children.Add(apply);actions.Children.Add(axis);actions.Children.Add(back);actions.Children.Add(cancel);
+                System.Windows.Controls.DockPanel.SetDock(actions,System.Windows.Controls.Dock.Bottom);body.Children.Add(actions);
+                var lb=new System.Windows.Controls.ListBox{Background=dialog.Card,Foreground=dialog.Ink,BorderBrush=dialog.BorderBrushSoft,Margin=new System.Windows.Thickness(3)};
+                FluentTable.ThemeResources(lb,dialog);
+                System.Windows.Controls.ScrollViewer.SetHorizontalScrollBarVisibility(lb,System.Windows.Controls.ScrollBarVisibility.Auto);
+                foreach(var g in groups)lb.Items.Add(g);
+                if(groups.Count==0)lb.Items.Add("Прямых осей не найдено. Укажите ось или линию на виде.");
+                double curMod=((cur*180/Math.PI%90)+90)%90;
+                int ci=groups.FindIndex(g=>Math.Abs(g.Deg-curMod)<0.01||Math.Abs(Math.Abs(g.Deg-curMod)-90)<0.01);
+                int sel=-1;for(int k=0;k<groups.Count;k++)if(k!=ci){sel=k;break;}
+                lb.SelectedIndex=groups.Count==0?-1:(sel>=0?sel:0);
+                apply.IsEnabled=lb.SelectedItem is AngleGroup;
+                lb.SelectionChanged+=(s,e)=>apply.IsEnabled=lb.SelectedItem is AngleGroup;
+                void Choose(){if(lb.SelectedItem is AngleGroup){choice=lb.SelectedIndex;dialog.DialogResult=true;}}
+                apply.Click+=(s,e)=>Choose();
+                lb.MouseDoubleClick+=(s,e)=>{if(e.OriginalSource is System.Windows.DependencyObject source&&System.Windows.Controls.ItemsControl.ContainerFromElement(lb,source) is System.Windows.Controls.ListBoxItem)Choose();};
+                axis.Click+=(s,e)=>{pick=true;dialog.DialogResult=true;};
+                back.Click+=(s,e)=>{restore=true;dialog.DialogResult=true;};
+                body.Children.Add(lb);dialog.SetBody(body);
+                if(dialog.ShowDialog()!=true)return Result.Cancelled;
 
                 // вернуть исходный поворот
                 if (restore && orig.HasValue)
