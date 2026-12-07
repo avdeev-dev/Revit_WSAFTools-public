@@ -29,8 +29,8 @@ internal static class PipeSpacingTests
               "user-selected rightmost anchor stays fixed");
         rejected=false;try{G.Plan(new[]{a,b},20,999,out _);}catch(ArgumentException){rejected=true;}
         check(rejected,"anchor must belong to selected pipes");
-        var diagonal=G.Plan(new[]{S(1,0,0,100,100),S(2,10,-10,110,90)},20,out n);
-        check(diagonal[0].Offset==0&&Math.Abs(diagonal[1].Target-diagonal[0].Target-20)<1e-8,"rotated plan");
+        var diagonal=G.Plan(new[]{S(1,0,0,100,100),S(2,10,-10,110,90)},20,1,out n);
+        check(diagonal[0].Offset==0&&Math.Abs(diagonal[1].Target-diagonal[0].Target-20)<1e-8,"rotated plan with explicit fixed pipe");
         rejected=false;try{G.Plan(new[]{a,S(4,0,0,100,0)},20,out _);}catch(ArgumentException){rejected=true;}check(rejected,"nonparallel rejected");
         rejected=false;try{G.Plan(new[]{a,b},double.NaN,out _);}catch(ArgumentException){rejected=true;}check(rejected,"invalid spacing");
         var moving=b.Shift(new G.Point(8,0));
