@@ -120,8 +120,8 @@ def main():
     stable_identity = stable_fields[3].split("|")
     stable_identity[3] = "Stable"
     stable_fields[3] = "|".join(stable_identity)
-    with (stable_dir / base_desc.name).open("w", encoding="ascii", newline="\\n") as stable_file:
-        stable_file.write("\\n".join(stable_fields) + "\\n")
+    stable_bytes = bytes([10]).join(x.encode("ascii") for x in stable_fields) + bytes([10])
+    (stable_dir / base_desc.name).write_bytes(stable_bytes)
 
     print("Prepared baseline -> real NextStart candidate; hot baseline -> two same-loader Core updates; changed-loader rejection; Stable identity.")
     print("Hot:", a.hot_base_version, "->", a.hot_version_1, "->", a.hot_version_2,
