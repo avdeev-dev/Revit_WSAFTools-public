@@ -42,6 +42,6 @@ print("PASS: activation-gate regression tests are included in CI")
 
 if "if($v -ne '4.7.4'" not in build:
     raise SystemExit("Candidate build script does not validate VERSION 4.7.4")
-if '"hotBaseVersion": "4.7.4"' not in baseline or '"hotVersion1": "4.7.5"' not in baseline or '"hotVersion2": "4.7.6"' not in baseline or '"changedLoaderVersion": "4.7.7"' not in baseline:
+if '"version": "4.7.3"' not in baseline or '"hotBaseVersion": "4.7.4"' not in baseline or '"hotVersion1": "4.7.5"' not in baseline or '"hotVersion2": "4.7.6"' not in baseline or '"changedLoaderVersion": "4.7.7"' not in baseline:
     raise SystemExit("Hot-update smoke fixture versions collide with candidate version")
 print("PASS: 4.7.4 build gate and non-colliding hot-update fixture versions")
