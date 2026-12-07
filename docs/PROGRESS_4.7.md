@@ -126,3 +126,6 @@ Source audit found inline WinForms dialogs missed by filename-based inventory. M
 
 ## 4.7.2 checkpoint 24: remaining known inline dialogs
 Model angle selection and box correction settings migrated to owned WPF FluentDialog. Keep angle grouping/default selection, picking and restore paths; retain box settings-only versus execute actions, dimensions, two threshold validation and existing model services. Shared numeric field reused. No algorithm, loader or Bootstrap changes. CI pending. Full inventory still required; no visual acceptance claimed.
+
+## 4.7.2 checkpoint 23–24 CI
+47760157556: all four builds/packages and UI audit passed. 47760301923: UI audit passed but all four builds failed (CS0136, button local `back` conflicts with existing numeric rotation local). Rename button to restoreButton; no algorithm change. Re-run pending.

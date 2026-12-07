@@ -135,10 +135,10 @@ namespace VKiPT.Utilities
                 summary.Children.Add(dialog.Text($"Сейчас вид повёрнут на {ViewAlignService.Fmt(cur)} относительно внутреннего начала"+(orig.HasValue?$"; исходный поворот — {ViewAlignService.Fmt(orig.Value)}.":"."),12,dialog.Muted));
                 System.Windows.Controls.DockPanel.SetDock(summary,System.Windows.Controls.Dock.Top);body.Children.Add(summary);
                 var actions=new System.Windows.Controls.WrapPanel();
-                var apply=dialog.MakeButton("Повернуть по углу",true);var axis=dialog.MakeButton("Указать ось на виде…");var back=dialog.MakeButton("Вернуть исходный поворот");
+                var apply=dialog.MakeButton("Повернуть по углу",true);var axis=dialog.MakeButton("Указать ось на виде…");var restoreButton=dialog.MakeButton("Вернуть исходный поворот");
                 var cancel=dialog.MakeButton("Отмена");cancel.IsCancel=true;cancel.Click+=(s,e)=>dialog.Close();
-                back.IsEnabled=orig.HasValue;
-                actions.Children.Add(apply);actions.Children.Add(axis);actions.Children.Add(back);actions.Children.Add(cancel);
+                restoreButton.IsEnabled=orig.HasValue;
+                actions.Children.Add(apply);actions.Children.Add(axis);actions.Children.Add(restoreButton);actions.Children.Add(cancel);
                 System.Windows.Controls.DockPanel.SetDock(actions,System.Windows.Controls.Dock.Bottom);body.Children.Add(actions);
                 var lb=new System.Windows.Controls.ListBox{Background=dialog.Card,Foreground=dialog.Ink,BorderBrush=dialog.BorderBrushSoft,Margin=new System.Windows.Thickness(3)};
                 FluentTable.ThemeResources(lb,dialog);
@@ -155,7 +155,7 @@ namespace VKiPT.Utilities
                 apply.Click+=(s,e)=>Choose();
                 lb.MouseDoubleClick+=(s,e)=>{if(e.OriginalSource is System.Windows.DependencyObject source&&System.Windows.Controls.ItemsControl.ContainerFromElement(lb,source) is System.Windows.Controls.ListBoxItem)Choose();};
                 axis.Click+=(s,e)=>{pick=true;dialog.DialogResult=true;};
-                back.Click+=(s,e)=>{restore=true;dialog.DialogResult=true;};
+                restoreButton.Click+=(s,e)=>{restore=true;dialog.DialogResult=true;};
                 body.Children.Add(lb);dialog.SetBody(body);
                 if(dialog.ShowDialog()!=true)return Result.Cancelled;
 
