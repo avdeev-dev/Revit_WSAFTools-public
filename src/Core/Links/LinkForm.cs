@@ -224,8 +224,8 @@ namespace VKiPT.Utilities
             bool reveal = false;
             try { reveal = v.IsInTemporaryViewMode(DB.TemporaryViewMode.RevealHiddenElements); } catch { }
             if (!reveal) return;
-            if (MessageBox.Show(_window, "На виде включён режим «Показать скрытые элементы». Выключить его?", Text,
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (MessageBox.Show(_window, "На виде включён режим «Показать скрытые элементы». Выключить его?", _window.Title,
+                    MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             try { v.DisableTemporaryViewMode(DB.TemporaryViewMode.RevealHiddenElements); }
             catch
             {
