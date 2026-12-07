@@ -181,3 +181,13 @@ A follow-up alias check caught an over-broad textual replacement in the WPF alia
 - No live Revit acceptance claimed: actual model behavior, visual DPI/multi-monitor layout, command strip placement and dock/undock behavior still require Revit 2024 test host.
 
 Package smoke diagnostic: contract hashes matched exactly across Loader/Core and both hot Core versions; all 21 hot-update/storage assertions passed, including net48 isolated bridge, sequential activation, rollback and changed-loader rejection. The only remaining failure was the test-only Stable descriptor being written with Windows CRLF by Path.write_text; StateCodec intentionally requires canonical LF. The fixture now writes explicit LF bytes. Full rerun pending.
+
+
+## 4.7.3 CI verification — 2026-12-07
+- Branch HEAD before this documentation update: `dfba45dcae561158840bafa025012afa8be8e38a`; workflow run `47767950311` completed successfully for all four targets (Revit 2024, 2025, 2026, 2027) and UI audit.
+- Build produced four WIP package artifacts; these are not promoted to Alpha or Stable and are not an end-user release.
+- UI source audit: 47 dialog/window source files, 42 WPF FluentDialog, 5 custom WPF windows, 0 WinForms forms, 0 native DockablePane references.
+- Smoke evidence in the build job: 24 WPF UI-state assertions; 21 real DLL hot-update metadata/storage assertions; sequential same-loader update, rollback and changed-loader rejection through isolated net48 bridge; 37 package/storage/selection assertions; 9 task persistence assertions. These are source/package/in-process tests and do not execute the Revit host or prove live docking.
+- The build job explicitly reports no live Revit activation; native pane smoke states that native Revit docking was not tested. No claim of real-host docking, DPI/multi-monitor visual acceptance, or model-level engineering regression is made.
+- Revit 2024 WIP artifact is available in Actions run 47767950311 as artifact `16036482385`; 2025 `16037087173`; 2026 `16037331600`; 2027 `16037815285`. Do not distribute as Stable.
+- Next acceptance gate: install the 2024 WIP package in a disposable Revit 2024.3.1 environment, test light/dark theme, DPI 100/125/150/200%, multi-monitor movement, owner/close/reopen lifecycle, long labels and narrow/short windows, then run representative engineering commands against copied test models and verify geometry/results against 4.7.1. Only after that decide whether to promote to Alpha.
