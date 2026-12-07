@@ -1,69 +1,60 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.Linq;
 using System.Text;
-using System.Windows.Forms;
-using DB = Autodesk.Revit.DB;
-using UIDocument = Autodesk.Revit.UI.UIDocument;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using Forms=System.Windows.Forms;
+using DB=Autodesk.Revit.DB;
+using UIDocument=Autodesk.Revit.UI.UIDocument;
 
 namespace VKiPT.Utilities
 {
-    /// <summary>Список ошибок заполнения: какое семейство, что не получилось и почему.</summary>
-    public class FamilyParamErrorsForm : Form
+    public class FamilyParamErrorsForm:IDisposable
     {
-        readonly List<FpError> _errors;
         readonly UIDocument _uidoc;
-        readonly DataGridView _grid;
-
-        public FamilyParamErrorsForm(UIDocument uidoc, List<FpError> errors)
+        readonly List<FpError> _errors;
+        FluentDialog _window;
+        DataGrid _grid;
+        bool closed;
+        public FamilyParamErrorsForm(UIDocument uidoc,List<FpError> errors){_uidoc=uidoc;_errors=errors;}
+        public void ShowDialog(Forms.IWin32Window owner)
         {
-            _uidoc = uidoc;
-            _errors = errors;
-            Text = $"Ошибки заполнения параметров ({errors.Count})";
-            Font = new Font("Segoe UI", 9f);
-            StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(1000, 520);
-            MinimizeBox = false;
-
-            _grid = new DataGridView
+            _window=new FluentDialog(owner?.Handle??IntPtr.Zero,"Ошибки заполнения параметров ("+_errors.Count+")",1100,600,620,420);
+            _window.Closed+=(o,e)=>closed=true;
+            var root=new DockPanel{LastChildFill=true};
+            var hint=_window.Text("Выберите строки для выделения или копирования. Без выделения используются все ошибки.",12,_window.Muted);
+            DockPanel.SetDock(hint,Dock.Top);root.Children.Add(hint);
+            var actions=new WrapPanel();
+            void Add(string name,Action action,bool primary=false){var b=_window.MakeButton(name,primary);b.Click+=(o,e)=>action();actions.Children.Add(b);}
+            Add("Выделить в модели",SelectInModel,true);Add("Копировать",Copy);Add("Сохранить в Excel…",SaveExcel);
+            var close=_window.MakeButton("Закрыть");close.IsCancel=true;close.Click+=(o,e)=>_window.Close();actions.Children.Add(close);
+            DockPanel.SetDock(actions,Dock.Bottom);root.Children.Add(actions);
+            _grid=FluentTable.Create(_window);_grid.IsReadOnly=true;_grid.CanUserSortColumns=false;_grid.RowHeight=double.NaN;_grid.MinRowHeight=34;
+            string[] labels={"Семейство","Тип","ID","Где","Параметр","Причина"};
+            string[] props={nameof(Row.Family),nameof(Row.Type),nameof(Row.Id),nameof(Row.Where),nameof(Row.What),nameof(Row.Reason)};
+            double[] weights={1.3,1,0.7,1.3,1,2.5};
+            for(int i=0;i<labels.Length;i++)
             {
-                Left = 8, Top = 8, Width = 984, Height = 462,
-                Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top | AnchorStyles.Bottom,
-                ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false, RowHeadersVisible = false,
-                SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = true,
-                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BackgroundColor = SystemColors.Window
-            };
-            _grid.Columns.Add("fam", "Семейство"); _grid.Columns["fam"].FillWeight = 18;
-            _grid.Columns.Add("typ", "Тип"); _grid.Columns["typ"].FillWeight = 14;
-            _grid.Columns.Add("id", "ID"); _grid.Columns["id"].FillWeight = 7;
-            _grid.Columns.Add("where", "Где"); _grid.Columns["where"].FillWeight = 18;
-            _grid.Columns.Add("what", "Параметр"); _grid.Columns["what"].FillWeight = 12;
-            _grid.Columns.Add("why", "Причина"); _grid.Columns["why"].FillWeight = 31;
-            _grid.Columns["why"].DefaultCellStyle.WrapMode = DataGridViewTriState.True;
-            _grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells;
-            foreach (var e in errors) _grid.Rows.Add(e.Family, e.Type, e.Id, e.Where, e.What, e.Reason);
-            Controls.Add(_grid);
-
-            var btnSelect = new Button { Text = "Выделить в модели", Left = 8, Top = 480, Width = 150, Height = 30, Anchor = AnchorStyles.Left | AnchorStyles.Bottom };
-            var btnCopy = new Button { Text = "Копировать", Left = 164, Top = 480, Width = 110, Height = 30, Anchor = AnchorStyles.Left | AnchorStyles.Bottom };
-            var btnExcel = new Button { Text = "Сохранить в Excel…", Left = 280, Top = 480, Width = 150, Height = 30, Anchor = AnchorStyles.Left | AnchorStyles.Bottom };
-            var btnClose = new Button { Text = "Закрыть", Left = 902, Top = 480, Width = 90, Height = 30, Anchor = AnchorStyles.Right | AnchorStyles.Bottom, DialogResult = DialogResult.Cancel };
-            Controls.AddRange(new Control[] { btnSelect, btnCopy, btnExcel, btnClose });
-            CancelButton = btnClose;
-
-            btnSelect.Click += (o, e) => SelectInModel();
-            btnCopy.Click += (o, e) => Copy();
-            btnExcel.Click += (o, e) => SaveExcel();
-            FluentTheme.Apply(this);
+                var c=FluentTable.TextColumn(_window,labels[i],props[i],weights[i],true,80);
+                var style=new Style(typeof(TextBlock),c.ElementStyle);style.Setters.Add(new Setter(TextBlock.TextWrappingProperty,TextWrapping.Wrap));style.Setters.Add(new Setter(TextBlock.TextTrimmingProperty,TextTrimming.None));c.ElementStyle=style;_grid.Columns.Add(c);
+            }
+            _grid.ItemsSource=_errors.Select(e=>new Row{Error=e}).ToList();
+            root.Children.Add(_grid);_window.SetBody(root);_window.ShowDialog();
         }
-
-        IEnumerable<FpError> Chosen()
+        public void Dispose(){if(_window!=null&&!closed)_window.Close();}
+        public sealed class Row
         {
-            var rows = _grid.SelectedRows.Cast<DataGridViewRow>().Select(r => r.Index).ToList();
-            return rows.Count > 0 ? rows.Select(i => _errors[i]) : _errors;
+            internal FpError Error;
+            public string Family=>Error.Family;
+            public string Type=>Error.Type;
+            public long Id=>Error.Id;
+            public string Where=>Error.Where;
+            public string What=>Error.What;
+            public string Reason=>Error.Reason;
         }
-
+        IEnumerable<FpError> Chosen(){var rows=_grid.SelectedItems.Cast<Row>().Select(r=>r.Error).ToList();return rows.Count>0?rows:_errors;}
         void SelectInModel()
         {
             var ids = Chosen().Select(e => new DB.ElementId(e.Id)).Distinct()
@@ -72,10 +63,9 @@ namespace VKiPT.Utilities
             try
             {
                 _uidoc.Selection.SetElementIds(ids);
-                MessageBox.Show(this, $"Выделено элементов: {ids.Count}. Они останутся выделенными после закрытия окон.",
-                    Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(_window, $"Выделено элементов: {ids.Count}. Они останутся выделенными после закрытия окон.", _window.Title, MessageBoxButton.OK, MessageBoxImage.Information);
             }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, Text); }
+            catch (Exception ex) { MessageBox.Show(_window, ex.Message, _window.Title); }
         }
 
         void Copy()
@@ -87,15 +77,16 @@ namespace VKiPT.Utilities
 
         void SaveExcel()
         {
-            using (var d = new SaveFileDialog { Filter = "Книга Excel (*.xlsx)|*.xlsx", FileName = $"Ошибки заполнения параметров {DateTime.Now:yyyy-MM-dd HH-mm}.xlsx" })
+            using (var d = new Forms.SaveFileDialog { Filter = "Книга Excel (*.xlsx)|*.xlsx", FileName = $"Ошибки заполнения параметров {DateTime.Now:yyyy-MM-dd HH-mm}.xlsx" })
             {
-                if (d.ShowDialog(this) != DialogResult.OK) return;
+                if (d.ShowDialog(new WindowWrapper(new WindowInteropHelper(_window).Handle)) != Forms.DialogResult.OK) return;
                 var sh = new XSheet { Name = "Ошибки", Widths = new[] { 30.0, 24, 10, 34, 22, 70 } };
                 sh.Add("Семейство", "Тип", "ID", "Где", "Параметр", "Причина");
                 foreach (var e in _errors) sh.Add(e.Family, e.Type, e.Id, e.Where, e.What, new XCell(e.Reason, XlsxWriter.Text));
                 try { XlsxWriter.Save(d.FileName, new List<XSheet> { sh }); }
-                catch (Exception ex) { MessageBox.Show(this, "Не удалось сохранить: " + ex.Message, Text); }
+                catch (Exception ex) { MessageBox.Show(_window, "Не удалось сохранить: " + ex.Message, _window.Title); }
             }
         }
+
     }
 }

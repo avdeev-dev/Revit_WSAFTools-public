@@ -1,315 +1,190 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
-using System.Drawing;
 using System.Linq;
-using System.Windows.Forms;
-using DB = Autodesk.Revit.DB;
-using UIDocument = Autodesk.Revit.UI.UIDocument;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using Forms=System.Windows.Forms;
+using DB=Autodesk.Revit.DB;
+using UIDocument=Autodesk.Revit.UI.UIDocument;
 
 namespace VKiPT.Utilities
 {
-    /// <summary>«Заполнение параметров семейств». Окно остаётся открытым между запусками.</summary>
-    public class FamilyParamForm : Form, IProgressSink
+    public class FamilyParamForm : IDisposable,IProgressSink
     {
-        const string NoParam = "";
-        static readonly string[] SysParams = { InsulationData.ParamAbbrev, "Имя системы", "Классификация системы" };
-
+        static readonly string[] SysParams={InsulationData.ParamAbbrev,"Имя системы","Классификация системы"};
         readonly UIDocument _uidoc;
         readonly FamilyParamSettings _s;
-        List<FpGroup> _groups = new List<FpGroup>();
-
-        RadioButton _rbProject, _rbView, _rbSelected;
-        CheckBox _cbFamily, _cbType, _cbSystem, _cbSysFam, _cbNested, _cbOnlyEmpty;
-        ComboBox _cmbSysParam, _cmbBulkParam;
-        TextBox _tbBulkValue, _tbLog;
-        DataGridView _grid;
+        FluentDialog _window;
+        FluentChoice _scope;
+        CheckBox _cbFamily,_cbType,_cbSystem,_cbSysFam,_cbNested,_cbOnlyEmpty;
+        ComboBox _cmbSysParam,_cmbBulkParam;
+        TextBox _tbBulkValue,_tbLog;
+        DataGrid _grid;
         ProgressBar _bar;
-        Label _lblStatus, _lblRows;
-        Button _btnRun, _btnClose;
-        Control[] _lockable;
-
-        bool _running, _cancel;
-        readonly Stopwatch _tick = Stopwatch.StartNew();
-        long _last = -1000;
-
-        public FamilyParamForm(UIDocument uidoc, FamilyParamSettings s)
+        TextBlock _lblStatus,_lblRows;
+        Button _btnRun,_btnClose;
+        UIElement[] _lockable;
+        List<Row> _rows=new List<Row>();
+        bool _running,_cancel,closed,ready,refreshing,bulk;
+        string _loadedParam;
+        readonly Stopwatch _tick=Stopwatch.StartNew();
+        long _last=-1000;
+        public FamilyParamForm(UIDocument uidoc,FamilyParamSettings s){_uidoc=uidoc;_s=s;}
+        public void ShowDialog(Forms.IWin32Window owner)
         {
-            FormHandle.Ensure(this);   // дескриптор — до заполнения полей (см. FormHandle)
-            _uidoc = uidoc;
-            _s = s;
-            BuildUi();
-            Reload();
-            FluentTheme.Apply(this);
+            if(_window!=null)throw new InvalidOperationException("Окно уже было открыто.");
+            _window=new FluentDialog(owner?.Handle??IntPtr.Zero,"Заполнение параметров семейств — "+VersionInfo.Full,1180,790,670,500);
+            _window.Closed+=(o,e)=>closed=true;
+            Build();ready=true;Reload();
+            _window.Closing+=(o,e)=>{if(_running||refreshing){e.Cancel=true;return;}SaveRows();SaveSettings();};
+            _window.ShowDialog();
         }
-
-        // ------------------------------------------------------------ интерфейс
-
-        void BuildUi()
+        public void Dispose(){if(_window!=null&&!closed)_window.Close();}
+        Button Btn(string title,Action action,bool primary=false)
         {
-            Text = "Заполнение параметров семейств — " + VersionInfo.Full;
-            Font = new Font("Segoe UI", 9f);
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = MinimizeBox = false;
-            StartPosition = FormStartPosition.CenterParent;
-            AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(1000, 700);
-
-            // --- Элементы и деление на строки
-            var gb = new GroupBox { Text = "Элементы и строки таблицы", Left = 8, Top = 6, Width = 984, Height = 84 };
-            int sel = _uidoc.Selection.GetElementIds().Count;
-            _rbProject = new RadioButton { Text = "Весь проект", Left = 12, Top = 22, Width = 110 };
-            _rbView = new RadioButton { Text = "Активный вид", Left = 126, Top = 22, Width = 120 };
-            _rbSelected = new RadioButton { Text = $"Выбранные ({sel})", Left = 250, Top = 22, Width = 140, Enabled = sel > 0 };
-            var sc = (FpScope)_s.Scope;
-            if (sc == FpScope.Selected && sel == 0) sc = FpScope.Project;
-            (sc == FpScope.ActiveView ? _rbView : sc == FpScope.Selected ? _rbSelected : _rbProject).Checked = true;
-            _cbSysFam = new CheckBox { Text = "+ системные (трубы, воздуховоды…)", Left = 400, Top = 22, Width = 250, Checked = _s.IncludeSystemFamilies };
-            var btnReload = new Button { Text = "Обновить список", Left = 846, Top = 18, Width = 128, Height = 26 };
-
-            _cbFamily = new CheckBox { Text = "Делить по имени семейства", Left = 12, Top = 52, Width = 196, Checked = _s.ByFamily };
-            _cbType = new CheckBox { Text = "по типу", Left = 210, Top = 52, Width = 80, Checked = _s.ByType };
-            _cbSystem = new CheckBox { Text = "Поделить по имени системы из параметра:", Left = 300, Top = 52, Width = 290, Checked = _s.BySystem };
-            _cmbSysParam = new ComboBox { Left = 592, Top = 49, Width = 244, DropDownStyle = ComboBoxStyle.DropDown };
-            _cmbSysParam.Items.AddRange(SysParams);
-            _cmbSysParam.Text = _s.SystemParam;
-            gb.Controls.AddRange(new Control[] { _rbProject, _rbView, _rbSelected, _cbSysFam, btnReload, _cbFamily, _cbType, _cbSystem, _cmbSysParam });
-            Controls.Add(gb);
-            btnReload.Click += (o, e) => { SaveRows(); Reload(); };
-            foreach (var cb in new[] { _cbFamily, _cbType, _cbSystem, _cbSysFam }) cb.CheckedChanged += (o, e) => { SaveRows(); Reload(); };
-            foreach (var rb in new[] { _rbProject, _rbView, _rbSelected }) rb.CheckedChanged += (o, e) => { if (((RadioButton)o).Checked) { SaveRows(); Reload(); } };
-            _cbSystem.CheckedChanged += (o, e) => _cmbSysParam.Enabled = _cbSystem.Checked;
-            _cmbSysParam.Enabled = _cbSystem.Checked;
-            _cmbSysParam.SelectionChangeCommitted += (o, e) => BeginInvoke(new Action(() => { if (_cbSystem.Checked) { SaveRows(); Reload(); } }));
-
-            // --- Массовое назначение
-            var bulk = new Panel { Left = 8, Top = 96, Width = 984, Height = 30 };
-            bulk.Controls.Add(new Label { Text = "Выделенным: параметр", Left = 0, Top = 6, Width = 196 });
-            _cmbBulkParam = new ComboBox { Left = 198, Top = 2, Width = 280, DropDownStyle = ComboBoxStyle.DropDown,
-                                           AutoCompleteMode = AutoCompleteMode.SuggestAppend, AutoCompleteSource = AutoCompleteSource.ListItems };
-            bulk.Controls.Add(_cmbBulkParam);
-            bulk.Controls.Add(new Label { Text = "значение", Left = 486, Top = 6, Width = 62 });
-            _tbBulkValue = new TextBox { Left = 550, Top = 3, Width = 180 };
-            bulk.Controls.Add(_tbBulkValue);
-            var btnBulk = new Button { Text = "Применить", Left = 736, Top = 1, Width = 82, Height = 26 };
-            var btnAll = new Button { Text = "Отметить все", Left = 822, Top = 1, Width = 96, Height = 26 };
-            var btnNone = new Button { Text = "Снять", Left = 922, Top = 1, Width = 62, Height = 26 };
-            bulk.Controls.AddRange(new Control[] { btnBulk, btnAll, btnNone });
-            Controls.Add(bulk);
-            btnBulk.Click += (o, e) => ApplyBulk();
-            btnAll.Click += (o, e) => SetAll(true);
-            btnNone.Click += (o, e) => SetAll(false);
-
-            // --- Таблица
-            _grid = new DataGridView
-            {
-                Left = 8, Top = 132, Width = 984, Height = 380,
-                AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false,
-                RowHeadersVisible = false, MultiSelect = true, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BackgroundColor = SystemColors.Window,
-                EditMode = DataGridViewEditMode.EditOnKeystrokeOrF2
-            };
-            _grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "✓", FillWeight = 4, ReadOnly = true });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Категория", ReadOnly = true, FillWeight = 16 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Семейство", ReadOnly = true, FillWeight = 18 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Тип", ReadOnly = true, FillWeight = 14 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Система", ReadOnly = true, FillWeight = 10 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Кол-во", ReadOnly = true, FillWeight = 6 });
-            _grid.Columns.Add(new DataGridViewComboBoxColumn { HeaderText = "Заполняемый параметр", FillWeight = 20, FlatStyle = FlatStyle.Flat });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Значение", FillWeight = 16 });
-            _grid.DataError += (o, e) => { e.ThrowException = false; };
-            _grid.CellClick += (o, e) =>
-            {
-                if (e.RowIndex < 0) return;
-                if (e.ColumnIndex == 0)
-                {
-                    var c = _grid.Rows[e.RowIndex].Cells[0];
-                    c.Value = !(c.Value is bool b && b);
-                    UpdateCount();
-                }
-                else if (e.ColumnIndex == 6 || e.ColumnIndex == 7)
-                {
-                    _grid.CurrentCell = _grid.Rows[e.RowIndex].Cells[e.ColumnIndex];
-                    _grid.BeginEdit(true);
-                    if (_grid.EditingControl is ComboBox cb) cb.DroppedDown = true;
-                }
-            };
-            // выбор параметра или ввод значения — строка сама отмечается
-            _grid.CellEndEdit += (o, e) =>
-            {
-                if (e.RowIndex < 0 || (e.ColumnIndex != 6 && e.ColumnIndex != 7)) return;
-                var row = _grid.Rows[e.RowIndex];
-                if (!string.IsNullOrEmpty(row.Cells[6].Value as string)) { row.Cells[0].Value = true; UpdateCount(); }
-            };
-            _grid.KeyDown += (o, e) =>
-            {
-                if (e.KeyCode != Keys.Space || _grid.IsCurrentCellInEditMode) return;
-                var rows = _grid.SelectedRows.Cast<DataGridViewRow>().ToList();
-                if (rows.Count == 0) return;
-                bool on = !rows.All(r => r.Cells[0].Value is bool b && b);
-                foreach (var r in rows) r.Cells[0].Value = on;
-                UpdateCount();
-                e.Handled = true;
-            };
-            Controls.Add(_grid);
-
-            // --- Параметры заполнения
-            _lblRows = new Label { Left = 8, Top = 518, Width = 300, ForeColor = SystemColors.GrayText };
-            _cbNested = new CheckBox { Text = "Учитывать вложенные семейства", Left = 320, Top = 516, Width = 230, Checked = _s.Nested };
-            _cbOnlyEmpty = new CheckBox { Text = "Только пустые значения (не перезаписывать)", Left = 560, Top = 516, Width = 300, Checked = _s.OnlyEmpty };
-            Controls.AddRange(new Control[] { _lblRows, _cbNested, _cbOnlyEmpty });
-            Controls.Add(new Label
-            {
-                Left = 8, Top = 540, Width = 984, Height = 32, ForeColor = SystemColors.GrayText,
-                Text = "В значении можно использовать {sys} — система, {family} — семейство, {type} — тип, {cat} — категория. " +
-                       "Вложенные: Revit API видит только общие (shared) вложенные семейства — необщие в проекте недоступны. " +
-                       "Параметр «[тип]» меняет все экземпляры этого типа."
-            });
-
-            _tbLog = new TextBox { Left = 8, Top = 574, Width = 984, Height = 78, Multiline = true, ReadOnly = true,
-                                   ScrollBars = ScrollBars.Vertical, BackColor = SystemColors.Window };
-            Controls.Add(_tbLog);
-
-            _bar = new ProgressBar { Left = 8, Top = 662, Width = 420, Height = 24 };
-            _lblStatus = new Label { Left = 436, Top = 667, Width = 300, ForeColor = SystemColors.GrayText };
-            _btnRun = new Button { Text = "Заполнить", Left = 796, Top = 660, Width = 100, Height = 30 };
-            _btnClose = new Button { Text = "Закрыть", Left = 902, Top = 660, Width = 90, Height = 30, DialogResult = DialogResult.Cancel };
-            Controls.AddRange(new Control[] { _bar, _lblStatus, _btnRun, _btnClose });
-            CancelButton = _btnClose;
-            _btnRun.Click += (o, e) => OnRun();
-
-            _lockable = new Control[] { gb, bulk, _grid, _cbNested, _cbOnlyEmpty, _btnClose };
-            FormClosing += (o, e) =>
-            {
-                if (_running) { e.Cancel = true; return; }
-                SaveRows();
-                SaveSettings();
-            };
+            var b=_window.MakeButton(title,primary);
+            b.Click+=(o,e)=>{try{action();}catch(Exception ex){CrashLog.Write(ex,"параметры семейств: окно");Log("ОШИБКА: "+ex.Message);}};
+            return b;
         }
-
-        // ------------------------------------------------------------ данные
-
-        FpOptions Options() => new FpOptions
+        ComboBox Editable(IEnumerable<string> items,string value)
         {
-            Scope = _rbSelected.Checked ? FpScope.Selected : _rbView.Checked ? FpScope.ActiveView : FpScope.Project,
-            ByFamily = _cbFamily.Checked, ByType = _cbType.Checked, BySystem = _cbSystem.Checked,
-            IncludeSystemFamilies = _cbSysFam.Checked, SystemParam = _cmbSysParam.Text.Trim()
-        };
-
+            var c=new ComboBox{IsEditable=true,IsTextSearchEnabled=true,Background=_window.Card,Foreground=_window.Ink,BorderBrush=_window.BorderBrushSoft,MinHeight=30,Margin=new Thickness(3)};
+            FluentTable.ThemeResources(c,_window);foreach(var p in items)c.Items.Add(p);c.Text=value??"";return c;
+        }
+        void Build()
+        {
+            var root=new DockPanel{LastChildFill=true};
+            var top=new StackPanel();
+            var title=_window.Text("Элементы и группировка",15);title.FontWeight=FontWeights.SemiBold;top.Children.Add(title);
+            int selected=_uidoc.Selection.GetElementIds().Count;
+            int scope=Math.Max(0,Math.Min(2,_s.Scope));if(scope==2&&selected==0)scope=0;
+            _scope=new FluentChoice(_window,new[]{"Весь проект","Активный вид","Выбранные ("+selected+")"},scope);_scope.SetOptionEnabled(2,selected>0);top.Children.Add(_scope);
+            var group=new WrapPanel();
+            _cbFamily=_window.Check("По семейству",_s.ByFamily);_cbType=_window.Check("По типу",_s.ByType);
+            _cbSystem=_window.Check("По системе",_s.BySystem);_cbSysFam=_window.Check("Включать системные семейства",_s.IncludeSystemFamilies);
+            foreach(var c in new[]{_cbFamily,_cbType,_cbSystem,_cbSysFam})group.Children.Add(c);top.Children.Add(group);
+            var param=new DockPanel();var reload=Btn("Обновить список",()=>{SaveRows();Reload();});DockPanel.SetDock(reload,Dock.Right);param.Children.Add(reload);
+            _cmbSysParam=Editable(SysParams,_s.SystemParam);_cmbSysParam.IsEnabled=_s.BySystem;param.Children.Add(_cmbSysParam);
+            top.Children.Add(_window.Text("Имя системы из параметра",12,_window.Muted));top.Children.Add(param);
+            var topCard=_window.Panel(top);DockPanel.SetDock(topCard,Dock.Top);root.Children.Add(topCard);
+            var mass=new StackPanel();mass.Children.Add(_window.Text("Массовое назначение выделенным строкам",14));
+            var fields=new Grid();fields.ColumnDefinitions.Add(new ColumnDefinition());fields.ColumnDefinitions.Add(new ColumnDefinition());
+            _cmbBulkParam=Editable(Array.Empty<string>(),"");_cmbBulkParam.ToolTip="Параметр";fields.Children.Add(_cmbBulkParam);
+            _tbBulkValue=_window.Edit("",int.MaxValue);_tbBulkValue.ToolTip="Значение";Grid.SetColumn(_tbBulkValue,1);fields.Children.Add(_tbBulkValue);mass.Children.Add(fields);
+            var actions=new WrapPanel();actions.Children.Add(Btn("Назначить",ApplyBulk));actions.Children.Add(Btn("Отметить все",()=>SetAll(true)));actions.Children.Add(Btn("Снять отметки",()=>SetAll(false)));
+            _lblRows=_window.Text("",12,_window.Muted);actions.Children.Add(_lblRows);mass.Children.Add(actions);
+            var massCard=_window.Panel(mass);DockPanel.SetDock(massCard,Dock.Top);root.Children.Add(massCard);
+            var bottom=new StackPanel();
+            var checks=new WrapPanel();_cbNested=_window.Check("Учитывать вложенные",_s.Nested);_cbOnlyEmpty=_window.Check("Только пустые значения",_s.OnlyEmpty);checks.Children.Add(_cbNested);checks.Children.Add(_cbOnlyEmpty);bottom.Children.Add(checks);
+            bottom.Children.Add(_window.Text("Токены: {sys}, {family}, {type}, {cat}. Параметр [тип] изменяет все экземпляры типа. Доступны только общие (shared) вложенные семейства.",12,_window.Muted));
+            _tbLog=_window.Edit("",int.MaxValue);_tbLog.IsReadOnly=true;_tbLog.AcceptsReturn=true;_tbLog.TextWrapping=TextWrapping.Wrap;_tbLog.Height=70;_tbLog.VerticalContentAlignment=VerticalAlignment.Top;_tbLog.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;FluentTable.ThemeResources(_tbLog,_window);bottom.Children.Add(_tbLog);
+            _bar=new ProgressBar{Height=6,Minimum=0,Maximum=1,Foreground=_window.Accent,Background=_window.Alternate,BorderThickness=new Thickness(0)};bottom.Children.Add(_bar);
+            var buttons=new DockPanel();var right=new WrapPanel();
+            _btnRun=Btn("Заполнить",OnRun,true);_btnClose=Btn("Закрыть",()=>_window.Close());_btnClose.IsCancel=true;right.Children.Add(_btnRun);right.Children.Add(_btnClose);DockPanel.SetDock(right,Dock.Right);buttons.Children.Add(right);
+            _lblStatus=_window.Text("",12,_window.Muted);buttons.Children.Add(_lblStatus);bottom.Children.Add(buttons);
+            var bottomCard=_window.Panel(bottom);DockPanel.SetDock(bottomCard,Dock.Bottom);root.Children.Add(bottomCard);
+            _grid=FluentTable.Create(_window);_grid.CanUserSortColumns=false;
+            _grid.Columns.Add(FluentTable.CheckColumn(_window,nameof(Row.Use)));
+            string[] labels={"Категория","Семейство","Тип","Система","Кол-во"};
+            string[] props={nameof(Row.Category),nameof(Row.Family),nameof(Row.Type),nameof(Row.System),nameof(Row.Count)};
+            for(int i=0;i<labels.Length;i++)_grid.Columns.Add(FluentTable.TextColumn(_window,labels[i],props[i],i==4?0.5:1.2,true,i==4?65:110));
+            var f=new FrameworkElementFactory(typeof(ComboBox));
+            f.SetValue(FrameworkElement.StyleProperty,FluentTable.ComboStyle(_window));
+            f.SetValue(FrameworkElement.MarginProperty,new Thickness(3,2,3,2));
+            f.SetBinding(ItemsControl.ItemsSourceProperty,new Binding(nameof(Row.Parameters)));
+            f.SetBinding(Selector.SelectedItemProperty,FluentTable.EditBinding(nameof(Row.Parameter)));
+            _grid.Columns.Add(new DataGridTemplateColumn{Header="Заполняемый параметр",Width=new DataGridLength(2,DataGridLengthUnitType.Star),MinWidth=180,CellTemplate=new DataTemplate{VisualTree=f}});
+            _grid.Columns.Add(FluentTable.TextColumn(_window,"Значение",nameof(Row.Value),1.4,false,140));
+            _grid.PreviewKeyDown+=(o,e)=>{
+                if(e.Key!=Key.Space||e.OriginalSource is TextBox||e.OriginalSource is ComboBox||e.OriginalSource is CheckBox)return;
+                if(e.OriginalSource is DataGridRow||e.OriginalSource is DataGridCell||e.OriginalSource==_grid){var rows=_grid.SelectedItems.Cast<Row>().ToList();if(rows.Count>0){bool on=!rows.All(r=>r.Use);foreach(var r in rows)r.Use=on;e.Handled=true;}}
+            };
+            root.Children.Add(_grid);_window.SetBody(root);
+            _lockable=new UIElement[]{topCard,massCard,_grid,checks,_btnClose};
+            void Changed(){if(!ready||refreshing||_running)return;_cmbSysParam.IsEnabled=_cbSystem.IsChecked==true;SaveRows();Reload();}
+            foreach(var c in new[]{_cbFamily,_cbType,_cbSystem,_cbSysFam}){c.Checked+=(o,e)=>Changed();c.Unchecked+=(o,e)=>Changed();}
+            _scope.Changed+=i=>Changed();
+            _cmbSysParam.DropDownClosed+=(o,e)=>{if(_cbSystem.IsChecked==true&&_loadedParam!=_cmbSysParam.Text.Trim())Changed();};
+        }
+        public sealed class Row:INotifyPropertyChanged
+        {
+            internal FpGroup Group;
+            internal bool Silent;
+            bool use;
+            string parameter="",value="";
+            public string Category=>Group.Category;
+            public string Family=>Group.Family;
+            public string Type=>Group.Type;
+            public string System=>Group.System.Length>0?Group.System:"<нет>";
+            public int Count=>Group.Ids.Count;
+            public List<string> Parameters{get;set;}
+            public bool Use{get=>use;set{if(use==value)return;use=value;Notify(nameof(Use));}}
+            public string Parameter{get=>parameter;set{if(value==null||parameter==value)return;parameter=value;Notify(nameof(Parameter));if(!Silent&&parameter.Length>0)Use=true;}}
+            public string Value{get=>value;set{if(this.value==value)return;this.value=value??"";Notify(nameof(Value));if(!Silent&&parameter.Length>0)Use=true;}}
+            public event PropertyChangedEventHandler PropertyChanged;
+            void Notify(string name)=>PropertyChanged?.Invoke(this,new PropertyChangedEventArgs(name));
+        }
+        FpOptions Options()=>new FpOptions{Scope=(FpScope)_scope.SelectedIndex,ByFamily=_cbFamily.IsChecked==true,ByType=_cbType.IsChecked==true,BySystem=_cbSystem.IsChecked==true,IncludeSystemFamilies=_cbSysFam.IsChecked==true,SystemParam=_cmbSysParam.Text.Trim()};
         void Reload()
         {
-            Cursor = Cursors.WaitCursor;
-            try
-            {
-                _groups = FamilyParamFiller.BuildGroups(_uidoc, Options());
-                var o = Options();
-                _grid.Columns[2].Visible = o.ByFamily;
-                _grid.Columns[3].Visible = o.ByType;
-                _grid.Columns[4].Visible = o.BySystem;
-                _grid.Rows.Clear();
-                var allParams = new SortedSet<string>(StringComparer.CurrentCultureIgnoreCase);
-
-                foreach (var g in _groups)
+            refreshing=true;_window.Cursor=Cursors.Wait;_loadedParam=null;
+            try{
+                var o=Options();var groups=FamilyParamFiller.BuildGroups(_uidoc,o);
+                _grid.Columns[2].Visibility=o.ByFamily?Visibility.Visible:Visibility.Collapsed;
+                _grid.Columns[3].Visibility=o.ByType?Visibility.Visible:Visibility.Collapsed;
+                _grid.Columns[4].Visibility=o.BySystem?Visibility.Visible:Visibility.Collapsed;
+                var all=new SortedSet<string>(StringComparer.CurrentCultureIgnoreCase);var next=new List<Row>();
+                foreach(var g in groups)
                 {
-                    int i = _grid.Rows.Add(false, g.Category, g.Family, g.Type, g.System.Length > 0 || !o.BySystem ? g.System : "<нет>", g.Ids.Count, NoParam, "");
-                    var row = _grid.Rows[i];
-                    row.Tag = g;
-                    var cell = (DataGridViewComboBoxCell)row.Cells[6];
-                    cell.Items.Add(NoParam);
-                    foreach (var p in g.Params.Values.OrderBy(p => p.IsType).ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase))
-                    {
-                        cell.Items.Add(p.Display);
-                        allParams.Add(p.Display);
-                    }
-                    if (_s.Rows.TryGetValue(g.Key, out var mem) && g.Params.ContainsKey(mem.param))
-                    {
-                        cell.Value = mem.param;
-                        row.Cells[7].Value = mem.value;
-                    }
+                    var names=new List<string>{""};names.AddRange(g.Params.Values.OrderBy(p=>p.IsType).ThenBy(p=>p.Name,StringComparer.CurrentCultureIgnoreCase).Select(p=>p.Display));
+                    foreach(var n in names)if(n.Length>0)all.Add(n);
+                    var r=new Row{Group=g,Parameters=names,Silent=true};
+                    if(_s.Rows.TryGetValue(g.Key,out var mem)&&g.Params.ContainsKey(mem.param)){r.Parameter=mem.param;r.Value=mem.value;}
+                    r.Silent=false;r.PropertyChanged+=(sender,e)=>{if(e.PropertyName==nameof(Row.Use)&&!bulk)UpdateCount();};next.Add(r);
                 }
-                string keep = _cmbBulkParam.Text;
-                _cmbBulkParam.Items.Clear();
-                foreach (var p in allParams) _cmbBulkParam.Items.Add(p);
-                _cmbBulkParam.Text = keep;
-                Log($"Строк: {_groups.Count}, элементов: {_groups.Sum(g => g.Ids.Count)}.");
-            }
-            catch (Exception ex) { Log("Ошибка чтения модели: " + ex.Message); }
-            finally { Cursor = Cursors.Default; UpdateCount(); }
+                _rows=next;_grid.ItemsSource=_rows;
+                string keep=_cmbBulkParam.Text;_cmbBulkParam.Items.Clear();foreach(var p in all)_cmbBulkParam.Items.Add(p);_cmbBulkParam.Text=keep;
+                _loadedParam=o.SystemParam;Log($"Строк: {groups.Count}, элементов: {groups.Sum(g=>g.Ids.Count)}.");
+            }catch(Exception ex){_rows.Clear();_grid.ItemsSource=null;Log("Ошибка чтения модели: "+ex.Message);}
+            finally{refreshing=false;_window.Cursor=null;UpdateCount();}
         }
-
-        void SaveRows()
-        {
-            _grid.EndEdit();
-            foreach (DataGridViewRow r in _grid.Rows)
-            {
-                if (!(r.Tag is FpGroup g)) continue;
-                string p = r.Cells[6].Value as string;
-                if (!string.IsNullOrEmpty(p)) _s.Rows[g.Key] = (p, Convert.ToString(r.Cells[7].Value) ?? "");
-            }
-        }
-
+        void CommitGrid(){_grid.CommitEdit(DataGridEditingUnit.Cell,true);_grid.CommitEdit(DataGridEditingUnit.Row,true);}
+        void SaveRows(){CommitGrid();foreach(var r in _rows)if(!string.IsNullOrEmpty(r.Parameter))_s.Rows[r.Group.Key]=(r.Parameter,r.Value??"");}
         void SaveSettings()
         {
-            var o = Options();
-            _s.Scope = (int)o.Scope;
-            _s.ByFamily = o.ByFamily; _s.ByType = o.ByType; _s.BySystem = o.BySystem;
-            _s.IncludeSystemFamilies = o.IncludeSystemFamilies; _s.SystemParam = o.SystemParam;
-            _s.Nested = _cbNested.Checked; _s.OnlyEmpty = _cbOnlyEmpty.Checked;
-            _s.Save();
+            var o=Options();_s.Scope=(int)o.Scope;_s.ByFamily=o.ByFamily;_s.ByType=o.ByType;_s.BySystem=o.BySystem;_s.IncludeSystemFamilies=o.IncludeSystemFamilies;_s.SystemParam=o.SystemParam;
+            _s.Nested=_cbNested.IsChecked==true;_s.OnlyEmpty=_cbOnlyEmpty.IsChecked==true;_s.Save();
         }
-
-        void UpdateCount()
-        {
-            var rows = _grid.Rows.Cast<DataGridViewRow>().Where(r => r.Cells[0].Value is bool b && b).ToList();
-            _lblRows.Text = $"Отмечено строк: {rows.Count}, элементов: {rows.Sum(r => ((FpGroup)r.Tag).Ids.Count)}";
-        }
-
+        void UpdateCount(){var chosen=_rows.Where(r=>r.Use).ToList();_lblRows.Text=$"Отмечено строк: {chosen.Count}, элементов: {chosen.Sum(r=>r.Count)}";}
         void ApplyBulk()
         {
-            _grid.EndEdit();
-            string p = _cmbBulkParam.Text.Trim();
-            if (p.Length == 0) { Log("Выберите параметр для массового назначения."); return; }
-            int ok = 0, missing = 0;
-            foreach (DataGridViewRow r in _grid.SelectedRows)
-            {
-                var g = (FpGroup)r.Tag;
-                if (!g.Params.ContainsKey(p)) { missing++; continue; }
-                r.Cells[6].Value = p;
-                r.Cells[7].Value = _tbBulkValue.Text;
-                r.Cells[0].Value = true;
-                ok++;
-            }
-            Log($"Назначено строкам: {ok}" + (missing > 0 ? $"; у {missing} строк нет параметра «{p}»." : "."));
-            UpdateCount();
+            CommitGrid();string p=_cmbBulkParam.Text.Trim();if(p.Length==0){Log("Выберите параметр для массового назначения.");return;}
+            int ok=0,missing=0;bulk=true;
+            try{foreach(var r in _grid.SelectedItems.Cast<Row>().ToList()){if(!r.Group.Params.ContainsKey(p)){missing++;continue;}r.Parameter=p;r.Value=_tbBulkValue.Text;r.Use=true;ok++;}}
+            finally{bulk=false;UpdateCount();}
+            Log($"Назначено строкам: {ok}"+(missing>0?$"; у {missing} строк нет параметра «{p}».":"."));
         }
-
-        void SetAll(bool on)
-        {
-            foreach (DataGridViewRow r in _grid.Rows) r.Cells[0].Value = on;
-            UpdateCount();
-        }
-
-        // ------------------------------------------------------------ запуск
-
+        void SetAll(bool on){CommitGrid();bulk=true;try{foreach(var r in _rows)r.Use=on;}finally{bulk=false;UpdateCount();}}
         void OnRun()
         {
-            if (_running) { _cancel = true; _btnRun.Enabled = false; return; }
-            _grid.EndEdit();
-
-            var jobs = new List<FpJob>();
-            foreach (DataGridViewRow r in _grid.Rows)
+            if(_running){_cancel=true;_btnRun.IsEnabled=false;return;}
+            if(_loadedParam==null||(_cbSystem.IsChecked==true&&_loadedParam!=_cmbSysParam.Text.Trim())){Log("Обновите список после изменения параметра системы.");return;}
+            CommitGrid();var jobs=new List<FpJob>();
+            foreach(var r in _rows.Where(x=>x.Use))
             {
-                if (!(r.Cells[0].Value is bool b && b)) continue;
-                var g = (FpGroup)r.Tag;
-                string p = r.Cells[6].Value as string;
-                if (string.IsNullOrEmpty(p)) { Log($"Пропущена строка «{g.Category} {g.Family} {g.Type}»: не выбран параметр."); continue; }
-                jobs.Add(new FpJob { Group = g, Param = g.Params[p], Value = Convert.ToString(r.Cells[7].Value) ?? "" });
+                if(string.IsNullOrEmpty(r.Parameter)||!r.Group.Params.TryGetValue(r.Parameter,out var p)){Log($"Пропущена строка «{r.Category} {r.Family} {r.Type}»: не выбран параметр.");continue;}
+                jobs.Add(new FpJob{Group=r.Group,Param=p,Value=r.Value??""});
             }
-            if (jobs.Count == 0) { Log("Нет отмеченных строк с выбранным параметром."); return; }
-
+            if(jobs.Count==0){Log("Нет отмеченных строк с выбранным параметром.");return;}
             int empty = jobs.Count(j => j.Value.Length == 0);
-            if (empty > 0 && MessageBox.Show(this, $"В {empty} строках значение пустое — параметр будет очищен. Продолжить?",
-                    Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            if (empty > 0 && MessageBox.Show(_window, $"В {empty} строках значение пустое — параметр будет очищен. Продолжить?", _window.Title, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return;
 
             SaveRows();
@@ -325,7 +200,7 @@ namespace VKiPT.Utilities
                     var fo = t.GetFailureHandlingOptions();
                     fo.SetFailuresPreprocessor(new WarningSwallower());
                     t.SetFailureHandlingOptions(fo);
-                    res = FamilyParamFiller.Fill(doc, jobs, _cbNested.Checked, _cbOnlyEmpty.Checked, _cmbSysParam.Text.Trim(), this);
+                    res = FamilyParamFiller.Fill(doc, jobs, (_cbNested.IsChecked==true), (_cbOnlyEmpty.IsChecked==true), _cmbSysParam.Text.Trim(), this);
                     t.Commit();
                 }
                 Log($"Готово: записано {res.Set}" + (res.NestedSet > 0 ? $", во вложенных {res.NestedSet}" : "") +
@@ -337,44 +212,25 @@ namespace VKiPT.Utilities
             finally { SetRunning(false); }
 
             if (res != null && res.Errors.Count > 0)
-                using (var ef = new FamilyParamErrorsForm(_uidoc, res.Errors)) ef.ShowDialog(this);
+                using (var ef = new FamilyParamErrorsForm(_uidoc, res.Errors)) ef.ShowDialog(new WindowWrapper(new WindowInteropHelper(_window).Handle));
         }
+
 
         void SetRunning(bool on)
         {
-            _running = on;
-            _cancel = false;
-            foreach (var c in _lockable) c.Enabled = !on;
-            _btnRun.Enabled = true;
-            _btnRun.Text = on ? "Стоп" : "Заполнить";
-            if (!on) { _bar.Value = 0; _lblStatus.Text = ""; }
+            _running=on;_cancel=false;
+            foreach(var c in _lockable)c.IsEnabled=!on;
+            _btnRun.IsEnabled=true;_btnRun.Content=on?"Стоп":"Заполнить";
+            if(!on){_bar.Value=0;_lblStatus.Text="";}
         }
-
-        void Log(string text) => _tbLog.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}\r\n");
-
-        public void Phase(string text, int total)
-        {
-            _bar.Maximum = Math.Max(1, total);
-            _bar.Value = 0;
-            _lblStatus.Text = text;
-            _last = -1000;
-            Pump(0);
-        }
-
-        public void Report(int current)
-        {
-            long t = _tick.ElapsedMilliseconds;
-            if (t - _last < 100 && current < _bar.Maximum) return;
-            _last = t;
-            Pump(current);
-        }
-
+        void Log(string text){_tbLog.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}\r\n");_tbLog.ScrollToEnd();}
+        public void Phase(string text,int total){_bar.Maximum=Math.Max(1,total);_bar.Value=0;_lblStatus.Text=text;_last=-1000;Pump(0);}
+        public void Report(int current){long t=_tick.ElapsedMilliseconds;if(t-_last<100&&current<_bar.Maximum)return;_last=t;Pump(current);}
         void Pump(int current)
         {
-            _bar.Value = Math.Max(0, Math.Min(current, _bar.Maximum));
-            _lblStatus.Text = $"{_bar.Value} из {_bar.Maximum}";
-            Application.DoEvents();
-            if (_cancel) throw new OperationCanceledException();
+            _bar.Value=Math.Max(0,Math.Min(current,_bar.Maximum));_lblStatus.Text=$"{_bar.Value} из {_bar.Maximum}";
+            _window.Dispatcher.Invoke(DispatcherPriority.Background,new Action(()=>{}));
+            if(_cancel)throw new OperationCanceledException();
         }
     }
 }

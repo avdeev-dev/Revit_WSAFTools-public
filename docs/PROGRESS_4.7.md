@@ -66,3 +66,9 @@ Owned modal FluentDialog for numbering settings and level picker. Two scrollable
 
 ## 4.7.2 checkpoint 11: openings
 Owned modal FluentDialog with three independently scrollable sections for networks/constructions, box/clearances and offsets/fixed sizes. Preserve all OpeningOptions fields, exact scope and link identity, selected family, ten fixed-size rows, clearance thresholds and original placement services/command. Validate finite numbers and positive fixed dimensions before execution; keep original settings format. Also correct second riser column from 1 DIP to star sizing (caught by source review). CI pending; real model placement and DPI acceptance required. No publication.
+
+## 4.7.2 checkpoint 11 CI
+47756022718: four target builds/packages and UI audit passed.
+
+## 4.7.2 checkpoint 12: family parameters
+Priority changed by owner: family parameters, sections, PDF/DWG, then remaining dialogs. WPF FluentDialog for main family parameter editor and error report; typed per-group parameter choices, multi-selection, bulk assignments, auto-mark on edit, progress/stop, scrollable log, existing Excel export and selection retained. Preserve FamilyParamFiller, transaction, cancellation, settings and tokens. Dispatcher pump replaces WinForms DoEvents; practical cancellation and keyboard/DPI acceptance pending. Require refreshed grouping if system parameter changes. No release publication. CI pending.
