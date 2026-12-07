@@ -26,7 +26,7 @@ if "VisLinkNames.Labels(_snap.Links.Select(x=>x.Name),_vs.LinkAliases,_vs.UseSho
     raise SystemExit("Link labels do not honor the per-user short-name toggle")
 if "public bool UseShortNames;" not in settings or 'case "SN": o.UseShortNames=p[1]=="1"; break;' not in settings:
     raise SystemExit("Short-name mode is not persisted")
-if 'new List<string>{"SN\t"+(UseShortNames?"1":"0")}' not in settings:
+if 'new List<string>{"SN\\t"+(UseShortNames?"1":"0")}' not in settings:
     raise SystemExit("Short-name mode is not written to settings")
 if "Полные имена связей отображаются по умолчанию" not in settings or "Сокращение наименований" not in settings:
     raise SystemExit("Full-name default and explicit short-name toggle are missing")
