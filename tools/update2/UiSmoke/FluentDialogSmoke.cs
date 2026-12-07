@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using System.Windows.Threading;
 using VKiPT.Utilities;
 
 // Revit theme adapter only; actual dialog, palette, WPF templates and mode guard are source linked.
@@ -126,14 +127,26 @@ static class FluentDialogSmoke
                 }
                 d.SetBody(scroll);d.SetActions("Применить",()=>false);
                 d.ApplyTemplate();layout.Measure(new Size(450,380));layout.Arrange(new Rect(0,0,450,380));layout.UpdateLayout();
+                // Exercise the real Loaded lifecycle: WPF may recreate the default ComboBox template
+                // when the dialog is attached to a presentation source.
+                d.Opacity=0;d.ShowInTaskbar=false;d.ShowActivated=false;d.Show();
+                d.Dispatcher.Invoke(new Action(()=>{}),DispatcherPriority.ApplicationIdle);
+                layout.UpdateLayout();
                 Check(check.ApplyTemplate()||check.Template!=null,"checkbox template "+dark);
                 check.IsChecked=true;check.UpdateLayout();Check(check.IsChecked==true,"checkbox state "+dark);
                 Check(edit.Template!=null&&edit.Text=="АР"&&edit.MaxLength==80,"alias editor "+dark);
                 var editableEditor=editableCombo.Template?.FindName("PART_EditableTextBox",editableCombo) as TextBox;
                 Check(editableEditor!=null,"editable combo native editor part "+dark);
-                Check(editableEditor.Background==d.Card&&editableEditor.Foreground==d.Ink&&
+                bool editorPalette=editableEditor.Background==d.Card&&editableEditor.Foreground==d.Ink&&
                     editableEditor.BorderThickness==new Thickness(0)&&editableEditor.CaretBrush==d.Ink&&
-                    editableEditor.SelectionBrush==d.Selected,"editable combo editor palette "+dark);
+                    editableEditor.SelectionBrush==d.Selected;
+                if(!editorPalette)Console.WriteLine("DEBUG editable combo "+dark+
+                    " bg="+editableEditor.Background+" expected="+d.Card+
+                    " fg="+editableEditor.Foreground+" expectedFg="+d.Ink+
+                    " border="+editableEditor.BorderThickness+
+                    " caret="+editableEditor.CaretBrush+" expectedCaret="+d.Ink+
+                    " selection="+editableEditor.SelectionBrush+" expectedSelection="+d.Selected);
+                Check(editorPalette,"editable combo editor palette "+dark);
                 var editableToggle=VisualChild<ToggleButton>(editableCombo);
                 Check(editableToggle!=null&&editableToggle.Background==d.Card&&
                     editableToggle.Foreground==d.Ink&&editableToggle.BorderBrush==d.BorderBrushSoft,
