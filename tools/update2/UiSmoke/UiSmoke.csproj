@@ -14,6 +14,7 @@
  <ItemGroup>
   <Compile Include="../../../src/Core/Common/FluentPalette.cs" Link="FluentPalette.cs"/>
   <Compile Include="../../../src/Core/Common/FluentDialog.cs" Link="FluentDialog.cs"/>
+  <Compile Include="../../../src/Core/Common/FluentProgressView.cs" Link="FluentProgressView.cs"/>
   <Compile Include="../../../src/Core/CommandStrip/StripFluentStyle.cs" Link="StripFluentStyle.cs"/>
   <Compile Include="../../../src/Core/Common/ExperimentalMode.cs" Link="ExperimentalMode.cs"/>
   <Compile Include="../../../src/Core/Common/ColumnMajorLayout.cs" Link="ColumnMajorLayout.cs"/>

@@ -53,6 +53,17 @@ static class FluentDialogSmoke
         foreach(bool dark in new[]{false,true})
         {
             var p=FluentPaletteFactory.Make(dark);
+            using(var progress=new FluentProgressView(IntPtr.Zero,"Progress smoke",p))
+            {
+                progress.Phase("Проверка",0);
+                Check(progress.Maximum==1&&progress.Current==0,"progress zero total "+dark);
+                progress.Phase("Выполнение",5);progress.Report(8);
+                Check(progress.Maximum==5&&progress.Current==5,"progress clamps count "+dark);
+                progress.RequestCancel();progress.RequestCancel();
+                bool cancelled=false;
+                try{progress.Report(1);}catch(OperationCanceledException){cancelled=true;}
+                Check(cancelled&&progress.CancelRequested,"progress cancellation "+dark);
+            }
             var d=new FluentDialog(IntPtr.Zero,"Smoke",650,540,470,380,p);
             try
             {

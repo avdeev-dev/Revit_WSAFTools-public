@@ -93,3 +93,9 @@ FishForm moved to owned modal FluentDialog; linked source checklist and collapsi
 
 ## 4.7.2 checkpoint 16: system legend
 Migrated main legend editor to owned WPF FluentDialog with editable typed rows, system color swatches, explicit ordering, view selection, separate formatting settings and validated numeric dimensions. Keep legend analysis/build services, style settings file, color rules, row order and model interaction unchanged. CI pending. No channel promotion.
+
+## 4.7.2 checkpoint 16 CI
+47757993367: all four target packages and UI audit passed.
+
+## 4.7.2 checkpoint 17: shared progress
+Replaced WinForms ProgressForm internals with ordinary owned WPF FluentProgressView; kept IProgressSink, Show(owner), Close/Dispose, IsDisposed and CancelRequested adapter. Preserve main-thread execution, 100 ms dispatcher pump and OperationCanceledException cancellation. Escape and caption close request cancellation; actual disposal closes the window. Added source-linked light/dark smoke assertions for zero totals, bounded count and cancellation. No model algorithm/loader/channel changes. CI pending; live Revit cancellation/DPI acceptance remains required.
