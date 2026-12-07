@@ -141,3 +141,13 @@ Migrated RotateAxisCommand's angle/branch settings to owned FluentDialog with bo
 
 
 Follow-up static compile review found remaining qualified `Grid.SetColumn` calls in two files despite type aliases; updated to `WpfGrid.SetColumn`. The earlier 47762369690/47762500212 logs exposed namespace/constructor/LINQ errors. Commit 353f7034 contains the primary fixes; this follow-up removes the last two DB.Grid ambiguities before final build rerun.
+
+
+## 4.7.2 checkpoint 25–26 CI verified
+- Commit `f995242fdd5be053df090e85a4489f5c5a84f945`; run 47762773576 completed successfully.
+- UI source audit: 46 window/dialog source files; 38 WPF FluentDialog; 5 custom WPF windows; 3 WinForms forms still under FluentTheme; 0 dockable pane registrations/providers.
+- Revit compile/package matrix: 2024, 2025, 2026, 2027 all succeeded. The prior failures were fully traced to WPF/Revit API namespace collisions, the missing FilteredElementCollector constructor, missing LINQ import and two remaining Grid.SetColumn references; all corrected before this passing run.
+- WPF migrations in this batch: SectionReturn settings, OpeningCheck settings (quick selected-box path unchanged), TagAlign together/settings, RotateAxis settings. Numeric bounds, selection flow, INI formats, ribbon updates and model services preserved.
+- Remaining WinForms review targets: `src/Core/CeilingSpace/AbCeilingForm.cs`, `src/Core/ClearHeight/SettingsForm.cs`, `src/Core/LowHeight/LowHeightForm.cs`. They already call FluentTheme.Apply but are not yet accepted as full layout redesign; inspect and redesign individually rather than counting palette application as completion.
+- Custom WPF windows still require manual review: Bootstrap UpdateWindow, CommandStrip StripWindow, TkToast and Rollback VersionHistoryWindow. Bootstrap/loader contract intentionally unchanged.
+- Next: per-file redesign of the three remaining WinForms windows, then review custom WPF windows and shared control states; after that run regression/NextStart/hot-update/rollback package checks. No live Revit or visual DPI acceptance claimed.
