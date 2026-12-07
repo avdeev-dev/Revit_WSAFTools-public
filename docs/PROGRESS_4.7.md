@@ -135,3 +135,6 @@ Migrated SectionReturnSettingsCommand, OpeningCheckCommand settings and both Tag
 
 ## 4.7.2 checkpoint 26: rotate-axis dialog and source audit
 Migrated RotateAxisCommand's angle/branch settings to owned FluentDialog with bounded two-decimal inputs and mutual exclusion. Preserved the existing rotate-axis, connector traversal, transaction and connection validation algorithms. Reworked ui-audit.py to classify WPF FluentDialog, custom WPF windows, WinForms forms using FluentTheme, and remaining WinForms forms separately; it now reports exact outstanding files rather than treating palette application as completion. Static UI inventory remains non-visual. CI pending.
+
+## 4.7.2 checkpoint 25–26 CI
+47762369690 failed all four target builds due to namespace collisions introduced by WPF migration: Revit DB/UI names `Visibility`, `Grid`, `TextBox`, `ComboBox`; missing `new` on FilteredElementCollector; missing LINQ using in TagAlign. 47762500212 was launched against the same source set. Fixes are scoped aliases, constructor correction and using directive; no logic changes. Rebuild on commit 0a701 follow-up.

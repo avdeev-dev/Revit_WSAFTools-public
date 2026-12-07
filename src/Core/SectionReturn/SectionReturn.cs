@@ -9,6 +9,9 @@ using Autodesk.Revit.UI;
 using TaskDialog = Autodesk.Revit.UI.TaskDialog;
 using System.Windows;
 using System.Windows.Controls;
+using WpfTextBox = System.Windows.Controls.TextBox;
+using WpfComboBox = System.Windows.Controls.ComboBox;
+using WpfGrid = System.Windows.Controls.Grid;
 using View = Autodesk.Revit.DB.View;
 
 namespace VKiPT.Utilities
@@ -159,11 +162,11 @@ namespace VKiPT.Utilities
             var dialog=new FluentDialog(data.Application.MainWindowHandle,"Вернуть разрез — настройки",760,560,580,420);
             var body=new StackPanel();
             body.Children.Add(dialog.Text("Настройте подпись и назначенный разрез для каждой из четырёх кнопок мультиленточной панели.",13,dialog.Muted));
-            var names=new TextBox[SectionReturnOptions.Count];
-            var combos=new ComboBox[SectionReturnOptions.Count];
+            var names=new WpfTextBox[SectionReturnOptions.Count];
+            var combos=new WpfComboBox[SectionReturnOptions.Count];
             for(int i=0;i<SectionReturnOptions.Count;i++)
             {
-                var row=new Grid{Margin=new Thickness(3,6,3,6)};
+                var row=new WpfGrid{Margin=new Thickness(3,6,3,6)};
                 row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(2,GridUnitType.Star)});
                 row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(3,GridUnitType.Star)});
                 var left=new StackPanel();left.Children.Add(dialog.Text("Подпись кнопки "+(i+1),12,dialog.Muted));

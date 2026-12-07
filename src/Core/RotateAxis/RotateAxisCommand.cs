@@ -10,6 +10,7 @@ using Autodesk.Revit.UI.Selection;
 using TaskDialog = Autodesk.Revit.UI.TaskDialog;
 using System.Windows;
 using System.Windows.Controls;
+using WpfGrid = System.Windows.Controls.Grid;
 
 namespace VKiPT.Utilities
 {
@@ -59,7 +60,7 @@ namespace VKiPT.Utilities
                 var dialog=new FluentDialog(data.Application.MainWindowHandle,Title,720,540,540,420);
                 var body=new StackPanel();
                 body.Children.Add(dialog.Text($"Выбрано элементов: {sel.Count}. Угол поворота, °",15));
-                var grid=new Grid();
+                var grid=new WpfGrid();
                 grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition());
                 var cwPanel=new StackPanel();var ccwPanel=new StackPanel();
                 var nCw=new FluentNumberField(dialog,cwPanel,"По часовой",cw,0,360,2);

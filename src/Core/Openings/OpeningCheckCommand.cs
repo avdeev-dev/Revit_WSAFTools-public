@@ -6,6 +6,7 @@ using Autodesk.Revit.UI;
 using TaskDialog = Autodesk.Revit.UI.TaskDialog;
 using System.Windows;
 using System.Windows.Controls;
+using WpfVisibility = System.Windows.Visibility;
 
 namespace VKiPT.Utilities
 {
@@ -63,7 +64,7 @@ namespace VKiPT.Utilities
                 var scope=FluentTable.Combo(dialog,new[]{"Вся модель","Активный вид","Выбрать боксы (после «Проверить»)"});
                 scope.SelectedIndex=Math.Max(0,Math.Min(1,c.Scope));body.Children.Add(scope);
                 var cbSlab=dialog.Check("",c.SlabBoxes);cbSlab.Content=dialog.Text("Боксы в перекрытиях — на стены снизу и сверху плиты (сдвиг в плане)");body.Children.Add(cbSlab);
-                var cbKrW=dialog.Check("",c.KrWalls);cbKrW.Content=dialog.Text("Учитывать стены АР и КР");cbKrW.ToolTip="Снято — только стены АР; отмечено — стены АР и КР (монолитные стены под плитой).";cbSlab.Margin=new Thickness(4,8,4,4);body.Children.Add(cbKrW);
+                var cbKrW=dialog.Check("",c.KrWalls);cbKrW.Content=dialog.Text("Учитывать стены АР и КР");cbKrW.ToolTip="Снято — только стены АР; отмечено — стены АР и КР (монолитные стены под плитой).";cbKrW.Margin=new Thickness(4,8,4,4);body.Children.Add(cbKrW);
                 var gap=new FluentNumberField(dialog,body,"По проекции: стена у плиты в пределах, мм (0–5000)",c.WallGapMm,0,5000);
                 gap.Box.ToolTip="Бокс в плите проверяется по проекции на стену: верх стены снизу (или низ стены сверху) не дальше этого от плиты — бокс может не касаться стены физически, но в плане попадать на неё.";
                 var cbWall=dialog.Check("",c.WallBoxes);cbWall.Content=dialog.Text("Боксы в стенах — на перекрытия по сторонам стены (сдвиг по высоте)");body.Children.Add(cbWall);
@@ -73,14 +74,14 @@ namespace VKiPT.Utilities
                 cbShift.Checked+=(s,e)=>cbForce.IsEnabled=true;cbShift.Unchecked+=(s,e)=>{cbForce.IsEnabled=false;cbForce.IsChecked=false;};
                 var cbColor=dialog.Check("",c.Colorize);cbColor.Content=dialog.Text("Подкрасить на активном виде (смещён — фиолетовый, попадает — красный)");body.Children.Add(cbColor);
                 body.Children.Add(dialog.Text("Семейство боксов",13));
-                var families=FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_GenericModel).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>().Select(x=>x.FamilyName).Distinct().OrderBy(x=>x,NaturalComparer.Instance).ToList();
+                var families=new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_GenericModel).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>().Select(x=>x.FamilyName).Distinct().OrderBy(x=>x,NaturalComparer.Instance).ToList();
                 var familyChoices=new System.Collections.Generic.List<string>{"<боксы, поставленные плагином>"};familyChoices.AddRange(families);
                 var cmbFam=FluentTable.Combo(dialog,familyChoices);
                 int fi0=string.IsNullOrEmpty(c.Family)?0:familyChoices.IndexOf(c.Family);cmbFam.SelectedIndex=Math.Max(0,fi0);body.Children.Add(cmbFam);
                 var cbManual=dialog.Check("",c.IncludeManual);cbManual.Content=dialog.Text("Также боксы, поставленные вручную (то же семейство, что в настройках расстановки)");cbManual.IsEnabled=cmbFam.SelectedIndex==0;body.Children.Add(cbManual);
                 cmbFam.SelectionChanged+=(s,e)=>cbManual.IsEnabled=cmbFam.SelectedIndex==0;
-                scope.SelectionChanged+=(s,e)=>{bool pick=scope.SelectedIndex==2;cmbFam.Visibility=pick?Visibility.Collapsed:Visibility.Visible;cbManual.Visibility=pick?Visibility.Collapsed:Visibility.Visible;};
-                void SyncScope(){bool pick=scope.SelectedIndex==2;cmbFam.Visibility=pick?Visibility.Collapsed:Visibility.Visible;cbManual.Visibility=pick?Visibility.Collapsed:Visibility.Visible;}
+                scope.SelectionChanged+=(s,e)=>{bool pick=scope.SelectedIndex==2;cmbFam.Visibility=pick?WpfVisibility.Collapsed:WpfVisibility.Visible;cbManual.Visibility=pick?WpfVisibility.Collapsed:WpfVisibility.Visible;};
+                void SyncScope(){bool pick=scope.SelectedIndex==2;cmbFam.Visibility=pick?WpfVisibility.Collapsed:WpfVisibility.Visible;cbManual.Visibility=pick?WpfVisibility.Collapsed:WpfVisibility.Visible;}
                 SyncScope();
                 body.Children.Add(dialog.Text("Без сдвига боксы только помечаются. Трубы внутри бокса плагин находит сам — по пересечению с телом бокса.",12,dialog.Muted));
                 dialog.SetBody(dialog.Scroll(body));
