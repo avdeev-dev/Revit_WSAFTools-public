@@ -82,7 +82,7 @@ namespace VKiPT.Utilities
         }
         void BuildUi()
         {
-            var grid=new Grid();grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1)});
+            var grid=new Grid();grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
             var left=new StackPanel();
             Label(left,"1. Системы",true);
             _cmbSysParam=Combo(left,"Имя системы из параметра",SysParams,true);_cmbSysParam.Text=_s.SystemParam;

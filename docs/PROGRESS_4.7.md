@@ -63,3 +63,6 @@ Owned modal WPF FluentDialog with scrollable settings column, scoped table and e
 
 ## 4.7.2 checkpoint 10: riser numbering
 Owned modal FluentDialog for numbering settings and level picker. Two scrollable sections, typed system table, mode/scope choices, editable parameter names, level checklist with bulk controls, explicit validation of start number and numeric ranges. Retain RiserCommand, RiserModel, RiserNumbering, RiserSettings format, modes, ordering, branching options and level logic. Changed system parameter requires new system search before commit. Existing ProgressForm not yet migrated. CI and real Revit acceptance pending.
+
+## 4.7.2 checkpoint 11: openings
+Owned modal FluentDialog with three independently scrollable sections for networks/constructions, box/clearances and offsets/fixed sizes. Preserve all OpeningOptions fields, exact scope and link identity, selected family, ten fixed-size rows, clearance thresholds and original placement services/command. Validate finite numbers and positive fixed dimensions before execution; keep original settings format. Also correct second riser column from 1 DIP to star sizing (caught by source review). CI pending; real model placement and DPI acceptance required. No publication.
