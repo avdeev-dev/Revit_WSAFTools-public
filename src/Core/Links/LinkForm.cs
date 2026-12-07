@@ -251,10 +251,10 @@ namespace VKiPT.Utilities
         {
             var links = WsLinks();
             if (links.Count == 0) { Log("Отметьте разделы со связями."); return; }
-            _window.Cursor = Cursors.WaitCursor;
+            _window.Cursor = Cursors.Wait;
             var log = new List<string>();
             try{_ws = LinkService.ReadWorksets(links, log);_readLinkNames=new HashSet<string>(links.Select(l=>l.TypeName));}
-            finally{_window.Cursor = Cursors.Default;}
+            finally{_window.Cursor = Cursors.Arrow;}
             foreach (var l in log) Log(l);
             _lbWorksets.Clear();
             foreach (var w in _ws)
@@ -275,7 +275,7 @@ namespace VKiPT.Utilities
             _applyingWorksets = true;
             try
             {
-                _body.IsEnabled = false; _window.Cursor = Cursors.WaitCursor;
+                _body.IsEnabled = false; _window.Cursor = Cursors.Wait;
                 foreach (var l in LinkService.ApplyWorksets(links, open, this)) Log(l);
                 _links = LinkService.ReadLinks(_doc, _s);
                 ReadWorksets();
@@ -284,7 +284,7 @@ namespace VKiPT.Utilities
             finally
             {
                 _applyingWorksets = false;
-                _body.IsEnabled=true;_window.Cursor=Cursors.Default;_bar.Value=0;
+                _body.IsEnabled=true;_window.Cursor=Cursors.Arrow;_bar.Value=0;
             }
         }
 
@@ -313,14 +313,14 @@ namespace VKiPT.Utilities
             var warnings = LinkService.Check(_doc, views, links, _links, op);
             if (warnings.Count > 0 && !ShowWarnings(warnings, false)) return;
 
-            _window.Cursor = Cursors.WaitCursor;
+            _window.Cursor = Cursors.Wait;
             try
             {
                 foreach (var line in LinkService.Apply(_doc, views, links, op, _tbPattern.Text.Trim()))
                     Log(line);
             }
             catch (Exception ex) { Log("ОШИБКА: " + ex.Message); }
-            finally { _window.Cursor = Cursors.Default; }
+            finally { _window.Cursor = Cursors.Arrow; }
         }
 
         // ------------------------------------------------------------ элементы категорий в связях
@@ -353,11 +353,11 @@ namespace VKiPT.Utilities
             var warnings = LinkService.Check(_doc, new List<DB.View> { v }, links, _links, LinkOp.HideInLinks);
             if (warnings.Count > 0 && !ShowWarnings(warnings, false)) return;
 
-            _window.Cursor = Cursors.WaitCursor;
+            _window.Cursor = Cursors.Wait;
             var log = new List<string>();
             List<(DB.Reference r, HiddenRec rec)> found;
             try { found = LinkElements.Collect(_doc, v, links, cats, log); }
-            finally { _window.Cursor = Cursors.Default; }
+            finally { _window.Cursor = Cursors.Arrow; }
             foreach (var l in log) Log(l);
             if (found.Count == 0) { Log("На активном виде не найдено видимых элементов отмеченных категорий в выбранных связях."); return; }
 

@@ -31,3 +31,5 @@ Owned WPF Fluent dialog replaces WinForms; shared tables and dropdowns, editable
 
 ## 4.7.2 checkpoint 3: linked files
 WPF modal LinkForm with three tabs, scoped typed checked lists, common table and combo styles, WPF warning and shared ViewPicker (old caller overload retained). Existing Revit services, post-command hide/reveal and settings format retained. Group distribution refresh explicitly available and automatic on tab exit. Workset application rejects a changed set of target link types until reread. WPF dispatcher replaces WinForms DoEvents for reload progress; UI remains disabled during reload. Added source-linked typed list tests. All other legacy windows and actual host acceptance remain pending. No channel publication.
+
+Checkpoint 3 CI 47749752625: static audit passed, compile failed on all targets due to residual WinForms cursor constants in LinkForm. Replaced with WPF Wait/Arrow; new CI required.
