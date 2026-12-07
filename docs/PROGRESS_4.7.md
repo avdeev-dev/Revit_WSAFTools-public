@@ -84,3 +84,6 @@ Both export settings and destination picker migrated to owned WPF FluentDialog, 
 
 ## 4.7.2 checkpoint 14 CI correction
 47757041370 failed compilation on all targets (CS0104: TextBox in ViewExportFolderPicker). Replace broad Revit.UI import with UIApplication alias; no behavior change. Re-run pending.
+
+## 4.7.2 checkpoint 15: schematic seed
+FishForm moved to owned modal FluentDialog; linked source checklist and collapsible floor groups with per-floor and bulk selection, keyword filtering, separate scrollable geometry/format settings. Retain FishService, saved selection keys, defaults, axis, grouping and dimension limits. Add explicit numeric validation. CI and live schematic generation/DPI acceptance pending.

@@ -1,168 +1,131 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.Globalization;
 using System.Linq;
-using System.Windows.Forms;
-using Autodesk.Revit.DB;
-using Form = System.Windows.Forms.Form;
-using Label = System.Windows.Forms.Label;
-using Button = System.Windows.Forms.Button;
-using CheckBox = System.Windows.Forms.CheckBox;
-using ComboBox = System.Windows.Forms.ComboBox;
-using Control = System.Windows.Forms.Control;
-using TextBox = System.Windows.Forms.TextBox;
-using TreeView = System.Windows.Forms.TreeView;
-using TreeNode = System.Windows.Forms.TreeNode;
-using TreeViewAction = System.Windows.Forms.TreeViewAction;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using Forms=System.Windows.Forms;
+using Document=Autodesk.Revit.DB.Document;
+using RevitLinkInstance=Autodesk.Revit.DB.RevitLinkInstance;
+using FamilySymbol=Autodesk.Revit.DB.FamilySymbol;
+using GraphicsStyle=Autodesk.Revit.DB.GraphicsStyle;
 
 namespace VKiPT.Utilities
 {
-    /// <summary>«Рыба для схем»: связи АР → уникальные помещения по этажам → выбор → параметры схемы.</summary>
-    internal class FishForm : Form
+    internal class FishForm:IDisposable
     {
         readonly Document _doc;
         readonly List<RevitLinkInstance> _links;
         readonly List<FamilySymbol> _syms;
         readonly List<GraphicsStyle> _styles;
-        readonly CheckedListBox _lbLinks;
-        readonly TreeView _tree;
-        readonly TextBox _tbWords;
-        readonly ComboBox _cmbSym, _cmbAxis, _cmbGroups, _cmbStyle;
-        readonly NumericUpDown _nScale, _nFloor, _nBoxH, _nMinW, _nMaxW, _nGap, _nCluster, _nArch, _nBGap;
-        readonly CheckBox _cbPer;
-        readonly Label _lblInfo;
-        int _collectedAxis = -1;
-        bool _busy;
-
-        public FishOptions Options { get; }
-        public List<FishRoom> Rooms { get; private set; } = new List<FishRoom>();
-        public FamilySymbol Symbol => _cmbSym.SelectedIndex > 0 ? _syms[_cmbSym.SelectedIndex - 1] : null;
-        public GraphicsStyle LineStyle => _cmbStyle.SelectedIndex > 0 ? _styles[_cmbStyle.SelectedIndex - 1] : null;
+        readonly List<FloorRow> floors=new List<FloorRow>();
+        FluentDialog _window;
+        FluentCheckList _lbLinks;
+        StackPanel _floorHost;
+        TextBox _tbWords;
+        ComboBox _cmbSym,_cmbAxis,_cmbGroups,_cmbStyle;
+        TextBox _nScale,_nFloor,_nBoxH,_nMinW,_nMaxW,_nGap,_nCluster,_nArch,_nBGap;
+        CheckBox _cbPer;
+        TextBlock _lblInfo;
+        bool _busy,closed;
+        int _collectedAxis=-1;
+        public FishOptions Options{get;}
+        public List<FishRoom> Rooms{get;private set;}=new List<FishRoom>();
+        public FamilySymbol Symbol=>_cmbSym.SelectedIndex>0?_syms[_cmbSym.SelectedIndex-1]:null;
+        public GraphicsStyle LineStyle=>_cmbStyle.SelectedIndex>0?_styles[_cmbStyle.SelectedIndex-1]:null;
 
         public FishForm(Document doc)
         {
-            FormHandle.Ensure(this);
             _doc = doc;
             Options = FishOptions.Load();
             _links = FishService.Links(doc);
             _syms = FishService.Symbols(doc);
             _styles = FishService.LineStyles(doc);
 
-            Text = "Рыба для схем ВК";
-            Font = new Font("Segoe UI", 9f);
-            FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
-            StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(990, 650);
 
-            // ---- левая часть: связи и помещения
-            Controls.Add(new Label { Text = "Связи АР (помещения берутся из отмеченных):", Left = 10, Top = 10, Width = 560 });
-            _lbLinks = new CheckedListBox { Left = 10, Top = 30, Width = 570, Height = 84, CheckOnClick = true };
-            foreach (var li in _links) _lbLinks.Items.Add(FishService.LinkName(li));
-            bool any = false;
-            for (int i = 0; i < _links.Count; i++)
-            {
-                string n = (string)_lbLinks.Items[i];
-                bool on = Options.Links.Count > 0 ? Options.Links.Contains(n) : IsAr(n);
-                if (on) { _lbLinks.SetItemChecked(i, true); any = true; }
-            }
-            if (!any) for (int i = 0; i < _links.Count; i++) _lbLinks.SetItemChecked(i, true);
-            _lbLinks.ItemCheck += (s, e) => BeginInvoke(new Action(Reload));
+        }
+        public Forms.DialogResult ShowDialog(Forms.IWin32Window owner)
+        {
+            _window=new FluentDialog(owner?.Handle??IntPtr.Zero,"Рыба для схем ВК",1120,790,680,480);
+            _window.Closed+=(o,e)=>closed=true;
+            Build();Reload();
+            return _window.ShowDialog()==true?Forms.DialogResult.OK:Forms.DialogResult.Cancel;
+        }
+        public void Dispose(){if(_window!=null&&!closed)_window.Close();}
+        void Label(StackPanel p,string text,bool title=false)
+        {
+            var t=_window.Text(text,title?15:12,title?_window.Ink:_window.Muted);if(title)t.FontWeight=FontWeights.SemiBold;
+            t.Margin=new Thickness(3,5,3,3);p.Children.Add(t);
+        }
+        ComboBox Combo(StackPanel p,string label,IEnumerable<string> items)
+        {Label(p,label);var c=FluentTable.Combo(_window,items.ToList());p.Children.Add(c);return c;}
+        TextBox Num(StackPanel p,string label,double value,double min,double max)
+        {
+            Label(p,label);if(double.IsNaN(value)||double.IsInfinity(value))value=min;
+            var t=_window.Edit(Math.Max(min,Math.Min(max,value)).ToString(CultureInfo.CurrentCulture),24);t.Margin=new Thickness(3);
+            t.ToolTip=label+" ("+min+"–"+max+")";p.Children.Add(t);return t;
+        }
+        Button Btn(string label,Action action){var b=_window.MakeButton(label);b.Click+=(o,e)=>{try{action();}catch(Exception ex){Warn(ex.Message);}};return b;}
+        void Build()
+        {
+            var root=new DockPanel{LastChildFill=true};
+            var nav=new FluentChoice(_window,new[]{"Связи и помещения","Параметры схемы"},0);
+            DockPanel.SetDock(nav,Dock.Top);root.Children.Add(nav);
+            var host=new ContentControl();root.Children.Add(host);
+            var rooms=new DockPanel{LastChildFill=true};
+            var top=new StackPanel();Label(top,"Связи АР",true);
+            _lbLinks=new FluentCheckList(_window){Height=110};
+            var names=_links.Select(FishService.LinkName).ToList();
+            var checks=names.Select(n=>Options.Links.Count>0?Options.Links.Contains(n):IsAr(n)).ToList();
+            for(int i=0;i<names.Count;i++)_lbLinks.Add(names[i],names[i],checks[i]||!checks.Any(x=>x));
+            top.Children.Add(_lbLinks);
+            var refresh=Btn("Обновить помещения",Reload);top.Children.Add(refresh);
+            Label(top,"Помещения по этажам — уникальные наименования",true);
+            DockPanel.SetDock(top,Dock.Top);rooms.Children.Add(top);
+            var footer=new StackPanel();Label(footer,"Слова для отбора (через «;»)");
+            _tbWords=_window.Edit(Options.Keywords,int.MaxValue);footer.Children.Add(_tbWords);
+            var buttons=new WrapPanel();
+            buttons.Children.Add(Btn("Отметить по словам",()=>{Options.Keywords=_tbWords.Text;SetAll(n=>Options.KeywordMatch(n));}));
+            buttons.Children.Add(Btn("Все",()=>SetAll(n=>true)));buttons.Children.Add(Btn("Снять",()=>SetAll(n=>false)));footer.Children.Add(buttons);
+            _lblInfo=_window.Text("",12,_window.Muted);footer.Children.Add(_lblInfo);
+            DockPanel.SetDock(footer,Dock.Bottom);rooms.Children.Add(footer);
+            _floorHost=new StackPanel();rooms.Children.Add(_window.Scroll(_floorHost));
 
-            Controls.Add(new Label { Text = "Помещения по этажам — только уникальные наименования. Отметьте, какие показать на схеме:", Left = 10, Top = 122, Width = 570 });
-            _tree = new TreeView { Left = 10, Top = 142, Width = 570, Height = 420, CheckBoxes = true, ShowLines = true, HideSelection = false };
-            _tree.AfterCheck += (s, e) =>
-            {
-                if (_busy || e.Action == TreeViewAction.Unknown) return;
-                _busy = true;
-                try
-                {
-                    if (e.Node.Level == 0) foreach (TreeNode c in e.Node.Nodes) c.Checked = e.Node.Checked;
-                    else if (e.Node.Parent != null) e.Node.Parent.Checked = e.Node.Parent.Nodes.Cast<TreeNode>().All(c => c.Checked);
-                }
-                finally { _busy = false; }
-                UpdateInfo();
-            };
-
-            Controls.Add(new Label { Text = "Слова:", Left = 10, Top = 575, Width = 46 });
-            _tbWords = new TextBox { Left = 58, Top = 572, Width = 300, Text = Options.Keywords };
-            UiTips.New().SetToolTip(_tbWords, "Через «;». «Отметить по словам» отмечает на всех этажах помещения, в наименовании которых есть любое из слов (регистр не важен).");
-            var bWords = new Button { Text = "Отметить по словам", Left = 364, Top = 570, Width = 130, Height = 26 };
-            var bAll = new Button { Text = "Все", Left = 498, Top = 570, Width = 40, Height = 26 };
-            var bNone = new Button { Text = "Снять", Left = 540, Top = 570, Width = 40, Height = 26 };
-            bWords.Click += (s, e) => { Options.Keywords = _tbWords.Text; SetAll(n => Options.KeywordMatch(n)); };
-            bAll.Click += (s, e) => SetAll(n => true);
-            bNone.Click += (s, e) => SetAll(n => false);
-            _lblInfo = new Label { Left = 10, Top = 604, Width = 570, Height = 36, ForeColor = SystemColors.GrayText };
-
-            // ---- правая часть: параметры схемы
-            int x = 600, w = 380, y = 10;
-            Label L(string t, int top, int width = 250) { var l = new Label { Text = t, Left = x, Top = top + 3, Width = width }; Controls.Add(l); return l; }
-            NumericUpDown N(int top, double v, int min, int max, int inc)
-            {
-                var n = new NumericUpDown { Left = x + w - 96, Top = top, Width = 96, Minimum = min, Maximum = max, Increment = inc, Value = (decimal)Math.Max(min, Math.Min(max, v)) };
-                Controls.Add(n); return n;
-            }
-
-            L("Семейство помещения (элемент узла):", y, w); y += 22;
-            _cmbSym = new ComboBox { Left = x, Top = y, Width = w, DropDownStyle = ComboBoxStyle.DropDownList };
-            _cmbSym.Items.Add("<без помещений — только контур здания>");
-            foreach (var s in _syms) _cmbSym.Items.Add(FishService.SymName(s));
+            var settings=new StackPanel();Label(settings,"Семейство помещения",true);
+            _cmbSym=Combo(settings,"Элемент узла",new[]{"<без помещений — только контур здания>"}.Concat(_syms.Select(FishService.SymName)));
             int si = _syms.FindIndex(s => FishService.SymName(s) == Options.Symbol);
             if (si < 0) si = _syms.FindIndex(s => s.FamilyName == Options.Symbol);
             if (si < 0) si = _syms.FindIndex(s => s.FamilyName.StartsWith("SMNX_DC_ВК_т_Помещение", StringComparison.OrdinalIgnoreCase));
             if (si < 0) si = _syms.FindIndex(s => s.FamilyName.IndexOf("Помещение", StringComparison.OrdinalIgnoreCase) >= 0);
             _cmbSym.SelectedIndex = si + 1;
-            Controls.Add(_cmbSym);
-            UiTips.New().SetToolTip(_cmbSym, "Семейство SMNX_DC_ВК_т_Помещение: параметры экземпляра SMNX_Ширина, SMNX_Высота (габарит кубика) и SMNX_Наименование.");
-            y += 34;
 
-            L("Масштаб чертёжного вида, 1:", y); _nScale = N(y, Options.Scale, 1, 1000, 25); y += 30;
-            L("Высота этажа на схеме, мм:", y); _nFloor = N(y, Options.FloorMm, 1000, 20000, 250); y += 30;
-            L("Высота кубика помещения, мм:", y); _nBoxH = N(y, Options.BoxHMm, 300, 10000, 100); y += 30;
-            L("Ширина кубика — от, мм:", y); _nMinW = N(y, Options.BoxMinWMm, 300, 20000, 100); y += 30;
-            L("Ширина кубика — до, мм:", y); _nMaxW = N(y, Options.BoxMaxWMm, 300, 20000, 100); y += 30;
-            UiTips.New().SetToolTip(_nMaxW, "Ширина кубика — по ширине помещения вдоль схемы, но не меньше «от» и не больше «до»: санузел квартиры не станет шире 3000.");
-            L("Зазор между кубиками, мм:", y); _nGap = N(y, Options.BoxGapMm, 0, 5000, 50); y += 34;
-
-            L("Ось развёртки (вид на здание):", y, 200);
-            _cmbAxis = new ComboBox { Left = x + 200, Top = y, Width = w - 200, DropDownStyle = ComboBoxStyle.DropDownList };
-            _cmbAxis.Items.AddRange(new object[] { "вдоль оси X модели", "вдоль оси Y модели" });
-            _cmbAxis.SelectedIndex = Options.Axis == 1 ? 1 : 0; Controls.Add(_cmbAxis); y += 30;
-            L("Корпуса / секции:", y, 200);
-            _cmbGroups = new ComboBox { Left = x + 200, Top = y, Width = w - 200, DropDownStyle = ComboBoxStyle.DropDownList };
-            _cmbGroups.Items.AddRange(new object[] { "по расположению", "каждая связь — корпус" });
-            _cmbGroups.SelectedIndex = Options.Groups == 1 ? 1 : 0; Controls.Add(_cmbGroups); y += 30;
-            L("Помещения ближе, мм — один корпус:", y); _nCluster = N(y, Options.ClusterMm, 0, 50000, 500); y += 30;
-            L("Разрыв на этаже больше, мм — проём (арка):", y); _nArch = N(y, Options.ArchMm, 500, 50000, 500); y += 30;
-            UiTips.New().SetToolTip(_nArch, "Если на этаже между помещениями пусто больше этого (арка, проезд) — контур этажа рисуется с разрывом.");
-            L("Зазор между корпусами на схеме, мм:", y); _nBGap = N(y, Options.BuildGapMm, 0, 100000, 1000); y += 30;
-            UiTips.New().SetToolTip(_nBGap, "Только если корпуса накладываются друг на друга вдоль оси развёртки — тогда их раздвигают.");
-            L("Стиль линий контура:", y, 140);
-            _cmbStyle = new ComboBox { Left = x + 140, Top = y, Width = w - 140, DropDownStyle = ComboBoxStyle.DropDownList };
-            _cmbStyle.Items.Add("<по умолчанию>");
-            foreach (var g in _styles) _cmbStyle.Items.Add(g.Name);
+            _cmbSym.ToolTip="Параметры экземпляра: SMNX_Ширина, SMNX_Высота и SMNX_Наименование.";
+            Label(settings,"Размеры схемы",true);
+            _nScale=Num(settings,"Масштаб чертёжного вида, 1:",Options.Scale,1,1000);
+            _nFloor=Num(settings,"Высота этажа на схеме, мм",Options.FloorMm,1000,20000);
+            _nBoxH=Num(settings,"Высота кубика помещения, мм",Options.BoxHMm,300,10000);
+            _nMinW=Num(settings,"Ширина кубика — от, мм",Options.BoxMinWMm,300,20000);
+            _nMaxW=Num(settings,"Ширина кубика — до, мм",Options.BoxMaxWMm,300,20000);
+            _nGap=Num(settings,"Зазор между кубиками, мм",Options.BoxGapMm,0,5000);
+            Label(settings,"Развёртка и корпуса",true);
+            _cmbAxis=Combo(settings,"Ось развёртки",new[]{"Вдоль оси X модели","Вдоль оси Y модели"});_cmbAxis.SelectedIndex=Options.Axis==1?1:0;
+            _cmbGroups=Combo(settings,"Корпуса / секции",new[]{"По расположению","Каждая связь — корпус"});_cmbGroups.SelectedIndex=Options.Groups==1?1:0;
+            _nCluster=Num(settings,"Помещения ближе — один корпус, мм",Options.ClusterMm,0,50000);
+            _nArch=Num(settings,"Разрыв на этаже больше — проём, мм",Options.ArchMm,500,50000);
+            _nBGap=Num(settings,"Зазор между корпусами, мм",Options.BuildGapMm,0,100000);
+            _cmbStyle=Combo(settings,"Стиль линий контура",new[]{"<по умолчанию>"}.Concat(_styles.Select(g=>g.Name)));
             int li2 = _styles.FindIndex(g => g.Name == Options.LineStyle);
             if (li2 < 0 && string.IsNullOrEmpty(Options.LineStyle)) li2 = _styles.FindIndex(g => g.Name.IndexOf("Тонкие", StringComparison.OrdinalIgnoreCase) >= 0 || g.Name.IndexOf("Thin", StringComparison.OrdinalIgnoreCase) >= 0);
-            _cmbStyle.SelectedIndex = li2 + 1; Controls.Add(_cmbStyle); y += 34;
-            _cbPer = new CheckBox { Text = "Помещение — в каждом корпусе (иначе один раз на этаж)", Left = x, Top = y, Width = w, Checked = Options.PerGroup };
-            Controls.Add(_cbPer); y += 30;
-            Controls.Add(new Label
-            {
-                Text = "Будет создан чертёжный вид: контур здания по этажам (линии), подземная часть / паркинг, подписи этажей и кубики выбранных помещений. " +
-                       "Положение — по координатам модели, упрощённо.",
-                Left = x, Top = y, Width = w, Height = 50, ForeColor = SystemColors.GrayText
-            });
 
-            var ok = new Button { Text = "Создать схему", Left = 770, Top = 610, Width = 114, Height = 30 };
-            var cancel = new Button { Text = "Отмена", Left = 890, Top = 610, Width = 90, Height = 30, DialogResult = DialogResult.Cancel };
-            ok.Click += (s, e) => OnOk();
-            Controls.AddRange(new Control[] { _lbLinks, _tree, _tbWords, bWords, bAll, bNone, _lblInfo, ok, cancel });
-            AcceptButton = ok; CancelButton = cancel;
-            Reload();
-            FluentTheme.Apply(this);
+            _cmbStyle.SelectedIndex=li2+1;
+            _cbPer=_window.Check("",Options.PerGroup);_cbPer.Content=_window.Text("Помещение — в каждом корпусе (иначе один раз на этаж)");settings.Children.Add(_cbPer);
+            Label(settings,"Будет создан чертёжный вид: контур по этажам, подземная часть, подписи этажей и выбранные помещения. Положение — по координатам модели, упрощённо.");
+            var pages=new UIElement[]{_window.Panel(rooms),_window.Scroll(_window.Panel(settings))};
+            nav.Changed+=i=>host.Content=pages[i];host.Content=pages[0];
+            _lbLinks.Changed+=()=>{if(!_busy)try{Reload();}catch(Exception ex){Warn(ex.Message);}};
+            _window.SetBody(root);_window.SetActions("Создать схему",Commit);
         }
-
         static bool IsAr(string n)
         {
             string u = " " + (n ?? "").ToUpperInvariant().Replace('_', ' ').Replace('-', ' ').Replace('.', ' ') + " ";
@@ -172,93 +135,99 @@ namespace VKiPT.Utilities
         List<RevitLinkInstance> CheckedLinks() =>
             Enumerable.Range(0, _links.Count).Where(i => _lbLinks.GetItemChecked(i)).Select(i => _links[i]).ToList();
 
+
+        sealed class RoomRow
+        {
+            internal string Key,Name;
+            internal CheckBox Check;
+        }
+        sealed class FloorRow
+        {
+            internal StackPanel Body;
+            internal CheckBox All;
+            internal List<RoomRow> Rooms=new List<RoomRow>();
+        }
         void Reload()
         {
-            Cursor = Cursors.WaitCursor;
+            _window.Cursor=Cursors.Wait;_busy=true;
             try
             {
                 StoreState();
-                _collectedAxis = _cmbAxis.SelectedIndex;
-                Rooms = FishService.Collect(_doc, CheckedLinks(), _collectedAxis);
-                var floors = FishService.Floors(Rooms);
-                _busy = true;
-                _tree.BeginUpdate();
-                _tree.Nodes.Clear();
-                foreach (var f in floors)
+                _collectedAxis=_cmbAxis.SelectedIndex;
+                Rooms=FishService.Collect(_doc,CheckedLinks(),_collectedAxis);
+                floors.Clear();_floorHost.Children.Clear();
+                foreach(var f in FishService.Floors(Rooms))
                 {
-                    string el = (f.Elev >= 0 ? "+" : "") + (U.ToMm(f.Elev) / 1000.0).ToString("0.000", CultureInfo.InvariantCulture);
-                    var fn = new TreeNode($"{f.Name}   ({el})  —  наименований: {f.Names.Count}" + (f.Under ? "   · подземный / паркинг" : ""));
-                    foreach (var kv in f.Names)
+                    string el=(f.Elev>=0?"+":"")+(U.ToMm(f.Elev)/1000.0).ToString("0.000",CultureInfo.InvariantCulture);
+                    string name=$"{f.Name} ({el}) — наименований: {f.Names.Count}"+(f.Under?" · подземный / паркинг":"");
+                    var floor=new FloorRow{Body=new StackPanel()};
+                    var card=new StackPanel();var head=new DockPanel();
+                    var toggle=_window.MakeButton("Развернуть");
+                    DockPanel.SetDock(toggle,Dock.Right);head.Children.Add(toggle);
+                    floor.All=_window.Check("",false);floor.All.Content=_window.Text(name);floor.All.ToolTip=name;head.Children.Add(floor.All);card.Children.Add(head);
+                    foreach(var kv in f.Names)
                     {
-                        string key = FishOptions.Key(f.Name, kv.Key);
-                        bool on = Options.Checked.Contains(key) || (!Options.Unchecked.Contains(key) && Options.KeywordMatch(kv.Key));
-                        fn.Nodes.Add(new TreeNode(kv.Value > 1 ? $"{kv.Key}   ×{kv.Value}" : kv.Key) { Tag = key, Checked = on });
+                        string key=FishOptions.Key(f.Name,kv.Key);
+                        bool on=Options.Checked.Contains(key)||(!Options.Unchecked.Contains(key)&&Options.KeywordMatch(kv.Key));
+                        var box=_window.Check("",on);box.Content=_window.Text(kv.Value>1?$"{kv.Key} ×{kv.Value}":kv.Key);
+                        box.Margin=new Thickness(20,2,3,2);floor.Body.Children.Add(box);
+                        floor.Rooms.Add(new RoomRow{Key=key,Name=kv.Key,Check=box});
+                        void Changed(){if(_busy)return;_busy=true;try{Sync(floor);}finally{_busy=false;}UpdateInfo();}
+                        box.Checked+=(o,e)=>Changed();box.Unchecked+=(o,e)=>Changed();
                     }
-                    fn.Checked = fn.Nodes.Count > 0 && fn.Nodes.Cast<TreeNode>().All(c => c.Checked);
-                    _tree.Nodes.Add(fn);
+                    void SetFloor(bool on){if(_busy)return;_busy=true;try{foreach(var r in floor.Rooms)r.Check.IsChecked=on;}finally{_busy=false;}UpdateInfo();}
+                    floor.All.Checked+=(o,e)=>SetFloor(true);floor.All.Unchecked+=(o,e)=>SetFloor(false);
+                    Sync(floor);
+                    floor.Body.Visibility=floor.Rooms.Any(r=>r.Check.IsChecked==true)?Visibility.Visible:Visibility.Collapsed;
+                    toggle.Content=floor.Body.Visibility==Visibility.Visible?"Свернуть":"Развернуть";
+                    toggle.Click+=(o,e)=>{bool open=floor.Body.Visibility!=Visibility.Visible;floor.Body.Visibility=open?Visibility.Visible:Visibility.Collapsed;toggle.Content=open?"Свернуть":"Развернуть";};
+                    card.Children.Add(floor.Body);floors.Add(floor);_floorHost.Children.Add(_window.Panel(card));
                 }
-                // этажи с отмеченными помещениями — раскрыты
-                foreach (TreeNode fn in _tree.Nodes) if (fn.Nodes.Cast<TreeNode>().Any(c => c.Checked)) fn.Expand();
-                _tree.EndUpdate();
             }
-            finally { _busy = false; Cursor = Cursors.Default; }
-            UpdateInfo();
+            catch{Rooms=new List<FishRoom>();floors.Clear();_floorHost.Children.Clear();throw;}
+            finally{_busy=false;_window.Cursor=null;UpdateInfo();}
         }
-
-        void SetAll(Func<string, bool> pred)
+        static void Sync(FloorRow f){f.All.IsChecked=f.Rooms.Count>0&&f.Rooms.All(r=>r.Check.IsChecked==true);}
+        void SetAll(Func<string,bool> pred)
         {
-            _busy = true;
-            try
-            {
-                foreach (TreeNode fn in _tree.Nodes)
-                {
-                    foreach (TreeNode c in fn.Nodes)
-                    {
-                        string key = (string)c.Tag;
-                        c.Checked = pred(key.Substring(key.IndexOf('\u001F') + 1));
-                    }
-                    fn.Checked = fn.Nodes.Count > 0 && fn.Nodes.Cast<TreeNode>().All(c => c.Checked);
-                }
-            }
-            finally { _busy = false; }
-            UpdateInfo();
+            _busy=true;try{foreach(var f in floors){foreach(var r in f.Rooms)r.Check.IsChecked=pred(r.Name);Sync(f);}}finally{_busy=false;}UpdateInfo();
         }
-
-        /// <summary>Отметки дерева → настройки (помнятся между запусками; не показанные сейчас этажи не трогаются).</summary>
         void StoreState()
         {
-            foreach (TreeNode fn in _tree.Nodes)
-                foreach (TreeNode c in fn.Nodes)
-                {
-                    string key = (string)c.Tag;
-                    if (c.Checked) { Options.Checked.Add(key); Options.Unchecked.Remove(key); }
-                    else { Options.Unchecked.Add(key); Options.Checked.Remove(key); }
-                }
+            foreach(var r in floors.SelectMany(f=>f.Rooms))
+                if(r.Check.IsChecked==true){Options.Checked.Add(r.Key);Options.Unchecked.Remove(r.Key);}
+                else{Options.Unchecked.Add(r.Key);Options.Checked.Remove(r.Key);}
         }
-
         void UpdateInfo()
         {
-            int floors = _tree.Nodes.Count, on = _tree.Nodes.Cast<TreeNode>().Sum(fn => fn.Nodes.Cast<TreeNode>().Count(c => c.Checked));
-            _lblInfo.Text = Rooms.Count == 0
-                ? (_links.Count == 0 ? "В проекте нет загруженных связей." : "В отмеченных связях нет помещений (с площадью и наименованием).")
-                : $"Помещений в связях: {Rooms.Count}; этажей: {floors}; отмечено для схемы: {on}.";
+            int on=floors.Sum(f=>f.Rooms.Count(r=>r.Check.IsChecked==true));
+            _lblInfo.Text=Rooms.Count==0?(_links.Count==0?"В проекте нет загруженных связей.":"В отмеченных связях нет помещений (с площадью и наименованием)."):$"Помещений в связях: {Rooms.Count}; этажей: {floors.Count}; отмечено для схемы: {on}.";
         }
-
-        void OnOk()
+        static double Read(TextBox t,double min,double max)
         {
-            if (Rooms.Count == 0) { MessageBox.Show(this, "Нет помещений — отметьте связи АР с помещениями.", Text); return; }
-            StoreState();
-            Options.Links = new HashSet<string>(Enumerable.Range(0, _links.Count).Where(i => _lbLinks.GetItemChecked(i)).Select(i => (string)_lbLinks.Items[i]));
-            Options.Symbol = Symbol != null ? FishService.SymName(Symbol) : "";
-            Options.Scale = (int)_nScale.Value; Options.FloorMm = (double)_nFloor.Value; Options.BoxHMm = (double)_nBoxH.Value;
-            Options.BoxMinWMm = (double)Math.Min(_nMinW.Value, _nMaxW.Value); Options.BoxMaxWMm = (double)Math.Max(_nMinW.Value, _nMaxW.Value);
-            Options.BoxGapMm = (double)_nGap.Value; Options.Axis = _cmbAxis.SelectedIndex; Options.Groups = _cmbGroups.SelectedIndex;
-            Options.ClusterMm = (double)_nCluster.Value; Options.ArchMm = (double)_nArch.Value; Options.BuildGapMm = (double)_nBGap.Value;
-            Options.PerGroup = _cbPer.Checked; Options.LineStyle = LineStyle?.Name ?? ""; Options.Keywords = _tbWords.Text;
-            if (_collectedAxis != Options.Axis) Rooms = FishService.Collect(_doc, CheckedLinks(), Options.Axis);
-            Options.Save();
-            DialogResult = DialogResult.OK;
-            Close();
+            string v=t.Text.Trim();
+            if((!double.TryParse(v,NumberStyles.Float,CultureInfo.CurrentCulture,out double n)&&!double.TryParse(v.Replace(',','.'),NumberStyles.Float,CultureInfo.InvariantCulture,out n))||double.IsNaN(n)||double.IsInfinity(n)||n<min||n>max)throw new ArgumentException("Проверьте поле: "+t.ToolTip);
+            return n;
         }
+        bool Commit()
+        {
+            try
+            {
+                if(Rooms.Count==0){Warn("Нет помещений — отметьте связи АР с помещениями.");return false;}
+                double scale=Read(_nScale,1,1000),floor=Read(_nFloor,1000,20000),h=Read(_nBoxH,300,10000),w1=Read(_nMinW,300,20000),w2=Read(_nMaxW,300,20000),gap=Read(_nGap,0,5000),cluster=Read(_nCluster,0,50000),arch=Read(_nArch,500,50000),bgap=Read(_nBGap,0,100000);
+                if(scale!=Math.Truncate(scale)){Warn("Масштаб должен быть целым числом.");return false;}
+                StoreState();
+                Options.Links=new HashSet<string>(_lbLinks.CheckedItems.Cast<string>());
+                Options.Symbol=Symbol!=null?FishService.SymName(Symbol):"";
+                Options.Scale=(int)scale;Options.FloorMm=floor;Options.BoxHMm=h;Options.BoxMinWMm=Math.Min(w1,w2);Options.BoxMaxWMm=Math.Max(w1,w2);
+                Options.BoxGapMm=gap;Options.Axis=_cmbAxis.SelectedIndex;Options.Groups=_cmbGroups.SelectedIndex;
+                Options.ClusterMm=cluster;Options.ArchMm=arch;Options.BuildGapMm=bgap;Options.PerGroup=_cbPer.IsChecked==true;
+                Options.LineStyle=LineStyle?.Name??"";Options.Keywords=_tbWords.Text;
+                if(_collectedAxis!=Options.Axis)Rooms=FishService.Collect(_doc,CheckedLinks(),Options.Axis);
+                Options.Save();return true;
+            }
+            catch(Exception ex){Warn(ex.Message);return false;}
+        }
+        void Warn(string text)=>MessageBox.Show(_window,text,_window.Title,MessageBoxButton.OK,MessageBoxImage.Warning);
     }
 }
