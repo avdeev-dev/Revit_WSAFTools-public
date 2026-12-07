@@ -2,11 +2,19 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using WFAS.HotUpdate;
 using WFAS.Update;
 static class Program
 {
  static int count;
  static void Check(bool ok,string name){if(!ok)throw new Exception(name);count++;Console.WriteLine("PASS "+name);}
+ static string ContractHash(string value)
+ {
+    if(string.IsNullOrEmpty(value))return "<missing>";
+    using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-","");
+ }
  static readonly PackageLayout Layout=new PackageLayout("bootstrap/VKiPT.Utilities.Bootstrap.dll","version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","VKiPT_Utilities.addin");
  static VerifiedPackage Read(string folder,int year,Version v,Channel channel=Channel.Alpha)
  {
@@ -26,6 +34,12 @@ static class Program
     var hot1=Read(Path.Combine(args[0],"TEST_HOT_ONLY"),year,Version.Parse(args[5]));
     var hot2=Read(Path.Combine(args[0],"TEST_HOT_ONLY"),year,Version.Parse(args[6]));
     var changedLoader=Read(Path.Combine(args[0],"TEST_LOADER_CHANGED"),year,Version.Parse(args[7]));
+    var loaderEvidence=HotContractPeGate.Read(hotBase.CopyFile(Layout.LoaderPath));
+    var baseCoreEvidence=HotContractPeGate.Read(hotBase.CopyFile(Layout.CorePath));
+    var firstCoreEvidence=HotContractPeGate.Read(hot1.CopyFile(Layout.CorePath));
+    var secondCoreEvidence=HotContractPeGate.Read(hot2.CopyFile(Layout.CorePath));
+    Console.WriteLine("HotContract SHA Loader="+ContractHash(loaderEvidence.ToolsContract)+" BaseCore="+ContractHash(baseCoreEvidence.ToolsContract)+" Hot1="+ContractHash(firstCoreEvidence.ToolsContract)+" Hot2="+ContractHash(secondCoreEvidence.ToolsContract));
+    Console.WriteLine("HotContract Revit Loader="+loaderEvidence.Year+" Core="+baseCoreEvidence.Year+"; contract rows="+(loaderEvidence.ToolsContract?.Split('\n').Length??0));
     HotTests.Run(hotBase,hot1,hot2,changedLoader,Layout);
     Check(a.Identity.BootstrapHash==b.Identity.BootstrapHash,"unchanged Bootstrap");
     Check(a.Identity.LoaderHash!=b.Identity.LoaderHash,"changed real Loader");
