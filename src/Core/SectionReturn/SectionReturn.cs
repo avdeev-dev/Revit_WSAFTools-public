@@ -177,7 +177,7 @@ namespace VKiPT.Utilities
                 if(!string.IsNullOrWhiteSpace(o.Sections[i])&&!choices.Contains(o.Sections[i]))choices.Add(o.Sections[i]);
                 combos[i]=FluentTable.Combo(dialog,choices);
                 int si=choices.IndexOf(o.Sections[i]);combos[i].SelectedIndex=si>=0?si:0;
-                right.Children.Add(combos[i]);Grid.SetColumn(right,1);row.Children.Add(right);
+                right.Children.Add(combos[i]);WpfGrid.SetColumn(right,1);row.Children.Add(right);
                 body.Children.Add(dialog.Panel(row));
             }
             body.Children.Add(dialog.Text("При нажатии кнопки разрез переносится в указанную точку на активном плане и на уровень этого плана.",12,dialog.Muted));

@@ -138,3 +138,6 @@ Migrated RotateAxisCommand's angle/branch settings to owned FluentDialog with bo
 
 ## 4.7.2 checkpoint 25–26 CI
 47762369690 failed all four target builds due to namespace collisions introduced by WPF migration: Revit DB/UI names `Visibility`, `Grid`, `TextBox`, `ComboBox`; missing `new` on FilteredElementCollector; missing LINQ using in TagAlign. 47762500212 was launched against the same source set. Fixes are scoped aliases, constructor correction and using directive; no logic changes. Rebuild on commit 0a701 follow-up.
+
+
+Follow-up static compile review found remaining qualified `Grid.SetColumn` calls in two files despite type aliases; updated to `WpfGrid.SetColumn`. The earlier 47762369690/47762500212 logs exposed namespace/constructor/LINQ errors. Commit 353f7034 contains the primary fixes; this follow-up removes the last two DB.Grid ambiguities before final build rerun.

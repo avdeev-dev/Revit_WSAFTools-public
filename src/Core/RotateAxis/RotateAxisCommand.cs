@@ -65,7 +65,7 @@ namespace VKiPT.Utilities
                 var cwPanel=new StackPanel();var ccwPanel=new StackPanel();
                 var nCw=new FluentNumberField(dialog,cwPanel,"По часовой",cw,0,360,2);
                 var nCcw=new FluentNumberField(dialog,ccwPanel,"Против часовой",ccw,0,360,2);
-                Grid.SetColumn(ccwPanel,1);grid.Children.Add(cwPanel);grid.Children.Add(ccwPanel);
+                WpfGrid.SetColumn(ccwPanel,1);grid.Children.Add(cwPanel);grid.Children.Add(ccwPanel);
                 if(nCw.TryRead(out var initialCw)&&initialCw>0)nCcw.Box.Text="0";
                 else if(nCcw.TryRead(out var initialCcw)&&initialCcw>0)nCw.Box.Text="0";
                 nCw.Box.TextChanged+=(s,e)=>{if(nCw.TryRead(out var v)&&v>0)nCcw.Box.Text="0";};
