@@ -6,6 +6,7 @@ internal static class PipeSpacingTests
     static G.Segment S(long id,double x,double y,double bx,double by)=>new G.Segment(id,new G.Point(x,y),new G.Point(bx,by));
     internal static void Run(Action<bool,string> check)
     {
+        bool rejected=false;
         var a=S(3000000001,10,0,10,100);var b=S(2,0,100,0,0);var c=S(3,30,0,30,100);
         var moves=G.Plan(new[]{c,a,b},20,out var n);
         check(moves[0].Id==2&&moves[0].Offset==0&&moves[1].Id==a.Id&&moves[1].Offset==10&&moves[2].Offset==10&&n.X==1,"left anchor and reversed direction");
@@ -25,7 +26,7 @@ internal static class PipeSpacingTests
         check(rejected,"anchor must belong to selected pipes");
         var diagonal=G.Plan(new[]{S(1,0,0,100,100),S(2,10,-10,110,90)},20,out n);
         check(diagonal[0].Offset==0&&Math.Abs(diagonal[1].Target-diagonal[0].Target-20)<1e-8,"rotated plan");
-        bool rejected=false;try{G.Plan(new[]{a,S(4,0,0,100,0)},20,out _);}catch(ArgumentException){rejected=true;}check(rejected,"nonparallel rejected");
+        rejected=false;try{G.Plan(new[]{a,S(4,0,0,100,0)},20,out _);}catch(ArgumentException){rejected=true;}check(rejected,"nonparallel rejected");
         rejected=false;try{G.Plan(new[]{a,b},double.NaN,out _);}catch(ArgumentException){rejected=true;}check(rejected,"invalid spacing");
         var moving=b.Shift(new G.Point(8,0));
         check(G.Nearest(moving,new[]{a,c,S(5,9,200,9,300),S(6,0,50,100,50)},new G.Point(8,50),25,out var m)&&m.Id==a.Id&&m.Distance==2&&m.A.X==8&&m.B.X==10,"nearest overlapping parallel");
