@@ -6,7 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using Forms=System.Windows.Forms;
-using Autodesk.Revit.UI;
+using UIApplication=Autodesk.Revit.UI.UIApplication;
 using View=Autodesk.Revit.DB.View;
 using DialogResult=System.Windows.Forms.DialogResult;
 

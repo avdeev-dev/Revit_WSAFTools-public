@@ -81,3 +81,6 @@ Migrated SectionForm to modal FluentDialog: geometry and view parameters, linked
 
 ## 4.7.2 checkpoint 14: PDF/DWG
 Both export settings and destination picker migrated to owned WPF FluentDialog, with common/PDF/DWG navigation, favorites, path entry/browse, combined or separate PDFs and validated combined names. Existing ViewExportService, PdfOutputNames, defaults, file-size modes, temporary overrides/rollback, paths and save behavior retained. Native Windows folder browser remains. CI and real export/DPI acceptance pending. No release publication.
+
+## 4.7.2 checkpoint 14 CI correction
+47757041370 failed compilation on all targets (CS0104: TextBox in ViewExportFolderPicker). Replace broad Revit.UI import with UIApplication alias; no behavior change. Re-run pending.
