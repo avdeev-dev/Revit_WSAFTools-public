@@ -1,19 +1,25 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
-using System.Globalization;
+using System.Collections.ObjectModel;
 using System.Linq;
-using System.Windows.Forms;
-using DB = Autodesk.Revit.DB;
-using UIApplication = Autodesk.Revit.UI.UIApplication;
-using UIDocument = Autodesk.Revit.UI.UIDocument;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using Color=System.Drawing.Color;
+using Forms=System.Windows.Forms;
+using DB=Autodesk.Revit.DB;
+using UIApplication=Autodesk.Revit.UI.UIApplication;
+using UIDocument=Autodesk.Revit.UI.UIDocument;
 
 namespace VKiPT.Utilities
 {
-    /// <summary>«Фильтры видов»: связи и категории, 10 быстрых кнопок, создание фильтров.</summary>
-    public class VfForm : Form
+    // Modal: transactions and model reads remain on the original command context.
+    public class VfForm : IDisposable
     {
-        const string Solid = "<Сплошная заливка>";
+        const string Solid="<Сплошная заливка>";
         readonly UIApplication _app;
         readonly UIDocument _uidoc;
         readonly DB.Document _doc;
@@ -21,210 +27,194 @@ namespace VKiPT.Utilities
         readonly List<LinkInfo> _links;
         readonly List<HlPattern> _patterns;
         readonly VfPreset[] _presets;
-        readonly List<(long id, string name)> _allCats;
+        readonly List<(long id,string name)> _allCats;
         readonly List<DB.View> _views;
-        readonly HashSet<long> _viewSel = new HashSet<long>();
-
-        DataGridView _gLinks, _gCats, _gPresets;
+        readonly HashSet<long> _viewSel=new HashSet<long>();
+        readonly FluentDialog _window;
+        readonly ObservableCollection<GraphicRow> links=new ObservableCollection<GraphicRow>(), cats=new ObservableCollection<GraphicRow>();
+        readonly ObservableCollection<string> patterns=new ObservableCollection<string>();
+        DataGrid _gLinks,_gCats,_gPresets;
         ComboBox _cmbAddCat;
-        TextBox _tbLog;
+        TextBox _tbLog,_presetName;
+        FluentChoice _mode,_target;
+        ComboBox _cmbCat,_cmbFam,_cmbType,_cmbParam,_cmbOp,_cmbVal,_cmbWs,_cmbPat,_cmbGroupVal,_cmbSetVal;
+        CheckBox _cbParam,_cbHalf,_cbLines,_cbOnly,_cbViewParams,_cbHide;
+        Slider _nTransp;
+        TextBox _tbMask,_tbGroupParam,_tbSetParam;
+        Button _btnColor,_btnViews;
+        FluentCheckList _lbWsCats;
+        byte _fr=255,_fg=0,_fb=0;
+        SortedDictionary<string,SortedSet<string>> _famTypes=new SortedDictionary<string,SortedSet<string>>();
+        bool closed;
 
-        // создание фильтра
-        RadioButton _rbByCat, _rbByWs, _rbActive, _rbViews;
-        ComboBox _cmbCat, _cmbFam, _cmbType, _cmbParam, _cmbOp, _cmbVal, _cmbWs, _cmbPat, _cmbGroupVal, _cmbSetVal;
-        CheckBox _cbParam, _cbHalf, _cbLines, _cbOnly, _cbViewParams, _cbHide;
-        NumericUpDown _nTransp;
-        TextBox _tbMask, _tbGroupParam, _tbSetParam;
-        Button _btnColor, _btnViews;
-        CheckedListBox _lbWsCats;
-        byte _fr = 255, _fg = 0, _fb = 0;
-        SortedDictionary<string, SortedSet<string>> _famTypes = new SortedDictionary<string, SortedSet<string>>();
-
-        public VfForm(UIApplication app, int openPreset = -1)
+        public VfForm(UIApplication app,int openPreset=-1)
         {
-            FormHandle.Ensure(this);   // дескриптор — до заполнения полей (см. FormHandle)
-            _app = app;
-            _uidoc = app.ActiveUIDocument;
-            _doc = _uidoc.Document;
-            _ls = LinkSettings.Load();
-            _links = LinkService.ReadLinks(_doc, _ls);
-            _patterns = FilterGraphicsService.Patterns(_doc);
-            _presets = VfStore.Load();
-            _views = ViewPicker.GraphicViews(_doc, true);
-            _allCats = new List<(long, string)>();
-            foreach (DB.Category c in _doc.Settings.Categories)
-                if (c.Parent == null && (c.CategoryType == DB.CategoryType.Model || c.CategoryType == DB.CategoryType.Annotation) && !c.IsTagCategory && c.get_AllowsVisibilityControl(_doc.ActiveView))
-                    _allCats.Add((c.Id.Value, c.Name));
-            _allCats = _allCats.OrderBy(c => c.name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            _app=app;_uidoc=app.ActiveUIDocument;_doc=_uidoc.Document;
+            _ls=LinkSettings.Load();_links=LinkService.ReadLinks(_doc,_ls);
+            _patterns=FilterGraphicsService.Patterns(_doc);_presets=VfStore.Load();
+            _views=ViewPicker.GraphicViews(_doc,true);
+            _allCats=new List<(long,string)>();
+            foreach(DB.Category c in _doc.Settings.Categories)
+                if(c.Parent==null&&(c.CategoryType==DB.CategoryType.Model||c.CategoryType==DB.CategoryType.Annotation)&&!c.IsTagCategory&&c.get_AllowsVisibilityControl(_doc.ActiveView))
+                    _allCats.Add((c.Id.Value,c.Name));
+            _allCats=_allCats.OrderBy(c=>c.name,StringComparer.CurrentCultureIgnoreCase).ToList();
+            patterns.Add(Solid);
+            foreach(var p in _patterns.Where(p=>!p.Solid))if(!patterns.Contains(p.Name))patterns.Add(p.Name);
+            _window=new FluentDialog(app.MainWindowHandle,"Фильтры видов — "+VersionInfo.Full,1180,790,680,500);
+            _window.Closed+=(o,e)=>closed=true;
             BuildUi(openPreset);
-            FluentTheme.Apply(this);
         }
-
+        public void ShowDialog(Forms.IWin32Window owner)=>_window.ShowDialog();
+        public void Dispose(){if(!closed)_window.Close();}
+        IntPtr Handle=>new WindowInteropHelper(_window).Handle;
+        Button Btn(string text,Action run,bool primary=false)
+        {
+            var b=_window.MakeButton(text,primary);
+            b.Click+=(o,e)=>{try{run();}catch(Exception ex){Log("ОШИБКА: "+ex.Message);}};
+            return b;
+        }
+        void Label(StackPanel p,string text,bool heading=false)
+        {
+            var t=_window.Text(text,heading?15:12,heading?_window.Ink:_window.Muted);
+            if(heading)t.FontWeight=FontWeights.SemiBold;
+            t.Margin=new Thickness(3,5,3,3);p.Children.Add(t);
+        }
+        ComboBox Combo(StackPanel p,string label,IEnumerable<object> values=null,bool editable=false)
+        {
+            Label(p,label);
+            // Editable native WPF combo retains PART_EditableTextBox; the shared
+            // non-editable template deliberately has no text editor.
+            var c=editable?new ComboBox{IsEditable=true,IsTextSearchEnabled=false,Background=_window.Card,Foreground=_window.Ink,BorderBrush=_window.BorderBrushSoft,MinHeight=30,Margin=new Thickness(3)}:FluentTable.Combo(_window,null);
+            if(editable)FluentTable.ThemeResources(c,_window);
+            if(values!=null)foreach(var item in values)c.Items.Add(item);
+            p.Children.Add(c);return c;
+        }
+        TextBox Edit(StackPanel p,string label,string value)
+        {
+            Label(p,label);var t=_window.Edit(value,int.MaxValue);t.Margin=new Thickness(3);p.Children.Add(t);return t;
+        }
+        CheckBox Check(StackPanel p,string label,bool value=false)
+        {
+            var c=_window.Check(label,value);p.Children.Add(c);return c;
+        }
         void BuildUi(int openPreset)
         {
-            Text = "Фильтры видов — " + VersionInfo.Full;
-            Font = new Font("Segoe UI", 9f);
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = MinimizeBox = false;
-            StartPosition = FormStartPosition.CenterParent;
-            AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(1040, 720);
-
-            var tabs = new TabControl { Left = 8, Top = 8, Width = 1024, Height = 600 };
-            var t1 = new TabPage("Связи и категории"); var t2 = new TabPage("Быстрые кнопки"); var t3 = new TabPage("Создать фильтр");
-            tabs.TabPages.AddRange(new[] { t1, t2, t3 });
-            Controls.Add(tabs);
-            BuildTab1(t1); BuildTab2(t2); BuildTab3(t3);
-            if (openPreset >= 0) { tabs.SelectedTab = t2; _gPresets.CurrentCell = _gPresets.Rows[openPreset].Cells[1]; }
-
-            _tbLog = new TextBox { Left = 8, Top = 614, Width = 924, Height = 98, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
-            var close = new Button { Text = "Закрыть", Left = 942, Top = 682, Width = 90, Height = 30, DialogResult = DialogResult.Cancel };
-            Controls.AddRange(new Control[] { _tbLog, close });
-            CancelButton = close;
-            Log($"Активный вид: «{_doc.ActiveView?.Name}». Связей: {_links.Count}.");
+            var root=new DockPanel{LastChildFill=true};
+            var footer=new DockPanel();
+            var close=Btn("Закрыть",()=>_window.Close());close.IsCancel=true;DockPanel.SetDock(close,Dock.Right);footer.Children.Add(close);
+            _tbLog=_window.Edit("",int.MaxValue);_tbLog.IsReadOnly=true;_tbLog.AcceptsReturn=true;_tbLog.TextWrapping=TextWrapping.Wrap;
+            _tbLog.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;_tbLog.Height=90;_tbLog.VerticalContentAlignment=VerticalAlignment.Top;
+            FluentTable.ThemeResources(_tbLog,_window);footer.Children.Add(_tbLog);
+            var footerCard=_window.Panel(footer);DockPanel.SetDock(footerCard,Dock.Bottom);root.Children.Add(footerCard);
+            var nav=new FluentChoice(_window,new[]{"Связи и категории","Быстрые кнопки","Создать фильтр"},openPreset>=0?1:0);
+            DockPanel.SetDock(nav,Dock.Top);root.Children.Add(nav);
+            var host=new ContentControl();root.Children.Add(host);
+            var pages=new UIElement[]{BuildTab1(),BuildTab2(),BuildTab3()};
+            nav.Changed+=i=>host.Content=pages[i];host.Content=pages[nav.SelectedIndex];
+            if(openPreset>=0&&openPreset<VfStore.Count)_gPresets.SelectedIndex=openPreset;
+            _window.SetBody(root);Log($"Активный вид: «{_doc.ActiveView?.Name}». Связей: {_links.Count}.");
         }
 
-        // ============================================================ вкладка 1: связи и категории
-
-        DataGridView MakeGraphicGrid(int x, int y, int w, int h, string firstCol, string secondCol)
+        public sealed class GraphicRow
         {
-            var g = new DataGridView
+            internal LinkInfo Link;
+            internal long CategoryId;
+            public string Name{get;set;}
+            public string Group{get;set;}
+            public bool Use{get;set;}
+            public bool Visible{get;set;}
+            public bool Halftone{get;set;}
+            public string Transparency{get;set;}
+            public bool UseColor{get;set;}
+            public byte R{get;set;}
+            public byte G{get;set;}
+            public byte B{get;set;}
+            public string RGB=>R+","+G+","+B;
+            public string Pattern{get;set;}
+            public bool Lines{get;set;}
+            internal void Set(VfGraphic g,bool use)
             {
-                Left = x, Top = y, Width = w, Height = h, AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false,
-                RowHeadersVisible = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
-                SelectionMode = DataGridViewSelectionMode.CellSelect, EditMode = DataGridViewEditMode.EditOnEnter
-            };
-            g.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "✓", FillWeight = 5 });
-            g.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = firstCol, ReadOnly = true, FillWeight = 30 });
-            g.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = secondCol, ReadOnly = true, FillWeight = 8, Visible = secondCol != null });
-            g.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "Видна", FillWeight = 7 });
-            g.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "Полутон", FillWeight = 8 });
-            g.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Прозр., %", FillWeight = 8 });
-            g.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "Заливка", FillWeight = 7 });
-            g.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Цвет", ReadOnly = true, FillWeight = 9 });
-            var pc = new DataGridViewComboBoxColumn { HeaderText = "Штриховка", FillWeight = 16, FlatStyle = FlatStyle.Flat };
-            pc.Items.Add(Solid);
-            foreach (var p in _patterns.Where(p => !p.Solid)) pc.Items.Add(p.Name);
-            g.Columns.Add(pc);
-            g.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "Линии", FillWeight = 7 });
-            g.DataError += (o, e) => { e.ThrowException = false; };
-            g.CurrentCellDirtyStateChanged += (o, e) => { if (g.IsCurrentCellDirty && g.CurrentCell is DataGridViewCheckBoxCell) g.CommitEdit(DataGridViewDataErrorContexts.Commit); };
-            g.CellClick += (o, e) =>
-            {
-                if (e.RowIndex < 0 || e.ColumnIndex != 7) return;
-                var gr = (VfGraphic)g.Rows[e.RowIndex].Tag;
-                using (var d = new ColorDialog { Color = Color.FromArgb(gr.R, gr.G, gr.B), FullOpen = true })
-                    if (d.ShowDialog(this) == DialogResult.OK)
-                    {
-                        gr.R = d.Color.R; gr.G = d.Color.G; gr.B = d.Color.B;
-                        g.Rows[e.RowIndex].Cells[6].Value = true;
-                        PaintColor(g.Rows[e.RowIndex]);
-                    }
-            };
-            return g;
-        }
-
-        void SetRow(DataGridViewRow r, VfGraphic gr, bool use)
-        {
-            r.Tag = gr;
-            r.Cells[0].Value = use;
-            r.Cells[3].Value = gr.Visible; r.Cells[4].Value = gr.Halftone; r.Cells[5].Value = gr.Transparency.ToString();
-            r.Cells[6].Value = gr.UseColor; r.Cells[8].Value = string.IsNullOrEmpty(gr.Pattern) ? Solid : gr.Pattern; r.Cells[9].Value = gr.Lines;
-            PaintColor(r);
-        }
-
-        void PaintColor(DataGridViewRow r)
-        {
-            var gr = (VfGraphic)r.Tag;
-            var c = Color.FromArgb(gr.R, gr.G, gr.B);
-            r.Cells[7].Style.BackColor = r.Cells[7].Style.SelectionBackColor = c;
-            r.Cells[7].Style.ForeColor = r.Cells[7].Style.SelectionForeColor = (gr.R * 299 + gr.G * 587 + gr.B * 114) / 1000 > 140 ? Color.Black : Color.White;
-            r.Cells[7].Value = $"{gr.R},{gr.G},{gr.B}";
-        }
-
-        static bool B(object v) => v is bool b && b;
-
-        VfGraphic ReadRow(DataGridViewRow r)
-        {
-            var t = (VfGraphic)r.Tag;
-            int tr = int.TryParse(Convert.ToString(r.Cells[5].Value), out int x) ? Math.Max(0, Math.Min(100, x)) : 0;
-            string pat = Convert.ToString(r.Cells[8].Value);
-            return new VfGraphic
-            {
-                Visible = B(r.Cells[3].Value), Halftone = B(r.Cells[4].Value), Transparency = tr, UseColor = B(r.Cells[6].Value),
-                R = t.R, G = t.G, B = t.B, Pattern = pat == Solid ? "" : pat ?? "", Lines = B(r.Cells[9].Value)
-            };
-        }
-
-        void BuildTab1(Control page)
-        {
-            page.Controls.Add(new Label { Left = 10, Top = 8, Width = 990, Text = "Связи целиком (отметьте ✓ строки, которые нужно применить):", Font = new Font(Font, FontStyle.Bold) });
-            _gLinks = MakeGraphicGrid(10, 30, 994, 210, "Связь", "Раздел");
-            foreach (var l in _links)
-            {
-                int i = _gLinks.Rows.Add(false, l.TypeName + (l.Loaded ? "" : "  (выгружена)"), l.Group);
-                _gLinks.Rows[i].Cells[1].Tag = l;
-                SetRow(_gLinks.Rows[i], new VfGraphic(), false);
+                Use=use;Visible=g.Visible;Halftone=g.Halftone;Transparency=g.Transparency.ToString();UseColor=g.UseColor;
+                R=g.R;G=g.G;B=g.B;Pattern=string.IsNullOrEmpty(g.Pattern)?Solid:g.Pattern;Lines=g.Lines;
             }
-            page.Controls.Add(_gLinks);
-
-            page.Controls.Add(new Label { Left = 10, Top = 250, Width = 990, Font = new Font(Font, FontStyle.Bold),
-                Text = "Категории на виде (оси, стены…): действуют на связи «По основному виду» и на основную модель" });
-            _gCats = MakeGraphicGrid(10, 272, 994, 230, "Категория", null);
-            page.Controls.Add(_gCats);
-
-            _cmbAddCat = new ComboBox { Left = 10, Top = 510, Width = 300, DropDownStyle = ComboBoxStyle.DropDownList };
-            foreach (var c in _allCats) _cmbAddCat.Items.Add(c.name);
-            var add = new Button { Text = "Добавить категорию", Left = 316, Top = 509, Width = 150, Height = 26 };
-            var del = new Button { Text = "Удалить строку", Left = 472, Top = 509, Width = 130, Height = 26 };
-            var apply = new Button { Text = "Применить к активному виду", Left = 794, Top = 506, Width = 210, Height = 32 };
-            add.Click += (o, e) => { if (_cmbAddCat.SelectedIndex >= 0) AddCatRow(_allCats[_cmbAddCat.SelectedIndex].id, _allCats[_cmbAddCat.SelectedIndex].name, new VfGraphic(), true); };
-            del.Click += (o, e) => { if (_gCats.CurrentRow != null) _gCats.Rows.Remove(_gCats.CurrentRow); };
-            apply.Click += (o, e) => RunApply(LinkRules(), CatRules());
-            page.Controls.AddRange(new Control[] { _cmbAddCat, add, del, apply });
-            page.Controls.Add(new Label { Left = 10, Top = 544, Width = 994, Height = 22, ForeColor = SystemColors.GrayText,
-                Text = "Категории внутри отдельной связи Revit API не меняет — они переопределяются на виде; связи целиком — графикой экземпляра связи." });
+            internal VfGraphic Read()=>new VfGraphic{Visible=Visible,Halftone=Halftone,Transparency=int.TryParse(Transparency,out int n)?Math.Max(0,Math.Min(100,n)):0,UseColor=UseColor,R=R,G=G,B=B,Pattern=Pattern==Solid?"":Pattern??"",Lines=Lines};
         }
-
-        void AddCatRow(long id, string name, VfGraphic g, bool use)
+        DataGrid MakeGraphicGrid(ObservableCollection<GraphicRow> rows,bool link)
         {
-            int i = _gCats.Rows.Add(use, name, "");
-            _gCats.Rows[i].Cells[1].Tag = id;
-            SetRow(_gCats.Rows[i], g, use);
-        }
-
-        List<VfLinkRule> LinkRules()
-        {
-            _gLinks.EndEdit();
-            return _gLinks.Rows.Cast<DataGridViewRow>().Where(r => B(r.Cells[0].Value)).Select(r =>
+            var g=FluentTable.Create(_window);g.CanUserSortColumns=false;g.SelectionMode=DataGridSelectionMode.Single;g.RowHeight=double.NaN;g.MinRowHeight=34;
+            void CheckCol(string label,string name,double width)
             {
-                var l = (LinkInfo)r.Cells[1].Tag;
-                return new VfLinkRule { TypeName = l.TypeName, Group = l.Group, G = ReadRow(r) };
-            }).ToList();
+                var c=FluentTable.CheckColumn(_window,name);c.Header=label;c.Width=new DataGridLength(width);g.Columns.Add(c);
+            }
+            CheckCol("✓",nameof(GraphicRow.Use),44);
+            g.Columns.Add(FluentTable.TextColumn(_window,link?"Связь":"Категория",nameof(GraphicRow.Name),2,true,150));
+            if(link)g.Columns.Add(FluentTable.TextColumn(_window,"Раздел",nameof(GraphicRow.Group),1,true,70));
+            CheckCol("Видна",nameof(GraphicRow.Visible),65);
+            CheckCol("Полутон",nameof(GraphicRow.Halftone),80);
+            g.Columns.Add(FluentTable.TextColumn(_window,"Прозр., %",nameof(GraphicRow.Transparency),1,false,84));
+            CheckCol("Заливка",nameof(GraphicRow.UseColor),75);
+            g.Columns.Add(FluentTable.TextColumn(_window,"Цвет RGB",nameof(GraphicRow.RGB),1,true,95));
+            g.Columns.Add(FluentTable.ComboColumn(_window,"Штриховка",nameof(GraphicRow.Pattern),patterns,1.6,150));
+            CheckCol("Линии",nameof(GraphicRow.Lines),62);
+            g.ItemsSource=rows;return g;
         }
-
-        List<VfCatRule> CatRules()
+        void ChooseColor(DataGrid grid)
         {
-            _gCats.EndEdit();
-            return _gCats.Rows.Cast<DataGridViewRow>().Where(r => B(r.Cells[0].Value)).Select(r => new VfCatRule
-            {
-                CategoryId = (long)r.Cells[1].Tag, CategoryName = Convert.ToString(r.Cells[1].Value), G = ReadRow(r)
-            }).ToList();
+            Commit(grid);
+            if(!(grid.SelectedItem is GraphicRow r))return;
+            using(var d=new Forms.ColorDialog{Color=Color.FromArgb(r.R,r.G,r.B),FullOpen=true})
+                if(d.ShowDialog(new WindowWrapper(Handle))==Forms.DialogResult.OK)
+                {
+                    r.R=d.Color.R;r.G=d.Color.G;r.B=d.Color.B;r.UseColor=true;grid.Items.Refresh();
+                }
         }
-
+        void RememberPattern(GraphicRow r){if(!patterns.Contains(r.Pattern))patterns.Add(r.Pattern);}
+        void Commit(DataGrid g){g.CommitEdit(DataGridEditingUnit.Cell,true);g.CommitEdit(DataGridEditingUnit.Row,true);}
+        UIElement BuildTab1()
+        {
+            var panel=new DockPanel{LastChildFill=true};
+            var actions=new WrapPanel();
+            var apply=Btn("Применить к активному виду",()=>RunApply(LinkRules(),CatRules()),true);actions.Children.Add(apply);
+            DockPanel.SetDock(actions,Dock.Bottom);panel.Children.Add(actions);
+            var content=new Grid();
+            content.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
+            content.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
+            var a=new DockPanel{LastChildFill=true};
+            var h=new StackPanel();Label(h,"Связи целиком",true);Label(h,"Отметьте строки, которые нужно применить.");
+            h.Children.Add(Btn("Цвет выбранной связи",()=>ChooseColor(_gLinks)));
+            DockPanel.SetDock(h,Dock.Top);a.Children.Add(h);
+            foreach(var l in _links){var r=new GraphicRow{Link=l,Name=l.TypeName+(l.Loaded?"":" (выгружена)"),Group=l.Group};r.Set(new VfGraphic(),false);links.Add(r);}
+            _gLinks=MakeGraphicGrid(links,true);a.Children.Add(_gLinks);content.Children.Add(a);
+            var b=new DockPanel{LastChildFill=true};
+            var head=new StackPanel();Label(head,"Категории на виде",true);Label(head,"Действуют на основную модель и связи «По основному виду».");
+            var addRow=new WrapPanel();
+            _cmbAddCat=FluentTable.Combo(_window,_allCats.Select(c=>c.name).ToList());_cmbAddCat.Width=230;addRow.Children.Add(_cmbAddCat);
+            addRow.Children.Add(Btn("Добавить",()=>{if(_cmbAddCat.SelectedIndex>=0){var c=_allCats[_cmbAddCat.SelectedIndex];AddCatRow(c.id,c.name,new VfGraphic(),true);}}));
+            addRow.Children.Add(Btn("Удалить",()=>{Commit(_gCats);if(_gCats.SelectedItem is GraphicRow r)cats.Remove(r);}));
+            addRow.Children.Add(Btn("Цвет категории",()=>ChooseColor(_gCats)));
+            head.Children.Add(addRow);DockPanel.SetDock(head,Dock.Top);b.Children.Add(head);
+            _gCats=MakeGraphicGrid(cats,false);b.Children.Add(_gCats);Grid.SetRow(b,1);content.Children.Add(b);
+            panel.Children.Add(content);return panel;
+        }
+        void AddCatRow(long id,string name,VfGraphic g,bool use)
+        {
+            var r=new GraphicRow{CategoryId=id,Name=name};r.Set(g,use);RememberPattern(r);cats.Add(r);
+        }
+        List<VfLinkRule> LinkRules(){Commit(_gLinks);return links.Where(r=>r.Use).Select(r=>new VfLinkRule{TypeName=r.Link.TypeName,Group=r.Link.Group,G=r.Read()}).ToList();}
+        List<VfCatRule> CatRules(){Commit(_gCats);return cats.Where(r=>r.Use).Select(r=>new VfCatRule{CategoryId=r.CategoryId,CategoryName=r.Name,G=r.Read()}).ToList();}
         void LoadIntoGrids(VfPreset p)
         {
-            foreach (DataGridViewRow r in _gLinks.Rows) SetRow(r, new VfGraphic(), false);
-            foreach (var lr in p.Links)
+            Commit(_gLinks);Commit(_gCats);
+            foreach(var r in links)r.Set(new VfGraphic(),false);
+            foreach(var lr in p.Links)
             {
-                var rows = _gLinks.Rows.Cast<DataGridViewRow>().Where(r => ((LinkInfo)r.Cells[1].Tag).TypeName == lr.TypeName).ToList();
-                if (rows.Count == 0) rows = _gLinks.Rows.Cast<DataGridViewRow>().Where(r => lr.Group.Length > 0 && ((LinkInfo)r.Cells[1].Tag).Group == lr.Group).ToList();
-                foreach (var r in rows) SetRow(r, new VfGraphic { Visible = lr.G.Visible, Halftone = lr.G.Halftone, Transparency = lr.G.Transparency, UseColor = lr.G.UseColor, R = lr.G.R, G = lr.G.G, B = lr.G.B, Pattern = lr.G.Pattern, Lines = lr.G.Lines }, true);
+                var rows=links.Where(r=>r.Link.TypeName==lr.TypeName).ToList();
+                if(rows.Count==0)rows=links.Where(r=>lr.Group.Length>0&&r.Link.Group==lr.Group).ToList();
+                foreach(var r in rows){r.Set(lr.G,true);RememberPattern(r);}
             }
-            _gCats.Rows.Clear();
-            foreach (var c in p.Cats) AddCatRow(c.CategoryId, c.CategoryName, c.G, true);
+            cats.Clear();foreach(var c in p.Cats)AddCatRow(c.CategoryId,c.CategoryName,c.G,true);
+            _gLinks.Items.Refresh();
         }
-
         void RunApply(List<VfLinkRule> links, List<VfCatRule> cats)
         {
             if (links.Count == 0 && cats.Count == 0) { Log("Отметьте ✓ строки связей или категорий."); return; }
@@ -232,155 +222,94 @@ namespace VKiPT.Utilities
             catch (Exception ex) { Log("ОШИБКА: " + ex.Message); }
         }
 
-        // ============================================================ вкладка 2: быстрые кнопки
 
-        void BuildTab2(Control page)
+        public sealed class PresetRow
         {
-            page.Controls.Add(new Label { Left = 10, Top = 8, Width = 994, Height = 36, ForeColor = SystemColors.GrayText,
-                Text = "10 кнопок на ленте (панель «Фильтры видов»). Настройте таблицы на первой вкладке, выберите строку и нажмите «Сохранить таблицы в кнопку». " +
-                       "Нажатие кнопки на ленте сразу применяет её настройки к активному виду. Связи запоминаются по имени, в другом проекте — по разделу." });
-            _gPresets = new DataGridView
-            {
-                Left = 10, Top = 48, Width = 994, Height = 440, AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false,
-                RowHeadersVisible = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-                MultiSelect = false, EditMode = DataGridViewEditMode.EditOnKeystrokeOrF2
-            };
-            _gPresets.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "№", ReadOnly = true, FillWeight = 4 });
-            _gPresets.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Название кнопки (двойной щелчок — изменить)", FillWeight = 26 });
-            _gPresets.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Настройки", ReadOnly = true, FillWeight = 70 });
-            _gPresets.Columns[2].DefaultCellStyle.WrapMode = DataGridViewTriState.True;
-            for (int i = 0; i < VfStore.Count; i++) _gPresets.Rows.Add(i + 1, _presets[i].Name, _presets[i].Describe());
-            _gPresets.CellEndEdit += (o, e) =>
-            {
-                if (e.ColumnIndex != 1) return;
-                string n = (Convert.ToString(_gPresets.Rows[e.RowIndex].Cells[1].Value) ?? "").Trim();
-                _presets[e.RowIndex].Name = n.Length > 0 ? n : $"Настройка {e.RowIndex + 1}";
-                SavePresets();
-            };
-            page.Controls.Add(_gPresets);
-
-            int x = 10;
-            Button Btn(string text, int w, Action a)
-            {
-                var b = new Button { Text = text, Left = x, Top = 498, Width = w, Height = 30 };
-                b.Click += (o, e) => a();
-                page.Controls.Add(b);
-                x += w + 8;
-                return b;
-            }
-            Btn("Сохранить таблицы в кнопку", 210, () =>
-            {
-                int i = Cur(); if (i < 0) return;
-                _presets[i].Links = LinkRules(); _presets[i].Cats = CatRules();
-                if (_presets[i].Empty) { Log("В таблицах нет отмеченных ✓ строк — сохранять нечего."); return; }
-                SavePresets(); Log($"Кнопка {i + 1} «{_presets[i].Name}» сохранена.");
-            });
-            Btn("Загрузить кнопку в таблицы", 210, () => { int i = Cur(); if (i >= 0) { LoadIntoGrids(_presets[i]); Log($"Кнопка {i + 1} загружена в таблицы (вкладка «Связи и категории»)."); } });
-            Btn("Применить к активному виду", 210, () => { int i = Cur(); if (i >= 0) RunApply(_presets[i].Links, _presets[i].Cats); });
-            Btn("Очистить кнопку", 140, () =>
-            {
-                int i = Cur(); if (i < 0) return;
-                _presets[i] = new VfPreset { Name = $"Настройка {i + 1}" };
-                SavePresets(); Log($"Кнопка {i + 1} очищена.");
-            });
+            public int Number{get;set;}
+            public string Name{get;set;}
+            public string Description{get;set;}
         }
-
-        int Cur() => _gPresets.CurrentRow?.Index ?? -1;
-
-        void SavePresets()
+        UIElement BuildTab2()
         {
-            VfStore.Save(_presets);
-            VfStore.RenameRibbon(_app, _presets);
-            for (int i = 0; i < VfStore.Count; i++) { _gPresets.Rows[i].Cells[1].Value = _presets[i].Name; _gPresets.Rows[i].Cells[2].Value = _presets[i].Describe(); }
+            var panel=new DockPanel{LastChildFill=true};
+            var top=new StackPanel();Label(top,"Десять быстрых кнопок",true);
+            Label(top,"Выберите строку и сохраните отмеченные настройки из первой вкладки. Связи запоминаются по имени, в другом проекте — по разделу.");
+            _presetName=Edit(top,"Название выбранной кнопки","");
+            var actions=new WrapPanel();
+            actions.Children.Add(Btn("Переименовать",()=>{int i=Cur();if(i<0)return;var n=_presetName.Text.Trim();_presets[i].Name=n.Length>0?n:$"Настройка {i+1}";SavePresets();}));
+            actions.Children.Add(Btn("Сохранить таблицы в кнопку",()=>{
+                int i=Cur();if(i<0)return;
+                var l=LinkRules();var c=CatRules();if(l.Count==0&&c.Count==0){Log("В таблицах нет отмеченных строк.");return;}
+                _presets[i].Links=l;_presets[i].Cats=c;SavePresets();Log($"Кнопка {i+1} сохранена.");
+            },true));
+            actions.Children.Add(Btn("Загрузить в таблицы",()=>{int i=Cur();if(i>=0){LoadIntoGrids(_presets[i]);Log($"Кнопка {i+1} загружена.");}}));
+            actions.Children.Add(Btn("Применить к виду",()=>{int i=Cur();if(i>=0)RunApply(_presets[i].Links,_presets[i].Cats);}));
+            actions.Children.Add(Btn("Очистить",()=>{int i=Cur();if(i<0)return;_presets[i]=new VfPreset{Name=$"Настройка {i+1}"};SavePresets();Log($"Кнопка {i+1} очищена.");}));
+            top.Children.Add(actions);DockPanel.SetDock(top,Dock.Top);panel.Children.Add(top);
+            _gPresets=FluentTable.Create(_window);_gPresets.IsReadOnly=true;_gPresets.CanUserSortColumns=false;_gPresets.SelectionMode=DataGridSelectionMode.Single;_gPresets.RowHeight=double.NaN;_gPresets.MinRowHeight=34;
+            _gPresets.Columns.Add(FluentTable.TextColumn(_window,"№",nameof(PresetRow.Number),0.3,true,45));
+            _gPresets.Columns.Add(FluentTable.TextColumn(_window,"Название",nameof(PresetRow.Name),1,true,130));
+            var desc=FluentTable.TextColumn(_window,"Настройки",nameof(PresetRow.Description),3,true,200);
+            var style=new Style(typeof(TextBlock),desc.ElementStyle);style.Setters.Add(new Setter(TextBlock.TextWrappingProperty,TextWrapping.Wrap));style.Setters.Add(new Setter(TextBlock.TextTrimmingProperty,TextTrimming.None));desc.ElementStyle=style;_gPresets.Columns.Add(desc);
+            _gPresets.SelectionChanged+=(o,e)=>{int i=Cur();_presetName.Text=i<0?"":_presets[i].Name;};
+            RefreshPresets(0);panel.Children.Add(_gPresets);return panel;
         }
+        int Cur()=>_gPresets.SelectedItem is PresetRow r?r.Number-1:-1;
+        void RefreshPresets(int selected){_gPresets.ItemsSource=_presets.Select((p,i)=>new PresetRow{Number=i+1,Name=p.Name,Description=p.Describe()}).ToList();_gPresets.SelectedIndex=selected;}
+        void SavePresets(){int i=Cur();VfStore.Save(_presets);VfStore.RenameRibbon(_app,_presets);RefreshPresets(i);}
 
-        // ============================================================ вкладка 3: создание фильтра
-
-        void BuildTab3(Control page)
+        UIElement BuildTab3()
         {
-            var g1 = Grp(page, "Что фильтруем", 8, 8, 600, 300);
-            _rbByCat = new RadioButton { Text = "По категории, семейству и типоразмеру", Left = 10, Top = 22, Width = 290, Checked = true };
-            _rbByWs = new RadioButton { Text = "По рабочему набору", Left = 310, Top = 22, Width = 280 };
-            g1.Controls.AddRange(new Control[] { _rbByCat, _rbByWs });
-            L(g1, "Категория:", 10, 54, 100); _cmbCat = Cmb(g1, 112, 50, 478);
-            foreach (var c in FilterGraphicsService.UsedCategories(_doc)) _cmbCat.Items.Add(c);
-            L(g1, "Семейство:", 10, 84, 100); _cmbFam = Cmb(g1, 112, 80, 478);
-            L(g1, "Типоразмер:", 10, 114, 100); _cmbType = Cmb(g1, 112, 110, 478);
-            _cbParam = new CheckBox { Text = "и параметр:", Left = 10, Top = 144, Width = 100 };
-            _cmbParam = Cmb(g1, 112, 140, 220); _cmbOp = Cmb(g1, 338, 140, 100); _cmbVal = new ComboBox { Left = 444, Top = 140, Width = 146, DropDownStyle = ComboBoxStyle.DropDown };
-            _cmbOp.Items.AddRange(HlAction.OpNames); _cmbOp.SelectedIndex = 0;
-            g1.Controls.AddRange(new Control[] { _cbParam, _cmbVal });
-            L(g1, "Рабочий набор:", 10, 182, 100); _cmbWs = Cmb(g1, 112, 178, 478);
-            if (_doc.IsWorkshared)
-                foreach (var w in new DB.FilteredWorksetCollector(_doc).OfKind(DB.WorksetKind.UserWorkset).OrderBy(w => w.Name, NaturalComparer.Instance)) _cmbWs.Items.Add(new WsItem { W = w });
-            L(g1, "Категории:", 10, 212, 100);
-            _lbWsCats = new CheckedListBox { Left = 112, Top = 210, Width = 478, Height = 80, CheckOnClick = true, IntegralHeight = false };
-            g1.Controls.Add(_lbWsCats);
-            _cmbCat.SelectedIndexChanged += (o, e) => LoadFamilies();
-            _cmbFam.SelectedIndexChanged += (o, e) => LoadTypes();
-            _cmbParam.SelectedIndexChanged += (o, e) => LoadValues();
-            _rbByCat.CheckedChanged += (o, e) => UpdateMode();
-            if (_cmbCat.Items.Count > 0) _cmbCat.SelectedIndex = 0;
-
-            var g2 = Grp(page, "Графика фильтра", 616, 8, 392, 170);
-            L(g2, "Цвет:", 10, 26, 80);
-            _btnColor = new Button { Left = 92, Top = 21, Width = 110, Height = 26, FlatStyle = FlatStyle.Flat };
-            _btnColor.Click += (o, e) =>
-            {
-                using (var d = new ColorDialog { Color = Color.FromArgb(_fr, _fg, _fb), FullOpen = true })
-                    if (d.ShowDialog(this) == DialogResult.OK) { _fr = d.Color.R; _fg = d.Color.G; _fb = d.Color.B; PaintFilterColor(); }
-            };
-            g2.Controls.Add(_btnColor); PaintFilterColor();
-            L(g2, "Штриховка:", 10, 58, 80); _cmbPat = Cmb(g2, 92, 54, 290);
-            _cmbPat.Items.Add(Solid); foreach (var p in _patterns.Where(p => !p.Solid)) _cmbPat.Items.Add(p.Name); _cmbPat.SelectedIndex = 0;
-            L(g2, "Прозрачность, %:", 10, 90, 110);
-            _nTransp = new NumericUpDown { Left = 122, Top = 86, Width = 70, Minimum = 0, Maximum = 100, Increment = 10 };
-            _cbHalf = new CheckBox { Text = "Полутон", Left = 210, Top = 88, Width = 90 };
-            _cbLines = new CheckBox { Text = "Линии цветом", Left = 10, Top = 118, Width = 140 };
-            _cbHide = new CheckBox { Text = "Скрыть эти элементы", Left = 160, Top = 118, Width = 200 };
-            g2.Controls.AddRange(new Control[] { _nTransp, _cbHalf, _cbLines, _cbHide });
-
-            var g3 = Grp(page, "Фильтр и вид", 616, 182, 392, 236);
-            L(g3, "Маска имени:", 10, 26, 90);
-            _tbMask = new TextBox { Left = 102, Top = 22, Width = 280, Text = "{cat}_{family}_{type}" };
-            g3.Controls.Add(_tbMask);
-            g3.Controls.Add(new Label { Left = 10, Top = 46, Width = 372, ForeColor = SystemColors.GrayText, Text = "Токены: {cat} {family} {type} {param} {value} {workset}" });
-            _cbOnly = new CheckBox { Text = "Оставить на виде только отфильтрованные", Left = 10, Top = 70, Width = 372 };
-            _cbViewParams = new CheckBox { Text = "Заполнить у вида:", Left = 10, Top = 98, Width = 372, Checked = true };
-            _tbGroupParam = new TextBox { Left = 10, Top = 124, Width = 160, Text = "SMNX_Группа вида" };
-            _cmbGroupVal = new ComboBox { Left = 176, Top = 124, Width = 206, DropDownStyle = ComboBoxStyle.DropDown };
-            _tbSetParam = new TextBox { Left = 10, Top = 154, Width = 160, Text = "SMNX_Комплект" };
-            _cmbSetVal = new ComboBox { Left = 176, Top = 154, Width = 206, DropDownStyle = ComboBoxStyle.DropDown };
-            g3.Controls.AddRange(new Control[] { _cbOnly, _cbViewParams, _tbGroupParam, _cmbGroupVal, _tbSetParam, _cmbSetVal });
-            FillViewParamValues();
-            _rbActive = new RadioButton { Text = "Активный вид", Left = 10, Top = 192, Width = 120, Checked = true };
-            _rbViews = new RadioButton { Text = "Виды:", Left = 132, Top = 192, Width = 64 };
-            _btnViews = new Button { Left = 198, Top = 188, Width = 184, Height = 26, Text = "Выбрать…", TextAlign = ContentAlignment.MiddleLeft };
-            _btnViews.Click += (o, e) =>
-            {
-                if (ViewPicker.Show(this, Font, _views, _viewSel, "Виды для фильтра")) _rbViews.Checked = _viewSel.Count > 0;
-                _btnViews.Text = _viewSel.Count == 0 ? "Выбрать…" : $"Выбрано: {_viewSel.Count}";
-            };
-            g3.Controls.AddRange(new Control[] { _rbActive, _rbViews, _btnViews });
-
-            var create = new Button { Text = "Создать фильтр и применить", Left = 798, Top = 430, Width = 210, Height = 34 };
-            create.Click += (o, e) => CreateFilter();
-            page.Controls.Add(create);
-            UpdateMode();
+            var root=new StackPanel();
+            var left=new StackPanel();Label(left,"Что фильтруем",true);
+            _mode=new FluentChoice(_window,new[]{"По категории","По рабочему набору"},0);left.Children.Add(_mode);
+            _cmbCat=Combo(left,"Категория",FilterGraphicsService.UsedCategories(_doc).Cast<object>());
+            _cmbFam=Combo(left,"Семейство");_cmbType=Combo(left,"Типоразмер");
+            _cbParam=Check(left,"Дополнительное условие по параметру");
+            _cmbParam=Combo(left,"Параметр");_cmbOp=Combo(left,"Условие",HlAction.OpNames.Cast<object>());_cmbOp.SelectedIndex=0;
+            _cmbVal=Combo(left,"Значение",null,true);
+            _cmbWs=Combo(left,"Рабочий набор");
+            if(_doc.IsWorkshared)foreach(var w in new DB.FilteredWorksetCollector(_doc).OfKind(DB.WorksetKind.UserWorkset).OrderBy(w=>w.Name,NaturalComparer.Instance))_cmbWs.Items.Add(new WsItem{W=w});
+            Label(left,"Категории рабочего набора");_lbWsCats=new FluentCheckList(_window){MaxHeight=180,MinHeight=90};left.Children.Add(_lbWsCats);
+            _cmbCat.SelectionChanged+=(o,e)=>LoadFamilies();_cmbFam.SelectionChanged+=(o,e)=>LoadTypes();_cmbParam.SelectionChanged+=(o,e)=>LoadValues();
+            _mode.Changed+=i=>UpdateMode();if(_cmbCat.Items.Count>0)_cmbCat.SelectedIndex=0;
+            var right=new StackPanel();Label(right,"Графика фильтра",true);
+            _btnColor=Btn("Цвет",()=>{
+                using(var d=new Forms.ColorDialog{Color=Color.FromArgb(_fr,_fg,_fb),FullOpen=true})
+                    if(d.ShowDialog(new WindowWrapper(Handle))==Forms.DialogResult.OK){_fr=d.Color.R;_fg=d.Color.G;_fb=d.Color.B;PaintFilterColor();}
+            });right.Children.Add(_btnColor);PaintFilterColor();
+            _cmbPat=Combo(right,"Штриховка",patterns.Cast<object>());_cmbPat.SelectedIndex=0;
+            var percent=_window.Text("Прозрачность: 0%",13);right.Children.Add(percent);
+            _nTransp=new Slider{Minimum=0,Maximum=100,TickFrequency=1,IsSnapToTickEnabled=true,SmallChange=1,LargeChange=10,Margin=new Thickness(4)};
+            _nTransp.ValueChanged+=(o,e)=>percent.Text="Прозрачность: "+(int)_nTransp.Value+"%";right.Children.Add(_nTransp);
+            _cbHalf=Check(right,"Полутон");_cbLines=Check(right,"Линии цветом");_cbHide=Check(right,"Скрыть эти элементы");
+            Label(right,"Фильтр и вид",true);_tbMask=Edit(right,"Маска имени","{cat}_{family}_{type}");
+            Label(right,"Токены: {cat} {family} {type} {param} {value} {workset}");
+            _cbOnly=Check(right,"Оставить только отфильтрованные");_cbViewParams=Check(right,"Заполнить параметры вида",true);
+            _tbGroupParam=Edit(right,"Параметр группы","SMNX_Группа вида");_cmbGroupVal=Combo(right,"Значение группы",null,true);
+            _tbSetParam=Edit(right,"Параметр комплекта","SMNX_Комплект");_cmbSetVal=Combo(right,"Значение комплекта",null,true);
+            FillViewParamValues();_target=new FluentChoice(_window,new[]{"Активный вид","Выбранные виды"},0);right.Children.Add(_target);
+            _btnViews=Btn("Выбрать виды…",()=>{
+                if(ViewPicker.Show(Handle,_views,_viewSel,"Виды для фильтра"))_target.Select(_viewSel.Count>0?1:0);
+                _btnViews.Content=_viewSel.Count==0?"Выбрать виды…":"Выбрано: "+_viewSel.Count;
+            });right.Children.Add(_btnViews);right.Children.Add(Btn("Создать фильтр и применить",CreateFilter,true));
+            var grid=new Grid();grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition());
+            grid.Children.Add(_window.Panel(left));var b=_window.Panel(right);Grid.SetColumn(b,1);grid.Children.Add(b);
+            root.Children.Add(grid);UpdateMode();return _window.Scroll(root);
         }
 
         class WsItem { public DB.Workset W; public override string ToString() => W.Name; }
 
         void UpdateMode()
         {
-            bool cat = _rbByCat.Checked;
-            _cmbCat.Enabled = _cmbFam.Enabled = _cmbType.Enabled = _cbParam.Enabled = _cmbParam.Enabled = _cmbOp.Enabled = _cmbVal.Enabled = cat;
-            _cmbWs.Enabled = _lbWsCats.Enabled = !cat;
-            if (!cat && _lbWsCats.Items.Count == 0)
+            bool cat = (_mode.SelectedIndex==0);
+            _cmbCat.IsEnabled = _cmbFam.IsEnabled = _cmbType.IsEnabled = _cbParam.IsEnabled = _cmbParam.IsEnabled = _cmbOp.IsEnabled = _cmbVal.IsEnabled = cat;
+            _cmbWs.IsEnabled = _lbWsCats.IsEnabled = !cat;
+            if (!cat && _lbWsCats.Count == 0)
             {
-                Cursor = Cursors.WaitCursor;
-                foreach (var c in VfFilterService.WorksetCategories(_doc)) _lbWsCats.Items.Add(c, true);
-                Cursor = Cursors.Default;
+                _window.Cursor = Cursors.Wait;
+                foreach (var c in VfFilterService.WorksetCategories(_doc)) _lbWsCats.Add(c,c.ToString(),true);
+                _window.Cursor = null;
                 if (_cmbWs.Items.Count > 0 && _cmbWs.SelectedIndex < 0) _cmbWs.SelectedIndex = 0;
             }
         }
@@ -389,14 +318,14 @@ namespace VKiPT.Utilities
         {
             _cmbFam.Items.Clear(); _cmbType.Items.Clear(); _cmbParam.Items.Clear(); _cmbVal.Items.Clear();
             if (!(_cmbCat.SelectedItem is HlCategory c)) return;
-            Cursor = Cursors.WaitCursor;
+            _window.Cursor = Cursors.Wait;
             _famTypes = VfFilterService.FamiliesAndTypes(_doc, c.Id);
             _cmbFam.Items.Add("<любое>");
             foreach (var f in _famTypes.Keys) _cmbFam.Items.Add(f);
             _cmbFam.SelectedIndex = 0;
             foreach (var p in FilterGraphicsService.FilterableParams(_doc, c.Id)) _cmbParam.Items.Add(p);
             if (_cmbParam.Items.Count > 0) _cmbParam.SelectedIndex = 0;
-            Cursor = Cursors.Default;
+            _window.Cursor = null;
         }
 
         void LoadTypes()
@@ -435,23 +364,23 @@ namespace VKiPT.Utilities
 
         void PaintFilterColor()
         {
-            _btnColor.BackColor = Color.FromArgb(_fr, _fg, _fb);
-            _btnColor.ForeColor = (_fr * 299 + _fg * 587 + _fb * 114) / 1000 > 140 ? Color.Black : Color.White;
-            _btnColor.Text = $"{_fr},{_fg},{_fb}";
+            _btnColor.Background = StripFluentStyle.BrushOf(Color.FromArgb(_fr, _fg, _fb));
+            _btnColor.Foreground = (_fr * 299 + _fg * 587 + _fb * 114) / 1000 > 140 ? Brushes.Black : Brushes.White;
+            _btnColor.Content = $"{_fr},{_fg},{_fb}";
         }
 
         void CreateFilter()
         {
             var sp = new VfFilterSpec
             {
-                ByWorkset = _rbByWs.Checked, Mask = _tbMask.Text.Trim(), OnlyFiltered = _cbOnly.Checked,
+                ByWorkset = (_mode.SelectedIndex==1), Mask = _tbMask.Text.Trim(), OnlyFiltered = (_cbOnly.IsChecked==true),
                 G = new VfGraphic
                 {
-                    Visible = !_cbHide.Checked, UseColor = true, R = _fr, G = _fg, B = _fb, Halftone = _cbHalf.Checked,
-                    Transparency = (int)_nTransp.Value, Lines = _cbLines.Checked,
+                    Visible = !(_cbHide.IsChecked==true), UseColor = true, R = _fr, G = _fg, B = _fb, Halftone = (_cbHalf.IsChecked==true),
+                    Transparency = (int)_nTransp.Value, Lines = (_cbLines.IsChecked==true),
                     Pattern = (string)_cmbPat.SelectedItem == Solid ? "" : (string)_cmbPat.SelectedItem ?? ""
                 },
-                FillViewParams = _cbViewParams.Checked, GroupParam = _tbGroupParam.Text.Trim(), GroupValue = _cmbGroupVal.Text.Trim(),
+                FillViewParams = (_cbViewParams.IsChecked==true), GroupParam = _tbGroupParam.Text.Trim(), GroupValue = _cmbGroupVal.Text.Trim(),
                 SetParam = _tbSetParam.Text.Trim(), SetValue = _cmbSetVal.Text.Trim()
             };
             if (sp.ByWorkset)
@@ -467,36 +396,19 @@ namespace VKiPT.Utilities
                 sp.CategoryId = c.Id.Value; sp.CategoryName = c.Name;
                 sp.Family = _cmbFam.SelectedIndex > 0 ? (string)_cmbFam.SelectedItem : "";
                 sp.Type = _cmbType.SelectedIndex > 0 ? (string)_cmbType.SelectedItem : "";
-                if (_cbParam.Checked && _cmbParam.SelectedItem is HlParam p)
+                if ((_cbParam.IsChecked==true) && _cmbParam.SelectedItem is HlParam p)
                     sp.ParamRule = new HlAction
                     {
                         Cond = HlCond.Param, CategoryId = c.Id.Value, CategoryName = c.Name, ParamId = p.Id.Value, ParamName = p.Name,
                         Op = (HlOp)Math.Max(0, _cmbOp.SelectedIndex), Value = _cmbVal.Text.Trim()
                     };
             }
-            var views = _rbViews.Checked && _viewSel.Count > 0 ? _views.Where(v => _viewSel.Contains(v.Id.Value)).ToList() : new List<DB.View> { _doc.ActiveView };
+            var views = (_target.SelectedIndex==1) && _viewSel.Count > 0 ? _views.Where(v => _viewSel.Contains(v.Id.Value)).ToList() : new List<DB.View> { _doc.ActiveView };
             try { foreach (var l in VfFilterService.Create(_doc, views, sp)) Log(l); }
             catch (Exception ex) { Log("ОШИБКА: " + ex.Message); }
         }
 
-        // ============================================================ helpers
 
-        void Log(string t) => _tbLog.AppendText($"[{DateTime.Now:HH:mm:ss}] {t}\r\n");
-
-        static GroupBox Grp(Control p, string text, int x, int y, int w, int h)
-        {
-            var g = new GroupBox { Text = text, Left = x, Top = y, Width = w, Height = h };
-            p.Controls.Add(g);
-            return g;
-        }
-
-        static void L(Control p, string t, int x, int y, int w) => p.Controls.Add(new Label { Text = t, Left = x, Top = y, Width = w, AutoEllipsis = true });
-
-        static ComboBox Cmb(Control p, int x, int y, int w)
-        {
-            var c = new ComboBox { Left = x, Top = y, Width = w, DropDownStyle = ComboBoxStyle.DropDownList };
-            p.Controls.Add(c);
-            return c;
-        }
+        void Log(string text){_tbLog.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}\r\n");_tbLog.ScrollToEnd();}
     }
 }

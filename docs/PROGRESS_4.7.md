@@ -39,3 +39,9 @@ Modeless owned WPF task editor; preserve TaskItem clone, TaskStore, reminders, d
 
 ## 4.7.2 checkpoint 5: task list and removal of legacy docking
 Owner clarified that Command Strip cards are primary and no dockable pane is permitted. The live loader already excludes historical pane helpers from compilation; retain the historical standalone fixtures only. Replace TkMainForm with an owned modeless WPF FluentDialog, invoked only by explicit "All tasks" action; remove AppBar registration, edge snapping, docking timer and position menu from the task list. Legacy dock settings remain serialized for compatibility but are not applied. Preserve list filters, search, sorted priorities and dates, completion, editing, model links, settings, refresh, background reads and physical floating bounds; block actions on stale source/project rows. Completion and navigation now use explicit selected-row buttons. Existing card strip, Revit bridge and Bootstrap unchanged. Theme snapshot at open, visual DPI and host acceptance pending. Source-linked filter smoke tests added; compile/CI pending. No channel promotion.
+
+## 4.7.2 checkpoint 5 CI
+47754126636: all four target builds/packages and UI audit passed; no live Revit acceptance.
+
+## 4.7.2 checkpoint 6: view filters
+Replaced VfForm fixed WinForms geometry with owned modal WPF FluentDialog, three navigation views, editable link/category tables, explicit RGB selection, ten preset operations, responsive two-column filter creation, typed workset category checklist, value entry, view picker and scrollable logs. Existing VfService, VfFilterService, VfStore and command transactions unchanged. Native OS color picker and editable WPF combo retained. Renaming and colors now use explicit buttons. Existing selection/name/group matching, settings format and transparency range retained. No DockablePane or Bootstrap changes. CI pending; visual acceptance including long names and small window sizes remains required.
