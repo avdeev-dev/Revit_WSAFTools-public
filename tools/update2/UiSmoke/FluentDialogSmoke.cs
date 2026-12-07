@@ -41,6 +41,15 @@ static class FluentDialogSmoke
         Check(!TaskEditorInput.ParseDate("31.02.2026").HasValue,"task invalid date");
         Check(TaskEditorInput.ParseTime("9")=="09:00"&&TaskEditorInput.ParseTime("9.30")=="09:30","task free time input");
         Check(TaskEditorInput.ParseTime("")==""&&TaskEditorInput.ParseTime("25:00")==null&&TaskEditorInput.ParseTime("-01:00")==null,"task empty and invalid time");
+        var mine=new TaskItem{Title="Проверить ВК",Assignee="A",Priority=2};
+        var other=new TaskItem{Title="Другая",Assignee="B"};
+        var done=new TaskItem{Title="Готово",Assignee="A",Done=true};
+        var authored=new TaskItem{Title="Автор",Author="A"};
+        var tasks=new[]{mine,other,done,authored};
+        Check(TaskListQuery.Filter(tasks,true,"a",0,"",DateTime.Today).SequenceEqual(new[]{mine,authored}),"task list my open and priority");
+        Check(TaskListQuery.Filter(tasks,true,"a",4,"вк",DateTime.Today).Single()==mine,"task list case insensitive search");
+        Check(TaskListQuery.Filter(tasks,true,"a",5,"",DateTime.Today).Single()==done,"task list completed filter");
+        Check(TaskListQuery.Filter(tasks,false,"a",0,"",DateTime.Today).Count()==3,"task list personal scope");
         foreach(bool dark in new[]{false,true})
         {
             var p=FluentPaletteFactory.Make(dark);

@@ -113,6 +113,8 @@ namespace VKiPT.Utilities
             try { _firstTimer.Stop(); _firstTimer.Dispose(); } catch { }
             foreach(var editor in _editors.ToList())try{editor.Close();}catch{}
             _editors.Clear();
+            try { _main?.Close(); } catch { }
+            _main=null;
             foreach (var f in _forms.ToList()) try { f.Close(); } catch { }
             try { Bridge.Dispose(); } catch (Exception ex) { CrashLog.Write(ex, "задачи: освобождение ExternalEvent"); }
             try { _ui.Dispose(); } catch { }
@@ -194,11 +196,11 @@ namespace VKiPT.Utilities
             f.FormClosed += (s, e) => _forms.Remove(f);
         }
 
-        // ------------------------------------------------------------ закрепляемая панель «Задачи ВКиПТ»
+        // ------------------------------------------------------------ мультилента и отдельный список задач
 
         public List<string> KnownUsers = new List<string>();
 
-        /// <summary>Показать задачи: закрепляемую панель (из любого места — через внешнее событие Revit), иначе — отдельное окно.</summary>
+        /// <summary>Показать карточки задач на мультиленте через внешнее событие Revit.</summary>
         public void ShowMain()
         {
             if (_disposed) return;
@@ -212,28 +214,23 @@ namespace VKiPT.Utilities
             }, out var reason)) Post(() => MessageBox.Show(Owner, reason, "Задачи ВКиПТ", MessageBoxButtons.OK, MessageBoxIcon.Information));
         }
 
-        /// <summary>Единый закрепляемый список; не переключаться молча на старую форму.</summary>
+        /// <summary>Основной интерфейс задач — Command Strip.</summary>
         public void ShowFromCommand(UIApplication app)
         {
             if (_disposed) return;
             CommandStripSession.Show(app,true);
         }
 
-        /// <summary>Отдельное окно со списком (если панель недоступна).</summary>
+        /// <summary>Обычное отдельное окно «Все задачи» по явному действию пользователя.</summary>
         public void ShowFloating()
         {
             if (_main == null || _main.IsDisposed)
             {
-                _main = new TkMainForm(this);
-                Register(_main);
-                _main.Show(Owner);
+                var view=new TkMainForm(this);
+                _main=view;view.Closed+=()=>{if(ReferenceEquals(_main,view))_main=null;};
+                try{view.Show();}catch{_main=null;try{view.Close();}catch{}throw;}
             }
-            else
-            {
-                if (!_main.Visible) _main.Show(Owner);
-                if (_main.WindowState == FormWindowState.Minimized) _main.WindowState = FormWindowState.Normal;
-            }
-            _main.Activate();
+            else _main.Activate();
         }
 
         /// <summary>Новая задача — сразу окно задачи (без открытия списка).</summary>
