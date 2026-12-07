@@ -85,31 +85,10 @@ namespace VKiPT.Utilities.Loader
             RibbonPanel testNet = app.CreateRibbonPanel(TabName, "Сети — тест");
             testNet.AddItem(Button("VKiPT_NetworkAnalysis", "Анализ\nсетей", asm, typeof(NetworkAnalysisCommand), "network",
                 "Граф физических соединений труб, фитингов и арматуры. Открытые концы и группы. Без изменения модели."));
-            var paSplit = new SplitButtonData("VKiPT_PipeAlignSplit", "Выровнять по связи");
-            IconOf["VKiPT_PipeAlignSplit"] = "align";
             testNet.AddItem(Button("VKiPT_Risers", "Нумерация стояков", asm, typeof(RiserNumberingCommand), "risers",
                     "Нумерация стояков по системам: весь стояк по высоте, ответвления (к1-2.1, к1-2.2), " + "подъёмы/опуски, перезапись или дополнение текущей нумерации."));
-            net.AddStackedItems(
-                paSplit,
-                Button("VKiPT_CopyInsert", "Копировать с врезкой", asm, typeof(CopyInsertCommand), "copyinsert",
-                    "Копирование узла (тройник с заглушкой, арматура…) с врезкой в трубу по свободным соосным коннекторам: " + "в указанные места или по стояку на уровнях; тип системы и параметры — как у трубы."));
-            foreach (var it in net.GetItems())
-                if (it is SplitButton paSb && it.Name == "VKiPT_PipeAlignSplit")
-                {
-                    paSb.IsSynchronizedWithCurrentItem = false;
-                    paSb.AddPushButton(Button("VKiPT_PipeAlignQuick", "Выровнять выделенные", asm, typeof(PipeAlignQuickCommand), "align",
-                        "Выделите трубы или стояки и нажмите — выравнивание по связи сразу, по настройкам окна «Выровнять по связи» " +
-                        "(связь, зона поиска, допуски, что выравнивать). Окно не открывается."));
-                    paSb.AddPushButton(Button("VKiPT_PipeAlign", "Выровнять по связи…", asm, typeof(PipeAlignCommand), "alignlink",
-                    "Поиск стояков и труб, не совпадающих с трубами связанной части здания (по оси, по высоте, по торцам, " + "по имени системы), и их выравнивание."));
-                    paSb.AddPushButton(Button("VKiPT_PipeSpacing", "Выставить зазор у труб", asm, typeof(PipeSpacingCommand), "pipegap",
-                        "Равное межосевое расстояние параллельных труб от крайней левой; горизонтальные на экране — от верхней."));
-                    PipeGapPreview.Button=paSb.AddPushButton(Button("VKiPT_PipeGapPreview", "Отображение зазора", asm, typeof(PipeGapPreviewCommand), "gappreview",
-                        "Экспериментальный временный размер при перемещении предварительно выделенной трубы на плане."));
-                    paSb.AddPushButton(Button("VKiPT_PipeGapPreviewSettings", "Настройки отображения зазора…", asm, typeof(PipeGapPreviewSettingsCommand), "settings",
-                        "Максимальное межосевое расстояние поиска ближайшей параллельной трубы."));
-                    PipeGapPreview.Init();
-                }
+            net.AddItem(Button("VKiPT_CopyInsert", "Копировать с врезкой", asm, typeof(CopyInsertCommand), "copyinsert",
+                "Копирование узла (тройник с заглушкой, арматура…) с врезкой в трубу по свободным соосным коннекторам: " + "в указанные места или по стояку на уровнях; тип системы и параметры — как у трубы."));
             var netSet = new PulldownButtonData("VKiPT_NetSettings", "Настройки")
             {
                 ToolTip = "Настройки автоизоляции (правила: тип трубы, диаметр, система) и мультипостроения.",
@@ -178,6 +157,23 @@ namespace VKiPT.Utilities.Loader
             va.AddItem(Button("VKiPT_AlignRotation", "Выровнять\nповорот", asm, typeof(AlignRotationCommand), "alignrot",
                 "Щелчок — элемент (Ctrl+щелчок — добавить ещё), следующий щелчок — ось: элементы повернутся в плане параллельно оси, без смещения. " +
                 "Трубы, оборудование, сантехприборы, обобщённые модели, соединительные детали и арматура трубопроводов."));
+            // Pipe alignment and spacing tools are standalone small buttons in this panel.
+            // QatSettingsCommand enumerates direct panel buttons, so every command can be
+            // independently added to the Revit Quick Access Toolbar.
+            va.AddStackedItems(
+                Button("VKiPT_PipeAlignQuick", "Выровнять выделенные", asm, typeof(PipeAlignQuickCommand), "align",
+                    "Выделите трубы или стояки и нажмите — выравнивание по связи сразу, по сохранённым настройкам."),
+                Button("VKiPT_PipeAlign", "Выровнять по связи…", asm, typeof(PipeAlignCommand), "alignlink",
+                    "Поиск и выравнивание труб и стояков относительно выбранной связанной модели."),
+                Button("VKiPT_PipeSpacing", "Выставить зазор у труб", asm, typeof(PipeSpacingCommand), "pipegap",
+                    "Равное межосевое расстояние труб в проекции активного плана; уклон труб сохраняется."));
+            var gapTools = va.AddStackedItems(
+                Button("VKiPT_PipeGapPreview", "Отображение зазора", asm, typeof(PipeGapPreviewCommand), "gappreview",
+                    "Временное измерение межосевого расстояния в проекции активного плана при перетаскивании предварительно выделенной трубы."),
+                Button("VKiPT_PipeGapPreviewSettings", "Настройки отображения зазора…", asm, typeof(PipeGapPreviewSettingsCommand), "settings",
+                    "Максимальное межосевое расстояние поиска ближайшей трубы."));
+            PipeGapPreview.Button = gapTools[0] as PushButton;
+            PipeGapPreview.Init();
 
             // ===== Расстановка отверстий
             RibbonPanel op = app.CreateRibbonPanel(TabName, "Расстановка отверстий");
@@ -365,10 +361,10 @@ namespace VKiPT.Utilities.Loader
             ["Вид"] = "Работа с видом: разрезы (построить по двум точкам и вернуть в точку щелчка).",
             ["Связанные файлы"] = "Настройки связанных файлов.",
             ["Сети — тест"] = "Экспериментальные инструменты: анализ сетей, нумерация стояков, автоизоляция и мультипостроение.",
-            ["Сети"] = "Работа с сетями: нумерация стояков, выравнивание по связям, копирование узлов с врезкой, изоляция труб, заполнение параметров, «Наследовать отметку».",
+            ["Сети"] = "Работа с трубопроводными сетями: копирование узлов с врезкой, изоляция труб, заполнение параметров, наследование отметки и копирование со смещением.",
             ["Экспорт вида"] = "Выгрузка активного вида (или выделенных в диспетчере проекта видов) в PDF и DWG без размещения на листе; " +
                               "перед выгрузкой — окно выбора папки назначения.",
-            ["Выравнивание"] = "Поворот плана по оси или ортогонально внутреннему началу; рамка 3D-вида по длинной стороне элемента; поворот элементов параллельно оси без смещения.",
+            ["Выравнивание"] = "Выравнивание труб по связям и межосевому расстоянию в плане; поворот плана и рамки 3D-вида; поворот элементов параллельно оси без смещения.",
             ["Расстановка отверстий"] = "Боксы отверстий в местах пересечения сетей с конструкциями связей КР и АР: зазоры (в т.ч. по ЗнП), ориентация по конструкции, объединение, шахты.",
             ["Оформление"] = "Оформление планов: марки и размеры на виде, условные обозначения систем, выравнивание марок, размещение видов на листах и переименование.",
             ["Найти выбранное"] = "Приблизить активный вид к выделенным элементам (и элементам связей), не открывая другие виды.",

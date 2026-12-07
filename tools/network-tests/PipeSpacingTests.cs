@@ -17,6 +17,17 @@ internal static class PipeSpacingTests
         rejected=false;try{G.Plan(new[]{a,b},double.NaN,out _);}catch(ArgumentException){rejected=true;}check(rejected,"invalid spacing");
         var moving=b.Shift(new G.Point(8,0));
         check(G.Nearest(moving,new[]{a,c,S(5,9,200,9,300),S(6,0,50,100,50)},new G.Point(8,50),25,out var m)&&m.Id==a.Id&&m.Distance==2&&m.A.X==8&&m.B.X==10,"nearest overlapping parallel");
+        var drifting=S(20,0,10,1000,10.0005);
+        check(G.Nearest(S(19,0,0,1000,0),new[]{drifting},new G.Point(900,0),20,out var local)&&
+              Math.Abs(local.Distance-10.00045)<1e-7&&Math.Abs(local.B.Y-10.00045)<1e-7,
+              "nearest distance measured at cursor station, not segment midpoint");
+        var reversedDrift=S(21,1000,10.0005,0,10);
+        check(G.Nearest(S(19,0,0,1000,0),new[]{reversedDrift},new G.Point(900,0),20,out var reversed)&&
+              Math.Abs(reversed.Distance-10.00045)<1e-7&&Math.Abs(reversed.B.X-900)<1e-7,
+              "nearest cursor station supports reversed pipe axis");
+        var slopedPlan=G.Plan(new[]{S(22,0,0,100,50),S(23,10,20,110,70)},25,out var slopedNormal);
+        check(slopedPlan.Count==2&&Math.Abs(slopedPlan[1].Target-slopedPlan[0].Target-25)<1e-8,
+              "parallel sloped pipe projections keep plan spacing");
         check(!G.Nearest(moving,new[]{a,c},new G.Point(8,50),1,out _),"range limit");
         check(G.DistanceToSegment(new G.Point(3,50),b,out var f)==3&&f==0.5,"cursor hit");
         var plan=new VKiPT.Utilities.PipeSpacingMovePlan(0.01);

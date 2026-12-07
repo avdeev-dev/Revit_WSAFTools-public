@@ -14,6 +14,11 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 tools/update2/ui-audit.py
+      - run: python3 tools/update2/pipe-spacing-audit.py
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet run --project tools/network-tests/NetworkTests.csproj -c Release
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: UI-source-inventory

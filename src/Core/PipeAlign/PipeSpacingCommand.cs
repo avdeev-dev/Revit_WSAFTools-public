@@ -239,7 +239,7 @@ namespace VKiPT.Utilities
             var groups=d.Check("",true);groups.Content=d.Text("Перемещать экземпляры групп целиком");body.Children.Add(groups);
             var whole=d.Check("",false);whole.Content=d.Text("Вместе с соосным участком и его деталями");body.Children.Add(whole);
             connected.Checked+=(s,e)=>whole.IsEnabled=true;connected.Unchecked+=(s,e)=>whole.IsEnabled=false;
-            body.Children.Add(d.Text("Крайняя левая (для горизонтальных на экране — верхняя) труба неподвижна. Смежные участки Revit может подстроить; группы не разбираются.",12,d.Muted));
+            body.Children.Add(d.Text("Крайняя левая (для горизонтальных на экране — верхняя) труба неподвижна. Расстояние задаётся между осями в проекции активного плана; уклон труб сохраняется. Смежные участки Revit может подстроить; группы не разбираются.",12,d.Muted));
             Options answer=null;
             d.SetBody(d.Scroll(body));d.SetActions("Выставить",()=>{
                 if(!value.Validate(d,out var gap))return false;
@@ -271,7 +271,7 @@ namespace VKiPT.Utilities
                 }
                 ids=expanded.Distinct().ToList();
                 if(ids.Count<2||ids.Count>200)throw new InvalidOperationException("Выберите от 2 до 200 труб.");
-                var snapshots=new List<Snapshot>();XYZ direction=null;
+                var snapshots=new List<Snapshot>();
                 foreach(var id in ids)
                 {
                     if(!(doc.GetElement(id) is Pipe p))throw new InvalidOperationException("Выбор должен содержать только трубы основной модели.");
@@ -280,8 +280,8 @@ namespace VKiPT.Utilities
                     var a=l.GetEndPoint(0);var b=l.GetEndPoint(1);
                     var axis=new G.Segment(id.Value,Project(a,view),Project(b,view));
                     if(!axis.Valid)throw new InvalidOperationException("Вертикальные стояки не поддерживаются.");
-                    if(direction==null)direction=l.Direction;
-                    if(direction.CrossProduct(l.Direction).GetLength()>1e-6)throw new InvalidOperationException("Трубы не параллельны в пространстве.");
+                    // Spacing is defined in the active plan projection. A vertical slope is preserved
+                    // because the complete 3D pipe is translated along the plan's horizontal normal.
                     snapshots.Add(new Snapshot{Pipe=p,A=a,B=b,Axis=axis,Diameter=Diameter(p)});
                 }
                 var answer=Ask(ui.MainWindowHandle,snapshots.Count);if(answer==null)return Result.Cancelled;

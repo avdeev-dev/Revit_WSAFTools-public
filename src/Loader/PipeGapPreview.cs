@@ -75,7 +75,7 @@ namespace VKiPT.Utilities.Loader
             if(Button==null)return;
             string icon=_enabled?"gappreview_on":"gappreview";
             Button.LargeImage=App.Icon(icon+"32.png");Button.Image=App.Icon(icon+"16.png");
-            string tip=(_enabled?"Включено":"Выключено")+". Экспериментальный предпросмотр осевого расстояния при перетаскивании предварительно выделенной трубы на плане. Радиус "+_max.ToString("0.#")+" мм. Нажмите для переключения.";
+            string tip=(_enabled?"Включено":"Выключено")+". Временное измерение межосевого расстояния в проекции активного плана при перетаскивании предварительно выделенной трубы. Радиус "+_max.ToString("0.#")+" мм. Нажмите для переключения.";
             App.RememberTip(Button.Name,tip);
             Button.ToolTip=App.TipsEnabled()?tip:"";
         }
@@ -182,9 +182,9 @@ namespace VKiPT.Utilities.Loader
             {
                 var layout=new WF.TableLayoutPanel{Dock=WF.DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new WF.Padding(12)};
                 layout.RowStyles.Add(new WF.RowStyle(WF.SizeType.AutoSize));layout.RowStyles.Add(new WF.RowStyle(WF.SizeType.AutoSize));layout.RowStyles.Add(new WF.RowStyle(WF.SizeType.Percent,100));layout.RowStyles.Add(new WF.RowStyle(WF.SizeType.AutoSize));
-                layout.Controls.Add(new WF.Label{Text="Максимальный межосевой зазор поиска, мм",AutoSize=true},0,0);
+                layout.Controls.Add(new WF.Label{Text="Максимальное межосевое расстояние поиска, мм",AutoSize=true},0,0);
                 var value=new WF.NumericUpDown{Minimum=10,Maximum=100000,Value=(decimal)_max,DecimalPlaces=1,Increment=100,Dock=WF.DockStyle.Top};layout.Controls.Add(value,0,1);
-                layout.Controls.Add(new WF.Label{Text="Только параллельные трубы на активном плане. Значение приблизительное, по перемещению курсора.",Dock=WF.DockStyle.Fill},0,2);
+                layout.Controls.Add(new WF.Label{Text="Измеряется расстояние между осями в проекции активного плана, не чистый просвет между наружными поверхностями. Значение обновляется по положению курсора при перетаскивании.",Dock=WF.DockStyle.Fill},0,2);
                 var row=new WF.FlowLayoutPanel{AutoSize=true,FlowDirection=WF.FlowDirection.RightToLeft,Dock=WF.DockStyle.Fill};
                 var ok=new WF.Button{Text="Сохранить",AutoSize=true,DialogResult=WF.DialogResult.OK};var cancel=new WF.Button{Text="Отмена",AutoSize=true,DialogResult=WF.DialogResult.Cancel};
                 row.Controls.Add(cancel);row.Controls.Add(ok);layout.Controls.Add(row,0,3);form.Controls.Add(layout);form.AcceptButton=ok;form.CancelButton=cancel;

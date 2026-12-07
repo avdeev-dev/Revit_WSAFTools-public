@@ -59,7 +59,7 @@ namespace VKiPT.Utilities.Shared
                 throw new ArgumentException("Выберите от 2 до 200 труб и положительный зазор.");
             var first=pipes[0];
             if(pipes.Any(p=>!Parallel(first,p))||pipes.Select(p=>p.Id).Distinct().Count()!=pipes.Count)
-                throw new ArgumentException("Нужны разные прямые параллельные трубы.");
+                throw new ArgumentException("Выберите разные прямые трубы, параллельные в проекции активного плана.");
             var n=Normal(first);normal=n;
             var ordered=pipes.Select(p=>new{p.Id,Offset=p.Mid.Dot(n)}).OrderBy(p=>p.Offset).ThenBy(p=>p.Id).ToArray();
             double start=ordered[0].Offset;
@@ -75,19 +75,35 @@ namespace VKiPT.Utilities.Shared
         {
             m=default(Measurement);
             if(!moving.Valid||!pointer.Valid||!Finite(max)||max<=0)return false;
-            var u=moving.Direction;var n=Normal(moving);
-            double off=moving.Mid.Dot(n),a0=Math.Min(moving.A.Dot(u),moving.B.Dot(u)),a1=Math.Max(moving.A.Dot(u),moving.B.Dot(u));
+            var u=moving.Direction;
+            double a0=Math.Min(moving.A.Dot(u),moving.B.Dot(u)),a1=Math.Max(moving.A.Dot(u),moving.B.Dot(u));
+            var movingVector=moving.B-moving.A;
+            double movingAlong=movingVector.Dot(u);
+            if(Math.Abs(movingAlong)<=1e-8)return false;
             double best=max;bool found=false;
             foreach(var p in others)
             {
                 if(p.Id==moving.Id||!Parallel(moving,p))continue;
+                var otherVector=p.B-p.A;
+                double otherAlong=otherVector.Dot(u);
+                if(Math.Abs(otherAlong)<=1e-8)continue;
                 double b0=Math.Min(p.A.Dot(u),p.B.Dot(u)),b1=Math.Max(p.A.Dot(u),p.B.Dot(u));
                 double lo=Math.Max(a0,b0),hi=Math.Min(a1,b1);
                 if(hi-lo<=1e-8)continue;
-                double other=p.Mid.Dot(n),d=Math.Abs(other-off);
-                if(d>best||found&&d==best&&p.Id>=m.Id)continue;
+
+                // Measure the perpendicular axis distance at the cursor's station,
+                // not between segment midpoints. This remains correct for tiny angular
+                // deviations accepted by Parallel and for reversed endpoint order.
                 double t=Math.Max(lo,Math.Min(hi,pointer.Dot(u)));
-                m=new Measurement{Id=p.Id,A=u*t+n*off,B=u*t+n*other,Distance=d};best=d;found=true;
+                double movingFraction=Math.Max(0,Math.Min(1,(t-moving.A.Dot(u))/movingAlong));
+                double otherFraction=(t-p.A.Dot(u))/otherAlong;
+                if(otherFraction < -1e-8 || otherFraction > 1+1e-8)continue;
+                otherFraction=Math.Max(0,Math.Min(1,otherFraction));
+                Point a=moving.A+movingVector*movingFraction;
+                Point b=p.A+otherVector*otherFraction;
+                double d=(b-a).Length;
+                if(!Finite(d)||d>best||found&&d==best&&p.Id>=m.Id)continue;
+                m=new Measurement{Id=p.Id,A=a,B=b,Distance=d};best=d;found=true;
             }
             return found;
         }
