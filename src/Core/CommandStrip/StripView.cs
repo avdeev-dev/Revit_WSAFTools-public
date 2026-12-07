@@ -410,7 +410,7 @@ namespace VKiPT.Utilities
             }
             if(showVisibility)
             {
-                foreach(var key in groups.Keys)choices[key]=key=="Связи"?"Видимость связи":key;
+                foreach(var key in groups.Keys)choices[key]=VisibilityGroupLabel(key);
                 choices["temporary-view"]="Временный вид";
                 choices["vis-settings"]="Настройки видимости";
             }
@@ -441,7 +441,7 @@ namespace VKiPT.Utilities
         }
         private FrameworkElement VisibilityMenu(string key)
         {
-            var stack=MenuHeaderVisibilityGroupLabel(key);
+            var stack=MenuHeader(VisibilityGroupLabel(key));
             // Use current monitor limits; full mode uses multiple columns and
             // only scrolls when the list cannot physically fit.
             var screen=System.Windows.Forms.Screen.FromHandle(owner).WorkingArea;

@@ -34,6 +34,10 @@ if "bool useShortNames=false" not in names or "useShortNames&&aliases!=null" not
     raise SystemExit("Link aliases are still used by default")
 if "VisibilityGroupLabel(key)" not in strip or 'key=="Связи"?"Связанные файлы":key=="РН связей"?"Рабочие наборы":key' not in strip:
     raise SystemExit("Multi-ribbon visibility button labels are not renamed")
+if 'key=="Связи"?"Видимость связи":key' in strip or "MenuHeaderVisibilityGroupLabel" in strip:
+    raise SystemExit("Legacy or malformed visibility label expression remains")
+if "MenuHeader(VisibilityGroupLabel(key))" not in strip:
+    raise SystemExit("Visibility menu header does not use the renamed label")
 if 'new[]{"Связи","Связанные файлы"}' not in multi or 'new[]{"РН связей","Рабочие наборы"}' not in multi:
     raise SystemExit("Multi-ribbon settings still show legacy names")
 if "full link names are default" not in tests or "manual short names" not in tests:
