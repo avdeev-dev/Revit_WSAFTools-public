@@ -41,11 +41,29 @@ if "inherit elevation does not re-execute when AdWindows leaves IsChecked false"
     raise SystemExit("Regression test for stale IsChecked is missing")
 print("PASS: activation-gate regression tests are included in CI")
 
-if "if($v -ne '4.7.5'" not in build:
-    raise SystemExit("Candidate build script does not validate VERSION 4.7.5")
-if '"version": "4.7.4"' not in baseline or '"hotBaseVersion": "4.7.5"' not in baseline or '"hotVersion1": "4.7.6"' not in baseline or '"hotVersion2": "4.7.7"' not in baseline or '"changedLoaderVersion": "4.7.8"' not in baseline:
-    raise SystemExit("Hot-update smoke fixture versions collide with candidate version")
+import json
+
+candidate_version = read("VERSION.txt").strip()
+try:
+    major, minor, patch = (int(part) for part in candidate_version.split("."))
+except ValueError:
+    raise SystemExit("Candidate VERSION.txt must be a three-part numeric version")
+if patch < 1:
+    raise SystemExit("Candidate patch version must have a predecessor")
+expected_fixture = {
+    "version": f"{major}.{minor}.{patch - 1}",
+    "hotBaseVersion": candidate_version,
+    "hotVersion1": f"{major}.{minor}.{patch + 1}",
+    "hotVersion2": f"{major}.{minor}.{patch + 2}",
+    "changedLoaderVersion": f"{major}.{minor}.{patch + 3}",
+}
+fixture = json.loads(baseline)
+if f"if($v -ne '{candidate_version}'" not in build:
+    raise SystemExit(f"Candidate build script does not validate VERSION {candidate_version}")
+for key, value in expected_fixture.items():
+    if fixture.get(key) != value:
+        raise SystemExit(f"Hot-update fixture {key} must be {value}, got {fixture.get(key)}")
 if "tasks-baseline tasks-package $Year $p.version $v $env:GITHUB_SHA" not in build or "x.Version==baseVersion&&y.Version==candidateVersion&&desc.Commit==a[5]" not in verify:
     raise SystemExit("Package smoke verifier still assumes a fixed baseline version")
-print("PASS: package smoke verifier follows the pinned 4.7.4-to-4.7.5 baseline")
-print("PASS: 4.7.5 build gate and non-colliding hot-update fixture versions")
+print("PASS: package smoke verifier follows the pinned previous-to-candidate baseline")
+print(f"PASS: {candidate_version} build gate and non-colliding hot-update fixture versions")
