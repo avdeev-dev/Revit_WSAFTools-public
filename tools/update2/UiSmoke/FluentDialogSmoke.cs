@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Windows;
 using System.Windows.Controls;
@@ -58,6 +59,12 @@ static class FluentDialogSmoke
                 var combo=FluentTable.Combo(d,new[]{"A","B"});combo.SelectedIndex=0;combo.ApplyTemplate();
                 if(!SystemParameters.HighContrast)Check(combo.Template.FindName("PART_Popup",combo)!=null,"fluent combo popup "+dark);
                 combo.SelectedIndex=1;Check((string)combo.SelectedItem=="B","combo selection "+dark);
+                var checks=new FluentCheckList(d);int changes2=0;checks.Changed+=()=>changes2++;
+                checks.Add("АР  (особый)","АР  (особый)  (3)",true);checks.Add(7L,"Вид",false);
+                Check(checks.Count==2&&checks.CheckedItems.Cast<string>().Single()=="АР  (особый)","typed check list identity "+dark);
+                checks.SetItemChecked(1,true);Check(changes2==1&&checks.CheckedItems.Contains(7L),"typed check list toggle "+dark);
+                checks.SetAll(false);Check(!checks.CheckedItems.Any(),"typed check list clear selection "+dark);
+                checks.Clear();Check(checks.Count==0,"typed check list clear rows "+dark);
                 var scroll=d.Scroll(layout);
                 if(!SystemParameters.HighContrast)
                 {

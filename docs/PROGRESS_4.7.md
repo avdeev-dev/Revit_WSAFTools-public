@@ -25,3 +25,9 @@ Migrated InsulationForm to owned modal WPF FluentDialog; scoped ComboBox/DataGri
 
 ## 4.7.2 checkpoint 2: auto-insulation
 Owned WPF Fluent dialog replaces WinForms; shared tables and dropdowns, editable plain draft values, group options, visible rule count, explicit move up/down, add/remove and diameter generation, inline validation, save/cancel/apply-existing. Sorting disabled for rule grid; persisted order remains first-match precedence. Existing AutoInsulationCommand transaction and updater unchanged apart from dialog invocation. Existing missing type names preserved. Non-finite numeric values rejected (input safety). Shared text box template now forwards scrollbar visibility for multiline logs. Added source-linked tests for numeric parsing, rule ordering and defaults. Version remains 4.7.2 WIP, same 4.7.1 pinned seed. Live Revit tests pending. Linked files and remaining dialogs not yet migrated.
+
+## 4.7.2 checkpoint 2 CI
+47748414639: four packages and static UI audit passed. Runtime acceptance pending.
+
+## 4.7.2 checkpoint 3: linked files
+WPF modal LinkForm with three tabs, scoped typed checked lists, common table and combo styles, WPF warning and shared ViewPicker (old caller overload retained). Existing Revit services, post-command hide/reveal and settings format retained. Group distribution refresh explicitly available and automatic on tab exit. Workset application rejects a changed set of target link types until reread. WPF dispatcher replaces WinForms DoEvents for reload progress; UI remains disabled during reload. Added source-linked typed list tests. All other legacy windows and actual host acceptance remain pending. No channel publication.

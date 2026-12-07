@@ -23,14 +23,10 @@ namespace VKiPT.Utilities
             }
             try
             {
-                LinkForm.PendingAction pending;
-                int count;
-                using (var f = new LinkForm(uidoc, LinkSettings.Load()))
-                {
-                    f.ShowDialog(new WindowWrapper(data.Application.MainWindowHandle));
-                    pending = f.Pending;
-                    count = f.PendingCount;
-                }
+                var f=new LinkForm(uidoc,LinkSettings.Load(),data.Application.MainWindowHandle);
+                f.ShowDialog();
+                var pending=f.Pending;
+                int count=f.PendingCount;
 
                 if (pending == LinkForm.PendingAction.HideInLinks)
                 {

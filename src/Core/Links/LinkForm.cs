@@ -1,62 +1,230 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Linq;
-using System.Windows.Forms;
-using DB = Autodesk.Revit.DB;
-using UIDocument = Autodesk.Revit.UI.UIDocument;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using DB=Autodesk.Revit.DB;
+using UIDocument=Autodesk.Revit.UI.UIDocument;
 
 namespace VKiPT.Utilities
 {
-    /// <summary>«Настройки связанных файлов»: разделы связей, видимость на видах, рабочие наборы.</summary>
-    public class LinkForm : Form, IProgressSink
+    // Owned modal window; Revit API operations remain synchronous in external-command context.
+    internal sealed class LinkForm : IProgressSink
     {
         readonly UIDocument _uidoc;
         readonly DB.Document _doc;
         readonly LinkSettings _s;
         List<LinkInfo> _links;
         readonly List<DB.View> _views;
-        readonly HashSet<long> _viewSel = new HashSet<long>();
-
-        // разделы
-        DataGridView _gridGroups, _gridLinks;
-        // виды
-        RadioButton _rbActive, _rbViews;
+        readonly HashSet<long> _viewSel=new HashSet<long>();
+        HashSet<string> _readLinkNames=new HashSet<string>();
+        readonly FluentDialog _window;
+        DockPanel _body;
+        DataGrid _gridGroups,_gridLinks;
+        FluentChoice _viewMode;
         Button _btnViews;
-        CheckedListBox _lbGroups, _lbCats, _lbWsGroups, _lbWorksets;
-        TextBox _tbPattern, _tbLog;
-        Label _lblHidden;
-
-        /// <summary>Что сделать после закрытия окна (команды Revit выполняются только после выхода из плагина).</summary>
-        public enum PendingAction { None, HideInLinks, Reveal }
-        public PendingAction Pending { get; private set; } = PendingAction.None;
-        public int PendingCount { get; private set; }
+        FluentCheckList _lbGroups,_lbCats,_lbWsGroups,_lbWorksets;
+        TextBox _tbPattern,_tbLog;
+        TextBlock _lblHidden,_lblWs;
         ProgressBar _bar;
-        bool _applyingWorksets;
-        Label _lblWs;
-
-        public LinkForm(UIDocument uidoc, LinkSettings s)
+        bool _applyingWorksets,_filling;
+        readonly ObservableCollection<GroupDraft> _groups=new ObservableCollection<GroupDraft>();
+        readonly ObservableCollection<LinkDraft> _assignments=new ObservableCollection<LinkDraft>();
+        readonly ObservableCollection<string> _choices=new ObservableCollection<string>();
+        const string Auto="(авто)";
+        public enum PendingAction{None,HideInLinks,Reveal}
+        public PendingAction Pending{get;private set;}
+        public int PendingCount{get;private set;}
+        internal LinkForm(UIDocument uidoc,LinkSettings s,IntPtr owner)
         {
-            _uidoc = uidoc;
-            _doc = uidoc.Document;
-            _s = s;
-            _views = ViewPicker.GraphicViews(_doc, true);
-            _links = LinkService.ReadLinks(_doc, _s);
-            BuildUi();
-            FillGroups();
-            FillLinks();
-            FillGroupLists();
-            FluentTheme.Apply(this);
-            Shown += (o, e) => OfferExitReveal();
+            _uidoc=uidoc;_doc=uidoc.Document;_s=s;_views=ViewPicker.GraphicViews(_doc,true);
+            _links=LinkService.ReadLinks(_doc,_s);
+            _window=new FluentDialog(owner,"Настройки связанных файлов — "+VersionInfo.Full,1100,760,720,560);
+            BuildUi();FillGroups();FillLinks();FillGroupLists();
+            _window.Loaded+=(o,e)=>OfferExitReveal();
         }
-
+        internal void ShowDialog()=>_window.ShowDialog();
+        IntPtr Owner=>new WindowInteropHelper(_window).Handle;
+        Button ActionButton(string text,Action action,bool primary=false)
+        {
+            var b=_window.MakeButton(text,primary);
+            b.Click+=(o,e)=>{if(_applyingWorksets)return;try{action();}catch(Exception ex){CrashLog.Write(ex,"связанные файлы: окно");Log("ОШИБКА: "+ex.Message);}};
+            return b;
+        }
+        StackPanel Section(string title)
+        {
+            var panel=new StackPanel();var heading=_window.Text(title,14);heading.FontWeight=FontWeights.SemiBold;
+            heading.Margin=new Thickness(3,0,3,6);panel.Children.Add(heading);return panel;
+        }
+        Grid Split(UIElement left,UIElement right)
+        {
+            var grid=new Grid();grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+            grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.3,GridUnitType.Star)});
+            grid.Children.Add(left);Grid.SetColumn(right,1);grid.Children.Add(right);return grid;
+        }
+        void BuildUi()
+        {
+            _body=new DockPanel();
+            var tabs=new FluentChoice(_window,new[]{"Видимость на видах","Рабочие наборы","Разделы связей"},0);
+            DockPanel.SetDock(tabs,Dock.Top);_body.Children.Add(tabs);
+            var bottom=new StackPanel();DockPanel.SetDock(bottom,Dock.Bottom);_body.Children.Add(bottom);
+            var log=Section("Журнал операций");_tbLog=_window.Edit("",int.MaxValue);_tbLog.IsReadOnly=true;_tbLog.AcceptsReturn=true;
+            _tbLog.TextWrapping=TextWrapping.Wrap;_tbLog.Height=78;_tbLog.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
+            FluentTable.ThemeResources(_tbLog,_window);log.Children.Add(_tbLog);bottom.Children.Add(_window.Panel(log));
+            var footer=new DockPanel{Margin=new Thickness(3)};
+            var close=ActionButton("Закрыть",()=>_window.Close(),true);DockPanel.SetDock(close,Dock.Right);footer.Children.Add(close);
+            _bar=new ProgressBar{Height=6,Minimum=0,Maximum=1,Foreground=_window.Accent,Background=_window.Alternate,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(5)};footer.Children.Add(_bar);bottom.Children.Add(footer);
+            var pages=new[]{BuildViewTab(),BuildWsTab(),BuildGroupsTab()};
+            var host=new ContentControl{HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch,Content=pages[0]};_body.Children.Add(host);
+            tabs.Changed+=i=>{if(i!=2){SyncGroups();FillLinks();FillGroupLists();}else{FillLinks();}host.Content=pages[i];};
+            _window.SetBody(_body);
+            _window.Closing+=(o,e)=>{if(_applyingWorksets){e.Cancel=true;return;}SaveSettings();};
+            _window.PreviewKeyDown+=(o,e)=>{if(e.Key==Key.Escape&&!_applyingWorksets){if(Keyboard.FocusedElement is ComboBox cb&&cb.IsDropDownOpen)return;e.Handled=true;_window.Close();}};
+            Log($"Связанных файлов: {_links.Count}"+(_links.Any(l=>!l.Loaded)?$" (выгружено: {_links.Count(l=>!l.Loaded)})":"")+".");
+        }
+        FrameworkElement BuildViewTab()
+        {
+            var left=Section("Виды");
+            _viewMode=new FluentChoice(_window,new[]{"Активный вид","Выбранные виды"},0);left.Children.Add(_viewMode);
+            left.Children.Add(_window.Text(_doc.ActiveView?.Name??"—",12,_window.Muted));
+            _btnViews=ActionButton("Выбрать виды…",()=>{
+                if(ViewPicker.Show(Owner,_views,_viewSel,"Виды для настройки связей"))_viewMode.Select(_viewSel.Count>0?1:0);
+                var names=_views.Where(v=>_viewSel.Contains(v.Id.Value)).Select(v=>v.Name).ToList();
+                _btnViews.Content=names.Count==0?"Выбрать виды…":names.Count<=2?string.Join(", ",names):$"Выбрано видов: {names.Count}…";
+            });left.Children.Add(_btnViews);
+            left.Children.Add(ActionButton("Проверить виды",()=>ShowWarnings(LinkService.Check(_doc,TargetViews(),Chosen(),_links,LinkOp.ByHost),false)));
+            left.Children.Add(_window.Text("Связи каких разделов",13));
+            _lbGroups=new FluentCheckList(_window){MaxHeight=360,MinHeight=90};left.Children.Add(_lbGroups);
+            var right=Section("Действия для выбранных разделов и видов");
+            Row(right,"Связь целиком",("Скрыть",()=>Run(LinkOp.Hide)),("Показать",()=>Run(LinkOp.Show)));
+            Row(right,"Полутона",("Включить",()=>Run(LinkOp.HalftoneOn)),("Выключить",()=>Run(LinkOp.HalftoneOff)));
+            Row(right,"Режим",("По основному виду",()=>Run(LinkOp.ByHost)),("Сбросить всё",()=>Run(LinkOp.Reset)));
+            right.Children.Add(_window.Text("По связанному виду — имя содержит:",12,_window.Muted));
+            _tbPattern=_window.Edit(_s.LinkedViewPattern,int.MaxValue);right.Children.Add(_tbPattern);
+            right.Children.Add(ActionButton("Применить",()=>Run(LinkOp.ByLinkView)));
+            right.Children.Add(_window.Text("Категории в связях (оси, уровни, линии согласования…)",13));
+            _lbCats=new FluentCheckList(_window){MaxHeight=170,MinHeight=80};
+            foreach(var c in LinkService.Categories(_doc))_lbCats.Add(c,c.ToString(),_s.CheckedCategories.Contains(c.Name));right.Children.Add(_lbCats);
+            Row(right,"Элементы",("Скрыть в связях",HideInLinks),("Показать скрытые",RevealHidden));
+            _lblHidden=_window.Text("",12,_window.Muted);right.Children.Add(_lblHidden);
+            right.Children.Add(ActionButton("Забыть список",ForgetHidden));
+            right.Children.Add(_window.Text("Только активный вид. Скрываются элементы связей отмеченных разделов — основная модель не затрагивается. Окно закроется, и Revit выполнит «Скрыть в виде → Элементы». Видны только показанные на виде элементы (марки и тексты — лишь по связанному виду).",12,_window.Muted));
+            UpdateHiddenLabel();return Split(_window.Panel(_window.Scroll(left)),_window.Panel(_window.Scroll(right)));
+        }
+        void Row(StackPanel parent,string caption,params (string text,Action act)[] actions)
+        {
+            parent.Children.Add(_window.Text(caption,12,_window.Muted));var row=new WrapPanel();
+            foreach(var a in actions)row.Children.Add(ActionButton(a.text,a.act));parent.Children.Add(row);
+        }
+        FrameworkElement BuildWsTab()
+        {
+            var root=new DockPanel();
+            var note=_window.Text("Рабочие наборы связей открываются и закрываются во всём проекте, не на отдельном виде. Связи перезагружаются; это может занять время.",12,_window.Muted);
+            note.Margin=new Thickness(5,3,5,6);DockPanel.SetDock(note,Dock.Top);root.Children.Add(note);
+            var left=new DockPanel();
+            var read=ActionButton("Прочитать рабочие наборы",ReadWorksets);DockPanel.SetDock(read,Dock.Bottom);left.Children.Add(read);
+            var title=_window.Text("Связи каких разделов");DockPanel.SetDock(title,Dock.Top);left.Children.Add(title);
+            _lbWsGroups=new FluentCheckList(_window);left.Children.Add(_lbWsGroups);
+            var right=new DockPanel();var head=_window.Text("Рабочие наборы (отмечено — открыт)");DockPanel.SetDock(head,Dock.Top);right.Children.Add(head);
+            var bottom=new StackPanel();_lblWs=_window.Text("Отметьте разделы и нажмите «Прочитать рабочие наборы».",12,_window.Muted);bottom.Children.Add(_lblWs);
+            var row=new WrapPanel();row.Children.Add(ActionButton("Все",()=>_lbWorksets.SetAll(true)));row.Children.Add(ActionButton("Снять",()=>_lbWorksets.SetAll(false)));
+            row.Children.Add(ActionButton("Применить (перезагрузить связи)",ApplyWorksets,true));bottom.Children.Add(row);DockPanel.SetDock(bottom,Dock.Bottom);right.Children.Add(bottom);
+            _lbWorksets=new FluentCheckList(_window);right.Children.Add(_lbWorksets);
+            root.Children.Add(Split(_window.Panel(left),_window.Panel(right)));return root;
+        }
+        sealed class GroupDraft
+        {
+            public string Name{get;set;}
+            public string Keywords{get;set;}
+        }
+        sealed class LinkDraft:INotifyPropertyChanged
+        {
+            internal LinkInfo Link;
+            public string Name{get;set;}
+            public string Automatic{get;set;}
+            private string value;
+            public string Override{get=>value;set{if(this.value==value)return;this.value=value;PropertyChanged?.Invoke(this,new PropertyChangedEventArgs(nameof(Override)));}}
+            public event PropertyChangedEventHandler PropertyChanged;
+        }
+        FrameworkElement BuildGroupsTab()
+        {
+            var left=new DockPanel();
+            var title=_window.Text("Разделы и ключевые слова (отдельные слова имени файла)",12,_window.Muted);DockPanel.SetDock(title,Dock.Top);left.Children.Add(title);
+            var actions=new WrapPanel();
+            actions.Children.Add(ActionButton("Добавить раздел",()=>{SyncGroups();_groups.Add(new GroupDraft{Name="Новый",Keywords=""});SyncGroups();FillLinks();}));
+            actions.Children.Add(ActionButton("Удалить",()=>{if(_gridGroups.SelectedItem is GroupDraft row){_groups.Remove(row);SyncGroups();FillLinks();}}));
+            actions.Children.Add(ActionButton("Обновить распределение",()=>{SyncGroups();FillLinks();}));DockPanel.SetDock(actions,Dock.Bottom);left.Children.Add(actions);
+            _gridGroups=FluentTable.Create(_window);_gridGroups.SelectionMode=DataGridSelectionMode.Single;_gridGroups.CanUserSortColumns=false;
+            _gridGroups.Columns.Add(FluentTable.TextColumn(_window,"Раздел",nameof(GroupDraft.Name),1,false,80));_gridGroups.Columns.Add(FluentTable.TextColumn(_window,"Ключевые слова",nameof(GroupDraft.Keywords),2,false,140));
+            _gridGroups.ItemsSource=_groups;left.Children.Add(_gridGroups);
+            var right=new DockPanel();var label=_window.Text("Связанные файлы — распределение по разделам",12,_window.Muted);DockPanel.SetDock(label,Dock.Top);right.Children.Add(label);
+            _gridLinks=FluentTable.Create(_window);_gridLinks.CanUserSortColumns=false;
+            _gridLinks.Columns.Add(FluentTable.TextColumn(_window,"Связь",nameof(LinkDraft.Name),2,true,140));
+            _gridLinks.Columns.Add(FluentTable.TextColumn(_window,"Авто",nameof(LinkDraft.Automatic),1,true,75));
+            _gridLinks.Columns.Add(FluentTable.ComboColumn(_window,"Раздел",nameof(LinkDraft.Override),_choices,1.5,110));
+            _gridLinks.ItemsSource=_assignments;right.Children.Add(_gridLinks);
+            return Split(_window.Panel(left),_window.Panel(right));
+        }
+        static void Commit(DataGrid g){g.CommitEdit(DataGridEditingUnit.Cell,true);g.CommitEdit(DataGridEditingUnit.Row,true);}
+        void FillGroups(){_groups.Clear();foreach(var g in _s.Groups)_groups.Add(new GroupDraft{Name=g.Name,Keywords=g.Keywords});}
+        void SyncGroups()
+        {
+            Commit(_gridGroups);
+            _s.Groups=_groups.Select(g=>new LinkGroup{Name=(g.Name??"").Trim(),Keywords=g.Keywords??""}).Where(g=>g.Name.Length>0).ToList();
+            foreach(var l in _links)l.Group=_s.GroupOf(l.TypeName,l.Title);
+        }
+        void FillLinks()
+        {
+            _filling=true;
+            try{
+                _assignments.Clear();_choices.Clear();_choices.Add(Auto);
+                foreach(var g in _s.Groups)if(!_choices.Contains(g.Name))_choices.Add(g.Name);
+                if(!_choices.Contains(LinkSettings.NoGroup))_choices.Add(LinkSettings.NoGroup);
+                foreach(var l in _links)
+                {
+                    string ov=_s.Overrides.TryGetValue(l.TypeName,out var o)&&_choices.Contains(o)?o:Auto;
+                    var row=new LinkDraft{Link=l,Name=l.TypeName+(l.Loaded?"":"  (выгружена)"),Automatic=_s.AutoGroup(l.Title),Override=ov};
+                    row.PropertyChanged+=(sender,e)=>{if(!_filling)SyncLinks();};_assignments.Add(row);
+                }
+            }finally{_filling=false;}
+        }
+        void SyncLinks()
+        {
+            if(_filling)return;
+            foreach(var row in _assignments)
+            {
+                var l=row.Link;string v=row.Override;
+                if(string.IsNullOrEmpty(v)||v==Auto)_s.Overrides.Remove(l.TypeName);else _s.Overrides[l.TypeName]=v;
+                l.Group=_s.GroupOf(l.TypeName,l.Title);
+            }
+            // Reload may replace LinkInfo objects; derive from persisted overrides for current snapshot.
+            foreach(var l in _links)l.Group=_s.GroupOf(l.TypeName,l.Title);
+        }
+        void FillGroupLists()
+        {
+            foreach(var lb in new[]{_lbGroups,_lbWsGroups})
+            {
+                var keep=new HashSet<string>(lb.CheckedItems.Cast<string>());if(lb.Count==0)keep.UnionWith(_s.CheckedGroups);
+                lb.Clear();
+                foreach(var name in _s.Groups.Select(g=>g.Name).Concat(new[]{LinkSettings.NoGroup}))
+                {
+                    int n=_links.Count(l=>l.Group==name);if(n==0&&name==LinkSettings.NoGroup)continue;
+                    lb.Add(name,$"{name}  ({n})",keep.Contains(name));
+                }
+            }
+        }
         void OfferExitReveal()
         {
             var v = _doc.ActiveView;
             bool reveal = false;
             try { reveal = v.IsInTemporaryViewMode(DB.TemporaryViewMode.RevealHiddenElements); } catch { }
             if (!reveal) return;
-            if (MessageBox.Show(this, "На виде включён режим «Показать скрытые элементы». Выключить его?", Text,
+            if (MessageBox.Show(_window, "На виде включён режим «Показать скрытые элементы». Выключить его?", Text,
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             try { v.DisableTemporaryViewMode(DB.TemporaryViewMode.RevealHiddenElements); }
             catch
@@ -70,140 +238,12 @@ namespace VKiPT.Utilities
             }
         }
 
-        void BuildUi()
-        {
-            Text = "Настройки связанных файлов — " + VersionInfo.Full;
-            Font = new Font("Segoe UI", 9f);
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = MinimizeBox = false;
-            StartPosition = FormStartPosition.CenterParent;
-            AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(900, 660);
-
-            var tabs = new FluentTabControl { Left = 8, Top = 8, Width = 884, Height = 520 };
-            var tView = new TabPage("Видимость на видах");
-            var tWs = new TabPage("Рабочие наборы");
-            var tGroups = new TabPage("Разделы связей");
-            tabs.TabPages.AddRange(new[] { tView, tWs, tGroups });
-            Controls.Add(tabs);
-            BuildViewTab(tView);
-            BuildWsTab(tWs);
-            BuildGroupsTab(tGroups);
-            tabs.SelectedIndexChanged += (o, e) => { if (tabs.SelectedTab != tGroups) { SyncGroups(); FillGroupLists(); } };
-
-            _tbLog = new TextBox { Left = 8, Top = 534, Width = 884, Height = 84, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
-            Controls.Add(_tbLog);
-            _bar = new ProgressBar { Left = 8, Top = 626, Width = 400, Height = 24 };
-            var close = new Button { Text = "Закрыть", Left = 802, Top = 624, Width = 90, Height = 30, DialogResult = DialogResult.Cancel };
-            Controls.AddRange(new Control[] { _bar, close });
-            CancelButton = close;
-            FormClosing += (o, e) => { if (_applyingWorksets) { e.Cancel = true; return; } SaveSettings(); };
-            Log($"Связанных файлов: {_links.Count}" + (_links.Any(l => !l.Loaded) ? $" (выгружено: {_links.Count(l => !l.Loaded)})" : "") + ".");
-        }
-
-        // ------------------------------------------------------------ вкладка «Видимость на видах»
-
-        void BuildViewTab(Control page)
-        {
-            var gbWhere = Group(page, "Виды", 8, 8, 420, 104);
-            _rbActive = new RadioButton { Text = "Активный вид: " + _doc.ActiveView?.Name, Left = 10, Top = 24, Width = 400, Checked = true, AutoEllipsis = true };
-            _rbViews = new RadioButton { Text = "Выбранные:", Left = 10, Top = 52, Width = 100 };
-            _btnViews = new Button { Left = 112, Top = 48, Width = 298, Height = 26, TextAlign = ContentAlignment.MiddleLeft, Text = "Выбрать виды…" };
-            _btnViews.Click += (o, e) =>
-            {
-                if (ViewPicker.Show(this, Font, _views, _viewSel, "Виды для настройки связей")) _rbViews.Checked = _viewSel.Count > 0;
-                var n = _views.Where(v => _viewSel.Contains(v.Id.Value)).Select(v => v.Name).ToList();
-                _btnViews.Text = n.Count == 0 ? "Выбрать виды…" : n.Count <= 2 ? string.Join(", ", n) : $"Выбрано видов: {n.Count}…";
-            };
-            var btnCheck = new Button { Text = "Проверить виды", Left = 10, Top = 76, Width = 140, Height = 24 };
-            btnCheck.Click += (o, e) => ShowWarnings(LinkService.Check(_doc, TargetViews(), Chosen(), _links, LinkOp.ByHost), false);
-            gbWhere.Controls.AddRange(new Control[] { _rbActive, _rbViews, _btnViews, btnCheck });
-
-            var gbGroups = Group(page, "Связи каких разделов", 8, 118, 420, 368);
-            _lbGroups = new CheckedListBox { Left = 10, Top = 24, Width = 400, Height = 334, CheckOnClick = true, IntegralHeight = false };
-            gbGroups.Controls.Add(_lbGroups);
-
-            var gbAct = Group(page, "Действия (для связей отмеченных разделов на выбранных видах)", 436, 8, 432, 478);
-            int y = 26;
-            Row(gbAct, ref y, "Связь целиком:", ("Скрыть", () => Run(LinkOp.Hide)), ("Показать", () => Run(LinkOp.Show)));
-            Row(gbAct, ref y, "Полутона:", ("Включить", () => Run(LinkOp.HalftoneOn)), ("Выключить", () => Run(LinkOp.HalftoneOff)));
-            Row(gbAct, ref y, "Режим:", ("По основному виду", () => Run(LinkOp.ByHost)), ("Сбросить всё", () => Run(LinkOp.Reset)));
-            gbAct.Controls.Add(new Label { Left = 10, Top = y + 4, Width = 170, Text = "По связанному виду, имя содержит:" });
-            _tbPattern = new TextBox { Left = 184, Top = y, Width = 110, Text = _s.LinkedViewPattern };
-            var btnLv = new Button { Text = "Применить", Left = 300, Top = y - 1, Width = 122, Height = 26 };
-            btnLv.Click += (o, e) => Run(LinkOp.ByLinkView);
-            gbAct.Controls.AddRange(new Control[] { _tbPattern, btnLv });
-            y += 36;
-
-            gbAct.Controls.Add(new Label { Left = 10, Top = y, Width = 412, Text = "Категории в связях (оси, уровни, линии согласования…):", Font = new Font(Font, FontStyle.Bold) });
-            y += 22;
-            _lbCats = new CheckedListBox { Left = 10, Top = y, Width = 412, Height = 150, CheckOnClick = true, IntegralHeight = false };
-            foreach (var c in LinkService.Categories(_doc)) _lbCats.Items.Add(c, _s.CheckedCategories.Contains(c.Name));
-            gbAct.Controls.Add(_lbCats);
-            y += 156;
-            Row(gbAct, ref y, "Элементы:", ("Скрыть в связях", () => HideInLinks()), ("Показать скрытые", () => RevealHidden()));
-            _lblHidden = new Label { Left = 10, Top = y, Width = 300, ForeColor = SystemColors.GrayText };
-            var forget = new Button { Text = "Забыть список", Left = 322, Top = y - 4, Width = 100, Height = 24 };
-            forget.Click += (o, e) => ForgetHidden();
-            gbAct.Controls.AddRange(new Control[] { _lblHidden, forget });
-            y += 22;
-            gbAct.Controls.Add(new Label
-            {
-                Left = 10, Top = y, Width = 412, Height = 58, ForeColor = SystemColors.GrayText,
-                Text = "Только активный вид. Скрываются элементы связей отмеченных разделов — основная модель не затрагивается. " +
-                       "Окно закроется, и Revit выполнит «Скрыть в виде → Элементы». Видны только те элементы, что показаны на виде " +
-                       "(марки и тексты связи видны лишь в режиме «По связанному виду»)."
-            });
-            UpdateHiddenLabel();
-        }
-
-        void Row(Control parent, ref int y, string caption, params (string text, Action act)[] buttons)
-        {
-            parent.Controls.Add(new Label { Left = 10, Top = y + 4, Width = 110, Text = caption });
-            int x = 124;
-            foreach (var (text, act) in buttons)
-            {
-                var b = new Button { Text = text, Left = x, Top = y - 1, Width = 146, Height = 26 };
-                b.Click += (o, e) => act();
-                parent.Controls.Add(b);
-                x += 152;
-            }
-            y += 34;
-        }
-
-        // ------------------------------------------------------------ вкладка «Рабочие наборы»
-
-        void BuildWsTab(Control page)
-        {
-            page.Controls.Add(new Label
-            {
-                Left = 10, Top = 8, Width = 860, Height = 36, ForeColor = SystemColors.GrayText,
-                Text = "Revit API не управляет рабочими наборами связи на отдельном виде. Здесь они открываются/закрываются во всём проекте " +
-                       "(как «Управление связями → Рабочие наборы») — связи перезагружаются, это может занять время."
-            });
-            var gbG = Group(page, "Связи каких разделов", 8, 48, 300, 438);
-            _lbWsGroups = new CheckedListBox { Left = 10, Top = 24, Width = 280, Height = 360, CheckOnClick = true, IntegralHeight = false };
-            var btnRead = new Button { Text = "Прочитать рабочие наборы", Left = 10, Top = 396, Width = 280, Height = 30 };
-            btnRead.Click += (o, e) => ReadWorksets();
-            gbG.Controls.AddRange(new Control[] { _lbWsGroups, btnRead });
-
-            var gbW = Group(page, "Рабочие наборы (отмечено — открыт)", 316, 48, 552, 438);
-            _lbWorksets = new CheckedListBox { Left = 10, Top = 24, Width = 532, Height = 330, CheckOnClick = true, IntegralHeight = false };
-            _lblWs = new Label { Left = 10, Top = 360, Width = 532, ForeColor = SystemColors.GrayText, Text = "Отметьте разделы и нажмите «Прочитать рабочие наборы»." };
-            var all = new Button { Text = "Все", Left = 10, Top = 396, Width = 70, Height = 30 };
-            var none = new Button { Text = "Снять", Left = 86, Top = 396, Width = 70, Height = 30 };
-            var apply = new Button { Text = "Применить (перезагрузить связи)", Left = 302, Top = 396, Width = 240, Height = 30 };
-            all.Click += (o, e) => { for (int i = 0; i < _lbWorksets.Items.Count; i++) _lbWorksets.SetItemChecked(i, true); };
-            none.Click += (o, e) => { for (int i = 0; i < _lbWorksets.Items.Count; i++) _lbWorksets.SetItemChecked(i, false); };
-            apply.Click += (o, e) => ApplyWorksets();
-            gbW.Controls.AddRange(new Control[] { _lbWorksets, _lblWs, all, none, apply });
-        }
 
         List<LinkService.WsInfo> _ws = new List<LinkService.WsInfo>();
 
         List<LinkInfo> WsLinks()
         {
-            var g = new HashSet<string>(_lbWsGroups.CheckedItems.Cast<string>().Select(x => x.Split(new[] { "  (" }, StringSplitOptions.None)[0]));
+            var g = new HashSet<string>(_lbWsGroups.CheckedItems.Cast<string>());
             return _links.Where(l => g.Contains(l.Group)).ToList();
         }
 
@@ -211,14 +251,14 @@ namespace VKiPT.Utilities
         {
             var links = WsLinks();
             if (links.Count == 0) { Log("Отметьте разделы со связями."); return; }
-            Cursor = Cursors.WaitCursor;
+            _window.Cursor = Cursors.WaitCursor;
             var log = new List<string>();
-            _ws = LinkService.ReadWorksets(links, log);
-            Cursor = Cursors.Default;
+            try{_ws = LinkService.ReadWorksets(links, log);_readLinkNames=new HashSet<string>(links.Select(l=>l.TypeName));}
+            finally{_window.Cursor = Cursors.Default;}
             foreach (var l in log) Log(l);
-            _lbWorksets.Items.Clear();
+            _lbWorksets.Clear();
             foreach (var w in _ws)
-                _lbWorksets.Items.Add($"{w.Name}   (в связях: {w.Links}, открыт: {w.Open})", w.Open > 0);
+                _lbWorksets.Add(w.Name,$"{w.Name}   (в связях: {w.Links}, открыт: {w.Open})", w.Open > 0);
             _lblWs.Text = $"Связей: {links.Count}, рабочих наборов: {_ws.Count}. Совпадающие имена объединены.";
         }
 
@@ -227,15 +267,15 @@ namespace VKiPT.Utilities
             if (_applyingWorksets) return;
             var links = WsLinks();
             if (links.Count == 0 || _ws.Count == 0) { Log("Сначала прочитайте рабочие наборы."); return; }
-            var open = new HashSet<string>();
-            for (int i = 0; i < _lbWorksets.Items.Count; i++) if (_lbWorksets.GetItemChecked(i)) open.Add(_ws[i].Name);
-            if (MessageBox.Show(this, $"Перезагрузить {links.Count} связей, оставив открытыми {open.Count} рабочих наборов?\n" +
-                                      "Изменение действует во всём проекте.", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            if(!_readLinkNames.SetEquals(links.Select(l=>l.TypeName))){Log("Состав связей изменился. Повторно прочитайте рабочие наборы.");return;}
+            var open=new HashSet<string>(_lbWorksets.CheckedItems.Cast<string>());
+            if (MessageBox.Show(_window, $"Перезагрузить {links.Count} связей, оставив открытыми {open.Count} рабочих наборов?\n" +
+                                      "Изменение действует во всём проекте.", _window.Title, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return;
             _applyingWorksets = true;
             try
             {
-                Enabled = false; Cursor = Cursors.WaitCursor;
+                _body.IsEnabled = false; _window.Cursor = Cursors.WaitCursor;
                 foreach (var l in LinkService.ApplyWorksets(links, open, this)) Log(l);
                 _links = LinkService.ReadLinks(_doc, _s);
                 ReadWorksets();
@@ -244,123 +284,21 @@ namespace VKiPT.Utilities
             finally
             {
                 _applyingWorksets = false;
-                if (!IsDisposed && !Disposing) { Enabled = true; Cursor = Cursors.Default; _bar.Value = 0; }
+                _body.IsEnabled=true;_window.Cursor=Cursors.Default;_bar.Value=0;
             }
         }
 
-        // ------------------------------------------------------------ вкладка «Разделы связей»
-
-        void BuildGroupsTab(Control page)
-        {
-            var gbG = Group(page, "Разделы и ключевые слова (ищутся как отдельные слова в имени файла)", 8, 8, 420, 478);
-            _gridGroups = Grid(10, 24, 400, 404);
-            _gridGroups.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Раздел", FillWeight = 26 });
-            _gridGroups.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Ключевые слова", FillWeight = 74 });
-            _gridGroups.CellEndEdit += (o, e) => { SyncGroups(); FillLinks(); };
-            var add = new Button { Text = "Добавить раздел", Left = 10, Top = 436, Width = 140, Height = 30 };
-            var del = new Button { Text = "Удалить", Left = 156, Top = 436, Width = 100, Height = 30 };
-            add.Click += (o, e) => { _gridGroups.Rows.Add("Новый", ""); SyncGroups(); FillLinks(); };
-            del.Click += (o, e) => { if (_gridGroups.CurrentRow != null) { _gridGroups.Rows.Remove(_gridGroups.CurrentRow); SyncGroups(); FillLinks(); } };
-            gbG.Controls.AddRange(new Control[] { _gridGroups, add, del });
-
-            var gbL = Group(page, "Связанные файлы — к какому разделу относятся", 436, 8, 432, 478);
-            _gridLinks = Grid(10, 24, 412, 444);
-            _gridLinks.EditMode = DataGridViewEditMode.EditOnEnter;
-            _gridLinks.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Связь", ReadOnly = true, FillWeight = 52 });
-            _gridLinks.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Авто", ReadOnly = true, FillWeight = 18 });
-            _gridLinks.Columns.Add(new DataGridViewComboBoxColumn { HeaderText = "Раздел", FillWeight = 30, FlatStyle = FlatStyle.Flat });
-            _gridLinks.DataError += (o, e) => { e.ThrowException = false; };
-            _gridLinks.CellValueChanged += (o, e) => { if (e.RowIndex >= 0 && e.ColumnIndex == 2) SyncLinks(); };
-            _gridLinks.CurrentCellDirtyStateChanged += (o, e) =>
-            {
-                if (_gridLinks.IsCurrentCellDirty) _gridLinks.CommitEdit(DataGridViewDataErrorContexts.Commit);
-            };
-            gbL.Controls.Add(_gridLinks);
-        }
-
-        DataGridView Grid(int x, int y, int w, int h) => new DataGridView
-        {
-            Left = x, Top = y, Width = w, Height = h, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
-            AllowUserToResizeRows = false, RowHeadersVisible = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
-            SelectionMode = DataGridViewSelectionMode.CellSelect
-        };
-
-        void FillGroups()
-        {
-            _gridGroups.Rows.Clear();
-            foreach (var g in _s.Groups) _gridGroups.Rows.Add(g.Name, g.Keywords);
-        }
-
-        void SyncGroups()
-        {
-            _gridGroups.EndEdit();
-            _s.Groups = _gridGroups.Rows.Cast<DataGridViewRow>()
-                .Select(r => new LinkGroup { Name = (Convert.ToString(r.Cells[0].Value) ?? "").Trim(), Keywords = Convert.ToString(r.Cells[1].Value) ?? "" })
-                .Where(g => g.Name.Length > 0).ToList();
-            foreach (var l in _links) l.Group = _s.GroupOf(l.TypeName, l.Title);
-        }
-
-        const string Auto = "(авто)";
-
-        bool _filling;
-
-        void FillLinks()
-        {
-            _filling = true;
-            var col = (DataGridViewComboBoxColumn)_gridLinks.Columns[2];
-            col.Items.Clear();
-            col.Items.Add(Auto);
-            foreach (var g in _s.Groups) col.Items.Add(g.Name);
-            col.Items.Add(LinkSettings.NoGroup);
-            _gridLinks.Rows.Clear();
-            foreach (var l in _links)
-            {
-                string ov = _s.Overrides.TryGetValue(l.TypeName, out var o) && col.Items.Contains(o) ? o : Auto;
-                int i = _gridLinks.Rows.Add(l.TypeName + (l.Loaded ? "" : "  (выгружена)"), _s.AutoGroup(l.Title), ov);
-                _gridLinks.Rows[i].Tag = l;
-            }
-            _filling = false;
-        }
-
-        void SyncLinks()
-        {
-            if (_filling) return;
-            foreach (DataGridViewRow r in _gridLinks.Rows)
-            {
-                if (!(r.Tag is LinkInfo l)) continue;
-                string v = Convert.ToString(r.Cells[2].Value);
-                if (string.IsNullOrEmpty(v) || v == Auto) _s.Overrides.Remove(l.TypeName); else _s.Overrides[l.TypeName] = v;
-                l.Group = _s.GroupOf(l.TypeName, l.Title);
-            }
-        }
-
-        /// <summary>Списки разделов на вкладках «Виды» и «Рабочие наборы» (с количеством связей).</summary>
-        void FillGroupLists()
-        {
-            foreach (var lb in new[] { _lbGroups, _lbWsGroups })
-            {
-                var keep = new HashSet<string>(lb.CheckedItems.Cast<string>().Select(x => x.Split(new[] { "  (" }, StringSplitOptions.None)[0]));
-                if (lb.Items.Count == 0) keep.UnionWith(_s.CheckedGroups);
-                lb.Items.Clear();
-                foreach (var name in _s.Groups.Select(g => g.Name).Concat(new[] { LinkSettings.NoGroup }))
-                {
-                    int n = _links.Count(l => l.Group == name);
-                    if (n == 0 && name == LinkSettings.NoGroup) continue;
-                    lb.Items.Add($"{name}  ({n})", keep.Contains(name));
-                }
-            }
-        }
 
         // ------------------------------------------------------------ выполнение
 
         List<DB.View> TargetViews() =>
-            _rbViews.Checked && _viewSel.Count > 0
+            _viewMode.SelectedIndex==1 && _viewSel.Count > 0
                 ? _views.Where(v => _viewSel.Contains(v.Id.Value)).ToList()
                 : new List<DB.View> { _doc.ActiveView };
 
         List<LinkInfo> Chosen()
         {
-            var g = new HashSet<string>(_lbGroups.CheckedItems.Cast<string>().Select(x => x.Split(new[] { "  (" }, StringSplitOptions.None)[0]));
+            var g = new HashSet<string>(_lbGroups.CheckedItems.Cast<string>());
             return _links.Where(l => g.Contains(l.Group)).ToList();
         }
 
@@ -373,16 +311,16 @@ namespace VKiPT.Utilities
 
             // предупреждения о предопределённых настройках связей
             var warnings = LinkService.Check(_doc, views, links, _links, op);
-            if (warnings.Count > 0 && ShowWarnings(warnings, false) == DialogResult.Cancel) return;
+            if (warnings.Count > 0 && !ShowWarnings(warnings, false)) return;
 
-            Cursor = Cursors.WaitCursor;
+            _window.Cursor = Cursors.WaitCursor;
             try
             {
                 foreach (var line in LinkService.Apply(_doc, views, links, op, _tbPattern.Text.Trim()))
                     Log(line);
             }
             catch (Exception ex) { Log("ОШИБКА: " + ex.Message); }
-            finally { Cursor = Cursors.Default; }
+            finally { _window.Cursor = Cursors.Default; }
         }
 
         // ------------------------------------------------------------ элементы категорий в связях
@@ -397,9 +335,9 @@ namespace VKiPT.Utilities
 
         bool ActiveViewOnlyNote()
         {
-            if (_rbViews.Checked && _viewSel.Count > 0)
-                return MessageBox.Show(this, "Скрытие элементов связей пока работает только на активном виде.\nПрименить к активному виду?",
-                    Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK;
+            if (_viewMode.SelectedIndex==1 && _viewSel.Count > 0)
+                return MessageBox.Show(_window, "Скрытие элементов связей пока работает только на активном виде.\nПрименить к активному виду?",
+                    _window.Title, MessageBoxButton.OKCancel, MessageBoxImage.Information) == MessageBoxResult.OK;
             return true;
         }
 
@@ -413,13 +351,13 @@ namespace VKiPT.Utilities
             var v = _doc.ActiveView;
 
             var warnings = LinkService.Check(_doc, new List<DB.View> { v }, links, _links, LinkOp.HideInLinks);
-            if (warnings.Count > 0 && ShowWarnings(warnings, false) == DialogResult.Cancel) return;
+            if (warnings.Count > 0 && !ShowWarnings(warnings, false)) return;
 
-            Cursor = Cursors.WaitCursor;
+            _window.Cursor = Cursors.WaitCursor;
             var log = new List<string>();
             List<(DB.Reference r, HiddenRec rec)> found;
             try { found = LinkElements.Collect(_doc, v, links, cats, log); }
-            finally { Cursor = Cursors.Default; }
+            finally { _window.Cursor = Cursors.Default; }
             foreach (var l in log) Log(l);
             if (found.Count == 0) { Log("На активном виде не найдено видимых элементов отмеченных категорий в выбранных связях."); return; }
 
@@ -438,8 +376,7 @@ namespace VKiPT.Utilities
 
             Pending = PendingAction.HideInLinks;
             PendingCount = found.Count;
-            DialogResult = DialogResult.OK;
-            Close();
+            _window.Close();
         }
 
         void RevealHidden()
@@ -468,8 +405,7 @@ namespace VKiPT.Utilities
 
             Pending = PendingAction.Reveal;
             PendingCount = refs.Count;
-            DialogResult = DialogResult.OK;
-            Close();
+            _window.Close();
         }
 
         /// <summary>Записи по отмеченным разделам и категориям (если ничего не отмечено — все).</summary>
@@ -486,8 +422,8 @@ namespace VKiPT.Utilities
             var recs = HiddenOnView();
             var forget = new HashSet<string>(FilterRecs(recs).Select(r => r.Key));
             if (forget.Count == 0) { Log("Список пуст."); return; }
-            if (MessageBox.Show(this, $"Забыть {forget.Count} записей о скрытых элементах на этом виде?\nСами элементы останутся скрытыми.",
-                    Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (MessageBox.Show(_window, $"Забыть {forget.Count} записей о скрытых элементах на этом виде?\nСами элементы останутся скрытыми.",
+                    _window.Title, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             using (var t = new DB.Transaction(_doc, "Забыть скрытые элементы связей"))
             {
                 t.Start();
@@ -498,54 +434,26 @@ namespace VKiPT.Utilities
             Log($"Забыто записей: {forget.Count}.");
         }
 
-        /// <returns>OK — применить; Retry — перевести связи в «По основному виду» и применить; Cancel — отмена</returns>
-        DialogResult ShowWarnings(List<string> warnings, bool offerConvert)
-        {
-            if (warnings.Count == 0) { Log("Предупреждений нет."); return DialogResult.OK; }
-            using (var f = new Form
-            {
-                Text = $"Предупреждения ({warnings.Count})", Font = Font, StartPosition = FormStartPosition.CenterParent,
-                ClientSize = new Size(760, 400), MinimizeBox = false, ShowInTaskbar = false
-            })
-            {
-                var tb = new TextBox
-                {
-                    Left = 8, Top = 8, Width = 744, Height = 340, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
-                    Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top | AnchorStyles.Bottom,
-                    Text = string.Join("\r\n", warnings.Select(w => "⚠ " + w))
-                };
-                var ok = new Button { Text = "Применить", Left = 8, Top = 358, Width = 120, Height = 32, DialogResult = DialogResult.OK, Anchor = AnchorStyles.Left | AnchorStyles.Bottom };
-                var conv = new Button { Text = "Перевести связи в «По основному виду» и применить", Left = 134, Top = 358, Width = 360, Height = 32,
-                                        DialogResult = DialogResult.Retry, Visible = offerConvert, Anchor = AnchorStyles.Left | AnchorStyles.Bottom };
-                var cancel = new Button { Text = "Отмена", Left = 662, Top = 358, Width = 90, Height = 32, DialogResult = DialogResult.Cancel, Anchor = AnchorStyles.Right | AnchorStyles.Bottom };
-                f.Controls.AddRange(new Control[] { tb, ok, conv, cancel });
-                f.CancelButton = cancel;
-                FluentTheme.Apply(f);
-                foreach (var w in warnings) Log("⚠ " + w);
-                return f.ShowDialog(this);
-            }
-        }
 
+        bool ShowWarnings(List<string> warnings,bool offerConvert)
+        {
+            if(warnings.Count==0){Log("Предупреждений нет.");return true;}
+            foreach(var w in warnings)Log("⚠ "+w);
+            var d=new FluentDialog(Owner,$"Предупреждения ({warnings.Count})",760,460,420,300);
+            var content=new StackPanel();
+            foreach(var w in warnings){var t=d.Text("⚠ "+w);t.Margin=new Thickness(4,4,4,4);content.Children.Add(t);}
+            d.SetBody(d.Panel(d.Scroll(content)));d.SetActions("Применить",()=>true);return d.ShowDialog()==true;
+        }
         void SaveSettings()
         {
             SyncGroups();
-            _s.CheckedGroups = new HashSet<string>(_lbGroups.CheckedItems.Cast<string>().Select(x => x.Split(new[] { "  (" }, StringSplitOptions.None)[0]));
-            _s.CheckedCategories = new HashSet<string>(_lbCats.CheckedItems.Cast<LinkCategory>().Select(c => c.Name));
-            _s.LinkedViewPattern = _tbPattern.Text.Trim();
-            _s.Save();
+            _s.CheckedGroups=new HashSet<string>(_lbGroups.CheckedItems.Cast<string>());
+            _s.CheckedCategories=new HashSet<string>(_lbCats.CheckedItems.Cast<LinkCategory>().Select(c=>c.Name));
+            _s.LinkedViewPattern=_tbPattern.Text.Trim();_s.Save();
         }
-
-        void Log(string text) => _tbLog.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}\r\n");
-
-        static GroupBox Group(Control parent, string text, int x, int y, int w, int h)
-        {
-            var g = new GroupBox { Text = text, Left = x, Top = y, Width = w, Height = h };
-            parent.Controls.Add(g);
-            return g;
-        }
-
-        // IProgressSink — для перезагрузки связей
-        public void Phase(string text, int total) { _bar.Maximum = Math.Max(1, total); _bar.Value = 0; Application.DoEvents(); }
-        public void Report(int current) { _bar.Value = Math.Max(0, Math.Min(current, _bar.Maximum)); Application.DoEvents(); }
+        void Log(string text){_tbLog.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}\r\n");_tbLog.ScrollToEnd();}
+        public void Phase(string text,int total){_bar.Maximum=Math.Max(1,total);_bar.Value=0;Pump();}
+        public void Report(int current){_bar.Value=Math.Max(0,Math.Min(current,_bar.Maximum));Pump();}
+        void Pump()=>_window.Dispatcher.Invoke(DispatcherPriority.Background,new Action(()=>{}));
     }
 }
