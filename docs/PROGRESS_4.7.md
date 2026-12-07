@@ -169,3 +169,13 @@ Migrated the clear-height settings form to owned WPF FluentDialog with four page
 The first SettingsForm compile exposed the Revit `Grid`/WPF `Grid` ambiguity and an unused non-generic IEnumerable helper. Added an explicit WPF Grid alias, removed the unused helper, and wired the bulk-height button to the rooms enable state. Moved low-height vertical threshold restore into the settings parse path. CI rerun pending.
 
 A follow-up alias check caught an over-broad textual replacement in the WPF alias declaration itself; corrected it to `System.Windows.Controls.Grid` before the next CI run.
+
+
+## 4.7.3 WIP: full settings migration and acceptance gate
+- Version advanced to 4.7.3 on the isolated `dev/update-2.3-multiribbon-4.7.0` branch only; Stable/Alpha branches and the source repo remain untouched.
+- Three remaining WinForms settings windows replaced with WPF FluentDialog: above-ceiling, low-height, and clear-height. Revit analysis services and transaction/model-write paths remain separate and unchanged. Existing INI keys, source/link identity, worksets, categories, levels, room rules, discipline overrides and area selection preserved.
+- Shared RGB picker added; numeric inputs now have bounded WPF smoke coverage. Source audit is a hard gate: zero WinForms forms and zero native DockablePane registrations.
+- Reviewed custom WPF windows: StripWindow is explicitly owned by Revit in CommandStripSession; FluentProgressView and VersionHistoryWindow are owned modal WPF flows; TkToast remains a transient no-activate reminder; Bootstrap UpdateWindow remains unchanged and is covered by the existing UI smoke harness.
+- CI acceptance expanded to run actual UI smoke, next-start package verification, sequential same-loader hot update 4.7.1 -> 4.7.2 -> 4.7.3, changed-loader NextStart update, rollback, and Stable/Alpha identity switch. The hot fixture uses the exact pinned 4.7.1 Loader and Bootstrap plus real Core DLLs from prior/current builds; it is test-only and never published.
+- Prior run 47765093404 exposed the final WPF/Revit API namespace ambiguities in ClearHeight (Visibility, Color); aliases corrected. Full 4-year CI rerun pending.
+- No live Revit acceptance claimed: actual model behavior, visual DPI/multi-monitor layout, command strip placement and dock/undock behavior still require Revit 2024 test host.
