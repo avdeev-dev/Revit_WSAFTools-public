@@ -22,7 +22,11 @@ static class Program
  {
     int year=int.Parse(args[1]);var v=Version.Parse(args[2]);var nextVersion=Version.Parse(args[3]);
     var a=Read(args[0],year,v);var b=Read(Path.Combine(args[0],"TEST_PAIR_ONLY"),year,nextVersion);
-    HotTests.Run(a,Read(Path.Combine(args[0],"TEST_HOT_ONLY"),year,Version.Parse(args[4])),Read(Path.Combine(args[0],"TEST_HOT_ONLY"),year,Version.Parse(args[5])),b,Layout);
+    var hotBase=Read(Path.Combine(args[0],"HOT_BASELINE"),year,Version.Parse(args[4]));
+    var hot1=Read(Path.Combine(args[0],"TEST_HOT_ONLY"),year,Version.Parse(args[5]));
+    var hot2=Read(Path.Combine(args[0],"TEST_HOT_ONLY"),year,Version.Parse(args[6]));
+    var changedLoader=Read(Path.Combine(args[0],"TEST_LOADER_CHANGED"),year,Version.Parse(args[7]));
+    HotTests.Run(hotBase,hot1,hot2,changedLoader,Layout);
     Check(a.Identity.BootstrapHash==b.Identity.BootstrapHash,"unchanged Bootstrap");
     Check(a.Identity.LoaderHash!=b.Identity.LoaderHash,"changed real Loader");
     Check(UpdatePolicy.Evaluate(a.Identity,b.Identity,Channel.Alpha,true,true)==UpdateKind.NextStart,"full update classification");

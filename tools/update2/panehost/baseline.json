@@ -5,7 +5,8 @@
   "run": 47746657504,
   "artifact": "Tools-4.7.1-CANDIDATE-Revit",
   "version": "4.7.1",
-  "hotRun": 47762773576,
-  "hotArtifact": "Tools-4.7.2-WIP-Revit",
-  "hotVersion": "4.7.2"
+  "hotBaseVersion": "4.7.3",
+  "hotVersion1": "4.7.4",
+  "hotVersion2": "4.7.5",
+  "changedLoaderVersion": "4.7.6"
 }
