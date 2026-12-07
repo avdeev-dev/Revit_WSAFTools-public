@@ -42,8 +42,8 @@ if "direction.CrossProduct(l.Direction)" in command:
 if "G.Plan(snapshots.Select(s=>s.Axis).ToList(),gap,anchorPipe.Id.Value,out var n)" not in command:
     raise SystemExit("Pipe spacing no longer uses the selected fixed pipe and active-plan geometry")
 ask = command.find("var answer=Ask(ui.MainWindowHandle)")
-pick_many = command.find("uidoc.Selection.PickObjects")
-pick_anchor = command.find("uidoc.Selection.PickObject")
+pick_many = command.find("uidoc.Selection.PickObjects(")
+pick_anchor = command.find("uidoc.Selection.PickObject(")
 if ask < 0 or pick_many < 0 or pick_anchor < 0 or not ask < pick_many < pick_anchor:
     raise SystemExit("Pipe spacing must ask for distance, then select pipes, then select the fixed pipe")
 if "uidoc.Selection.GetElementIds()" in command:
