@@ -167,3 +167,5 @@ Migrated the clear-height settings form to owned WPF FluentDialog with four page
 
 ## 4.7.3 WPF migration compile fixes
 The first SettingsForm compile exposed the Revit `Grid`/WPF `Grid` ambiguity and an unused non-generic IEnumerable helper. Added an explicit WPF Grid alias, removed the unused helper, and wired the bulk-height button to the rooms enable state. Moved low-height vertical threshold restore into the settings parse path. CI rerun pending.
+
+A follow-up alias check caught an over-broad textual replacement in the WPF alias declaration itself; corrected it to `System.Windows.Controls.Grid` before the next CI run.

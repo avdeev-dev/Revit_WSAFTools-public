@@ -9,7 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Autodesk.Revit.DB;
-using WpfGrid = System.Windows.Controls.WpfGrid;
+using WpfGrid = System.Windows.Controls.Grid;
 using BIC = Autodesk.Revit.DB.BuiltInCategory;
 
 namespace VKiPT.Utilities
