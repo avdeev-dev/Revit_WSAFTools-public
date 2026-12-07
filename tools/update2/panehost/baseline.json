@@ -4,5 +4,8 @@
   "branch": "dev/update-2.3-multiribbon-4.7.0",
   "run": 47746657504,
   "artifact": "Tools-4.7.1-CANDIDATE-Revit",
-  "version": "4.7.1"
+  "version": "4.7.1",
+  "hotRun": 47762773576,
+  "hotArtifact": "Tools-4.7.2-WIP-Revit",
+  "hotVersion": "4.7.2"
 }
