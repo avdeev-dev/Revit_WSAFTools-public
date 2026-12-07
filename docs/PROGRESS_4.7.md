@@ -13,3 +13,9 @@ Full window inventory and migration, priority insulation systems, auto-insulatio
 
 ## 4.7.3 remaining
 Regression tests, real Revit 2024.3.1 acceptance, dark/light/DPI, packaging and rollback. Check candidate CI before next edits. No claim of live Revit test.
+
+## 4.7.1 CI
+All four packages and UI inventory passed: 47746657504; Revit 2024 artifact 16027882714. Live acceptance pending.
+
+## 4.7.2 checkpoint 1: system insulation
+Migrated InsulationForm to owned modal WPF FluentDialog; scoped ComboBox/DataGrid styles, editable row DTOs, responsive layout and counters. Existing InsulationService, settings keys and rule validation retained. Repeated execution, selection, group by size, bulk values, remove confirmation, scopes, progress and cancel retained. WPF dispatcher pump replaces WinForms DoEvents; needs live Revit acceptance. Source-linked tests exercise row changes, template and combo selection. Version markers 4.7.2 are WIP, not completed global redesign. Remaining: auto-insulation and other dialogs, complete UI inventory and real host tests. CI packages for this checkpoint are WIP only.

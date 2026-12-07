@@ -18,6 +18,8 @@
   <Compile Include="../../../src/Core/Common/ExperimentalMode.cs" Link="ExperimentalMode.cs"/>
   <Compile Include="../../../src/Core/Common/ColumnMajorLayout.cs" Link="ColumnMajorLayout.cs"/>
   <Compile Include="../../../src/Core/Common/FluentScroll.cs" Link="FluentScroll.cs"/>
+  <Compile Include="../../../src/Core/Common/FluentTable.cs" Link="FluentTable.cs"/>
+  <Compile Include="../../../src/Core/Insulation/InsulationRow.cs" Link="InsulationRow.cs"/>
  </ItemGroup>
  <ItemGroup Condition="'$(TargetFramework)' == 'net48'"><Reference Include="System.Drawing"/></ItemGroup>
 </Project>

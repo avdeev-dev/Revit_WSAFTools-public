@@ -39,6 +39,17 @@ static class FluentDialogSmoke
                 var edit=d.Edit("АР",80);layout.Children.Add(edit);
                 var choice=new FluentChoice(d,new[]{"Сверху","Снизу"},0);layout.Children.Add(choice);
                 int changed=-1;choice.Changed+=i=>changed=i;
+                var model=new InsulationRow{System="В1",Size="50",Type="A",Thickness="20"};
+                int changes=0;model.PropertyChanged+=(o,e)=>changes++;model.Checked=true;model.Thickness="25";
+                Check(changes==2&&model.Checked&&model.Thickness=="25","insulation row edit "+dark);
+                var table=FluentTable.Create(d);
+                table.Columns.Add(FluentTable.CheckColumn(d,nameof(InsulationRow.Checked)));
+                table.Columns.Add(FluentTable.TextColumn(d,"Система",nameof(InsulationRow.System),1,true));
+                table.Columns.Add(FluentTable.ComboColumn(d,"Тип",nameof(InsulationRow.Type),new[]{"A","B"},2));
+                table.ItemsSource=new[]{model};layout.Children.Add(table);
+                var combo=FluentTable.Combo(d,new[]{"A","B"});combo.SelectedIndex=0;combo.ApplyTemplate();
+                if(!SystemParameters.HighContrast)Check(combo.Template.FindName("PART_Popup",combo)!=null,"fluent combo popup "+dark);
+                combo.SelectedIndex=1;Check((string)combo.SelectedItem=="B","combo selection "+dark);
                 var scroll=d.Scroll(layout);
                 if(!SystemParameters.HighContrast)
                 {

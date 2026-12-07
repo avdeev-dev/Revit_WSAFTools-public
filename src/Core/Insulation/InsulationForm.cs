@@ -1,330 +1,177 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
-using System.Drawing;
 using System.Globalization;
 using System.Linq;
-using System.Windows.Forms;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
 using Autodesk.Revit.DB.Plumbing;
 using UIDocument = Autodesk.Revit.UI.UIDocument;
 
 namespace VKiPT.Utilities
 {
-    /// <summary>
-    /// Окно «Изоляция систем». Остаётся открытым между запусками: выполнили — посмотрели журнал —
-    /// поправили — выполнили снова. Сама работа идёт внутри обработчика кнопки (это контекст Revit API).
-    /// </summary>
-    public class InsulationForm : Form, IProgressSink
+    // Modal window in the original external-command context. No background Revit calls.
+    internal sealed class InsulationForm : IProgressSink
     {
-        const string NoIns = "<без изоляции>";
-        const string NoValue = "<нет>";
-
+        const string NoIns="<без изоляции>";
         readonly UIDocument _uidoc;
         readonly InsulationSettings _s;
-        readonly List<PipeInsulationType> _types;
-        readonly Dictionary<string, PipeInsulationType> _typeByName;
-        readonly List<(string Abbrev, string Size)>[] _withSize = new List<(string, string)>[3];
-        readonly List<(string Abbrev, string Size)>[] _noSize = new List<(string, string)>[3];
-        readonly Dictionary<string, bool> _checkedMem = new Dictionary<string, bool>();
+        readonly Dictionary<string,PipeInsulationType> _typeByName;
+        readonly List<(string Abbrev,string Size)>[] _withSize=new List<(string,string)>[3], _noSize=new List<(string,string)>[3];
+        readonly Dictionary<string,bool> _checkedMem=new Dictionary<string,bool>();
+        readonly ObservableCollection<InsulationRow>[] _rows=new ObservableCollection<InsulationRow>[3];
+        readonly DataGrid[] _grids=new DataGrid[3];
+        readonly FluentDialog _window;
+        readonly FluentChoice _mode,_scope,_tabs;
+        readonly CheckBox _cbBySize;
+        readonly ComboBox _cmbBulkType;
+        readonly TextBox _tbBulkThick,_tbLog;
+        readonly Button _btnRun,_btnClose,_btnBulk;
+        readonly ProgressBar _bar;
+        readonly TextBlock _lblStatus;
+        readonly FrameworkElement _action,_bulk,_table,_scopePanel;
+        bool _running,_cancel,_bySizeShown,_filling;
+        readonly Stopwatch _tick=Stopwatch.StartNew();
+        long _last=-1000;
 
-        RadioButton _rbAdd, _rbRemove, _rbProject, _rbView, _rbSelected;
-        CheckBox _cbBySize;
-        ComboBox _cmbBulkType;
-        TextBox _tbBulkThick, _tbLog;
-        TabControl _tabs;
-        readonly DataGridView[] _grids = new DataGridView[3];
-        ProgressBar _bar;
-        Label _lblStatus;
-        Button _btnRun, _btnClose;
-        GroupBox _gbAction, _gbScope;
-        Panel _bulk;
-
-        bool _running, _cancel, _bySizeShown;
-        readonly Stopwatch _tick = Stopwatch.StartNew();
-        long _last = -1000;
-
-        public InsulationForm(UIDocument uidoc, InsulationSettings s, List<PipeInsulationType> types)
+        internal InsulationForm(UIDocument uidoc,InsulationSettings s,List<PipeInsulationType> types,IntPtr owner)
         {
-            _uidoc = uidoc;
-            _s = s;
-            _types = types;
-            _typeByName = types.GroupBy(t => t.Name).ToDictionary(g => g.Key, g => g.First());
-
-            Cursor.Current = Cursors.WaitCursor;
-            for (int g = 0; g < 3; g++)
+            _uidoc=uidoc;_s=s;
+            _typeByName=types.GroupBy(t=>t.Name).ToDictionary(g=>g.Key,g=>g.First());
+            for(int g=0;g<3;g++){_withSize[g]=InsulationData.SystemSizeList(uidoc.Document,g,true);_noSize[g]=InsulationData.SystemSizeList(uidoc.Document,g,false);}
+            var names=new[]{NoIns}.Concat(_typeByName.Keys).ToArray();
+            _window=new FluentDialog(owner,"Изоляция систем — "+VersionInfo.Full,980,760,680,560);
+            var root=new DockPanel{LastChildFill=true};
+            var top=new StackPanel();
+            DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
+            var action=new StackPanel();
+            action.Children.Add(_window.Text("Действие",13,_window.Muted));
+            _mode=new FluentChoice(_window,new[]{"Добавить / заменить","Удалить изоляцию"},0);
+            action.Children.Add(_mode);_cbBySize=_window.Check("Группировать по размеру",s.BySize);action.Children.Add(_cbBySize);
+            _action=_window.Panel(action);top.Children.Add(_action);
+            var hint=_window.Text("Отметьте строки для обработки. Системы — по параметру «"+InsulationData.ParamAbbrev+"».",12,_window.Muted);hint.Margin=new Thickness(6,4,6,4);top.Children.Add(hint);
+            var bulk=new WrapPanel();
+            _cmbBulkType=FluentTable.Combo(_window,names);_cmbBulkType.Width=230;_cmbBulkType.SelectedIndex=names.Length>1?1:0;
+            _tbBulkThick=_window.Edit("",64);_tbBulkThick.Width=76;_tbBulkThick.Margin=new Thickness(3);
+            bulk.Children.Add(_window.Text("Выделенным:",12,_window.Muted));bulk.Children.Add(_cmbBulkType);
+            bulk.Children.Add(_window.Text("Толщина, мм",12,_window.Muted));bulk.Children.Add(_tbBulkThick);
+            _btnBulk=_window.MakeButton("Применить");_btnBulk.Click+=(o,e)=>ApplyBulk();bulk.Children.Add(_btnBulk);
+            var all=_window.MakeButton("Все ✓");all.Click+=(o,e)=>SetAllChecked(true);bulk.Children.Add(all);
+            var none=_window.MakeButton("Снять все");none.Click+=(o,e)=>SetAllChecked(false);bulk.Children.Add(none);
+            _bulk=_window.Panel(bulk);top.Children.Add(_bulk);
+            var bottom=new StackPanel();DockPanel.SetDock(bottom,Dock.Bottom);root.Children.Add(bottom);
+            var scopeStack=new StackPanel();scopeStack.Children.Add(_window.Text("Область",13,_window.Muted));
+            int selCount=uidoc.Selection.GetElementIds().Count;
+            int initial=s.Scope>=0&&s.Scope<=2?s.Scope:0;if(initial==2&&selCount==0)initial=0;
+            _scope=new FluentChoice(_window,new[]{"Весь проект","Активный вид","Выбранные ("+selCount+")"},initial);
+            _scope.SetOptionEnabled(2,selCount>0);scopeStack.Children.Add(_scope);
+            _scopePanel=_window.Panel(scopeStack);bottom.Children.Add(_scopePanel);
+            var logStack=new StackPanel();logStack.Children.Add(_window.Text("Журнал операций",12,_window.Muted));
+            _tbLog=_window.Edit("",int.MaxValue);_tbLog.IsReadOnly=true;_tbLog.AcceptsReturn=true;_tbLog.TextWrapping=TextWrapping.Wrap;_tbLog.Height=82;
+            _tbLog.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;_tbLog.HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled;
+            FluentTable.ThemeResources(_tbLog,_window);logStack.Children.Add(_tbLog);bottom.Children.Add(_window.Panel(logStack));
+            var footer=new DockPanel{Margin=new Thickness(3,5,3,0)};
+            var buttons=new StackPanel{Orientation=Orientation.Horizontal};
+            _btnClose=_window.MakeButton("Закрыть");_btnClose.Click+=(o,e)=>_window.Close();buttons.Children.Add(_btnClose);
+            _btnRun=_window.MakeButton("Выполнить",true);_btnRun.Click+=(o,e)=>OnRun();buttons.Children.Add(_btnRun);
+            DockPanel.SetDock(buttons,Dock.Right);footer.Children.Add(buttons);
+            var progress=new StackPanel{VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(3,0,8,0)};
+            _lblStatus=_window.Text("",12,_window.Muted);_bar=new ProgressBar{Height=6,Minimum=0,Maximum=1,Foreground=_window.Accent,Background=_window.Alternate,BorderThickness=new Thickness(0)};
+            progress.Children.Add(_lblStatus);progress.Children.Add(_bar);footer.Children.Add(progress);bottom.Children.Add(footer);
+            var table=new DockPanel();_tabs=new FluentChoice(_window,InsulationData.GroupNames,0);DockPanel.SetDock(_tabs,Dock.Top);table.Children.Add(_tabs);
+            var host=new ContentControl{HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};table.Children.Add(host);
+            for(int g=0;g<3;g++)
             {
-                _withSize[g] = InsulationData.SystemSizeList(uidoc.Document, g, true);
-                _noSize[g] = InsulationData.SystemSizeList(uidoc.Document, g, false);
+                var grid=FluentTable.Create(_window);_grids[g]=grid;
+                _rows[g]=new ObservableCollection<InsulationRow>();grid.ItemsSource=_rows[g];
+                grid.Columns.Add(FluentTable.CheckColumn(_window,nameof(InsulationRow.Checked)));
+                grid.Columns.Add(FluentTable.TextColumn(_window,"Система",nameof(InsulationRow.System),2,true,100));
+                grid.Columns.Add(FluentTable.TextColumn(_window,"Размер",nameof(InsulationRow.SizeText),1.4,true,90));
+                grid.Columns.Add(FluentTable.ComboColumn(_window,"Тип изоляции",nameof(InsulationRow.Type),names,3,160));
+                grid.Columns.Add(FluentTable.TextColumn(_window,"Толщина, мм",nameof(InsulationRow.Thickness),1.4,false,90));
+                var rowStyle=new Style(typeof(DataGridRow));
+                var disabled=new DataTrigger{Binding=new System.Windows.Data.Binding(nameof(InsulationRow.Editable)),Value=false};disabled.Setters.Add(new Setter(UIElement.IsEnabledProperty,false));rowStyle.Triggers.Add(disabled);grid.RowStyle=rowStyle;
+                grid.PreviewKeyDown+=(o,e)=>{
+                    if(e.Key!=System.Windows.Input.Key.Space||Keyboard.FocusedElement is TextBox||Keyboard.FocusedElement is ComboBox||Keyboard.FocusedElement is CheckBox)return;
+                    var selected=grid.SelectedItems.OfType<InsulationRow>().Where(r=>!r.Placeholder).ToList();if(selected.Count==0)return;
+                    bool on=!selected.All(r=>r.Checked);foreach(var r in selected)r.Checked=on;e.Handled=true;
+                };
             }
-            Cursor.Current = Cursors.Default;
-
-            BuildUi();
-            Log($"Типов изоляции трубопроводов в проекте: {_types.Count}.");
-            FillGrids();
-            FluentTheme.Apply(this);
+            host.Content=_grids[0];_tabs.Changed+=g=>{foreach(var grid in _grids)Commit(grid);host.Content=_grids[g];};
+            _table=_window.Panel(table);root.Children.Add(_table);
+            _window.SetBody(root);
+            _window.Closing+=(o,e)=>{if(_running){e.Cancel=true;return;}SaveGridsToMemory();SaveSettings();};
+            _window.PreviewKeyDown+=(o,e)=>{if(e.Key==System.Windows.Input.Key.Escape&&!_running){e.Handled=true;_window.Close();}};
+            _mode.Changed+=i=>UpdateMode();
+            _cbBySize.Checked+= (o,e)=>Regroup();_cbBySize.Unchecked+=(o,e)=>Regroup();
+            Log("Типов изоляции трубопроводов в проекте: "+types.Count+".");FillGrids();
         }
-
-        // ------------------------------------------------------------ интерфейс
-
-        void BuildUi()
-        {
-            Text = "Изоляция систем — " + VersionInfo.Full;
-            Font = new Font("Segoe UI", 9f);
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = MinimizeBox = false;
-            StartPosition = FormStartPosition.CenterParent;
-            AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(780, 712);
-
-            _gbAction = new GroupBox { Text = "Действие", Left = 8, Top = 6, Width = 380, Height = 50 };
-            _rbAdd = new RadioButton { Text = "Добавить / заменить", Left = 12, Top = 20, Width = 170, Checked = true };
-            _rbRemove = new RadioButton { Text = "Удалить изоляцию", Left = 196, Top = 20, Width = 170 };
-            _gbAction.Controls.AddRange(new Control[] { _rbAdd, _rbRemove });
-            _cbBySize = new CheckBox { Text = "Группировать по размеру", Left = 404, Top = 26, Width = 220, Checked = _s.BySize };
-            Controls.AddRange(new Control[] { _gbAction, _cbBySize });
-
-            Controls.Add(new Label
-            {
-                Left = 8, Top = 62, Width = 764, ForeColor = SystemColors.GrayText,
-                Text = "Отметьте галочкой строки, которые нужно обработать. Системы — по параметру «" + InsulationData.ParamAbbrev + "»."
-            });
-
-            _bulk = new Panel { Left = 8, Top = 84, Width = 764, Height = 30 };
-            _bulk.Controls.Add(new Label { Text = "Выделенным:", Left = 0, Top = 6, Width = 130 });
-            _cmbBulkType = new ComboBox { Left = 132, Top = 2, Width = 230, DropDownStyle = ComboBoxStyle.DropDownList };
-            _cmbBulkType.Items.Add(NoIns);
-            foreach (var t in _types) _cmbBulkType.Items.Add(t.Name);
-            _cmbBulkType.SelectedIndex = _types.Count > 0 ? 1 : 0;
-            _bulk.Controls.Add(_cmbBulkType);
-            _bulk.Controls.Add(new Label { Text = "толщина, мм:", Left = 368, Top = 6, Width = 90 });
-            _tbBulkThick = new TextBox { Left = 458, Top = 3, Width = 50 };
-            _bulk.Controls.Add(_tbBulkThick);
-            var btnBulk = new Button { Text = "Применить", Left = 514, Top = 1, Width = 86, Height = 26 };
-            var btnAll = new Button { Text = "Все ✓", Left = 606, Top = 1, Width = 70, Height = 26 };
-            var btnNone = new Button { Text = "Снять все", Left = 680, Top = 1, Width = 84, Height = 26 };
-            _bulk.Controls.AddRange(new Control[] { btnBulk, btnAll, btnNone });
-            Controls.Add(_bulk);
-            btnBulk.Click += (o, e) => ApplyBulk();
-            btnAll.Click += (o, e) => SetAllChecked(true);
-            btnNone.Click += (o, e) => SetAllChecked(false);
-
-            _tabs = new TabControl { Left = 8, Top = 120, Width = 764, Height = 380 };
-            for (int g = 0; g < 3; g++)
-            {
-                var page = new TabPage(InsulationData.GroupNames[g]);
-                _grids[g] = MakeGrid();
-                page.Controls.Add(_grids[g]);
-                _tabs.TabPages.Add(page);
-            }
-            Controls.Add(_tabs);
-
-            _gbScope = new GroupBox { Text = "Область", Left = 8, Top = 506, Width = 764, Height = 50 };
-            int selCount = _uidoc.Selection.GetElementIds().Count;
-            _rbProject = new RadioButton { Text = "Весь проект", Left = 12, Top = 20, Width = 150 };
-            _rbView = new RadioButton { Text = "Активный вид", Left = 176, Top = 20, Width = 150 };
-            _rbSelected = new RadioButton { Text = $"Выбранные ({selCount})", Left = 340, Top = 20, Width = 180, Enabled = selCount > 0 };
-            _gbScope.Controls.AddRange(new Control[] { _rbProject, _rbView, _rbSelected });
-            var scope = (InsScope)_s.Scope;
-            if (scope == InsScope.Selected && selCount == 0) scope = InsScope.Project;
-            (scope == InsScope.ActiveView ? _rbView : scope == InsScope.Selected ? _rbSelected : _rbProject).Checked = true;
-            Controls.Add(_gbScope);
-
-            _tbLog = new TextBox
-            {
-                Left = 8, Top = 562, Width = 764, Height = 100, Multiline = true, ReadOnly = true,
-                ScrollBars = ScrollBars.Vertical, BackColor = SystemColors.Window
-            };
-            Controls.Add(_tbLog);
-
-            _bar = new ProgressBar { Left = 8, Top = 674, Width = 330, Height = 22 };
-            _lblStatus = new Label { Left = 344, Top = 678, Width = 220, ForeColor = SystemColors.GrayText };
-            _btnRun = new Button { Text = "Выполнить", Left = 576, Top = 670, Width = 100, Height = 30 };
-            _btnClose = new Button { Text = "Закрыть", Left = 682, Top = 670, Width = 90, Height = 30, DialogResult = DialogResult.Cancel };
-            Controls.AddRange(new Control[] { _bar, _lblStatus, _btnRun, _btnClose });
-            CancelButton = _btnClose;
-
-            _btnRun.Click += (o, e) => OnRun();
-            _cbBySize.CheckedChanged += (o, e) => { SaveGridsToMemory(); FillGrids(); };
-            _rbRemove.CheckedChanged += (o, e) => UpdateMode();
-            FormClosing += (o, e) =>
-            {
-                if (_running) { e.Cancel = true; return; }
-                SaveGridsToMemory();
-                SaveSettings();
-            };
-        }
-
-        DataGridView MakeGrid()
-        {
-            var g = new DataGridView
-            {
-                Dock = DockStyle.Fill,
-                AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false,
-                RowHeadersVisible = false, MultiSelect = true,
-                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
-                BackgroundColor = SystemColors.Window,
-                EditMode = DataGridViewEditMode.EditOnKeystrokeOrF2
-            };
-            g.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "✓", FillWeight = 7, ReadOnly = true });
-            g.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Система", ReadOnly = true, FillWeight = 22 });
-            g.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Размер", ReadOnly = true, FillWeight = 18 });
-            var typeCol = new DataGridViewComboBoxColumn { HeaderText = "Тип изоляции", FillWeight = 38, FlatStyle = FlatStyle.Flat };
-            typeCol.Items.Add(NoIns);
-            foreach (var t in _types) typeCol.Items.Add(t.Name);
-            g.Columns.Add(typeCol);
-            g.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Толщина, мм", FillWeight = 15 });
-
-            // галочка и выпадающий список — с первого щелчка
-            g.CellClick += (o, e) =>
-            {
-                if (e.RowIndex < 0) return;
-                if (e.ColumnIndex == 0)
-                {
-                    if (g.Rows[e.RowIndex].Tag == null) return;
-                    var c = g.Rows[e.RowIndex].Cells[0];
-                    c.Value = !(c.Value is bool b && b);
-                    UpdateTabTitles();
-                }
-                else if (e.ColumnIndex == 3 || e.ColumnIndex == 4)
-                {
-                    g.CurrentCell = g.Rows[e.RowIndex].Cells[e.ColumnIndex];
-                    g.BeginEdit(true);
-                    if (g.EditingControl is ComboBox cb) cb.DroppedDown = true;
-                }
-            };
-            // пробел — переключить галочки у выделенных строк
-            g.KeyDown += (o, e) =>
-            {
-                if (e.KeyCode != Keys.Space || g.IsCurrentCellInEditMode) return;
-                var rows = g.SelectedRows.Cast<DataGridViewRow>().Where(r => r.Tag != null).ToList();
-                if (rows.Count == 0) return;
-                bool on = !rows.All(r => r.Cells[0].Value is bool b && b);
-                foreach (var r in rows) r.Cells[0].Value = on;
-                UpdateTabTitles();
-                e.Handled = true;
-            };
-            g.DataError += (o, e) => { e.ThrowException = false; };
-            return g;
-        }
-
-        void UpdateMode()
-        {
-            bool remove = _rbRemove.Checked;
-            foreach (var g in _grids) { g.Columns[3].Visible = !remove; g.Columns[4].Visible = !remove; }
-            _bulk.Enabled = !_running;
-            _cmbBulkType.Enabled = _tbBulkThick.Enabled = !remove;
-            _btnRun.Text = _running ? "Стоп" : remove ? "Удалить" : "Выполнить";
-        }
-
-        // ------------------------------------------------------------ данные таблиц
-
-        static string Key(int g, string a, string s) => $"{g}|{a}|{s ?? ""}";
-        static string KeyAny(int g, string a) => $"{g}|{a}|*";
-
+        internal void ShowDialog()=>_window.ShowDialog();
+        void Regroup(){if(_filling||_running)return;SaveGridsToMemory();FillGrids();}
+        static void Commit(DataGrid g){g.CommitEdit(DataGridEditingUnit.Cell,true);g.CommitEdit(DataGridEditingUnit.Row,true);}
+        static string Key(int g,string a,string s)=>$"{g}|{a}|{s??""}";
+        static string KeyAny(int g,string a)=>$"{g}|{a}|*";
         void FillGrids()
         {
-            _bySizeShown = _cbBySize.Checked;
-            for (int g = 0; g < 3; g++)
-            {
-                var grid = _grids[g];
-                grid.Rows.Clear();
-                grid.Columns[2].Visible = _bySizeShown;
-                foreach (var (a, sz) in _bySizeShown ? _withSize[g] : _noSize[g])
-                {
-                    _s.Rows.TryGetValue(Key(g, a, sz), out var mem);
-                    if (mem == null) _s.Rows.TryGetValue(KeyAny(g, a), out mem);
-                    string type = mem != null && _typeByName.ContainsKey(mem.TypeName ?? "") ? mem.TypeName : NoIns;
-                    _checkedMem.TryGetValue(Key(g, a, sz), out bool chk);
-                    int i = grid.Rows.Add(chk, a, sz ?? NoValue, type, mem?.Thickness ?? "");
-                    grid.Rows[i].Tag = (a, sz);
+            _filling=true;
+            try{
+                _bySizeShown=_cbBySize.IsChecked==true;
+                for(int g=0;g<3;g++){
+                    var rows=_rows[g];rows.Clear();
+                    foreach(var (a,sz) in _bySizeShown?_withSize[g]:_noSize[g]){
+                        _s.Rows.TryGetValue(Key(g,a,sz),out var mem);
+                        if(mem==null)_s.Rows.TryGetValue(KeyAny(g,a),out mem);
+                        _checkedMem.TryGetValue(Key(g,a,sz),out bool chk);
+                        var row=new InsulationRow{System=a,Size=sz,Checked=chk,Type=mem!=null&&_typeByName.ContainsKey(mem.TypeName??"")?mem.TypeName:NoIns,Thickness=mem?.Thickness??""};
+                        row.PropertyChanged+=(o,e)=>{if(e.PropertyName==nameof(InsulationRow.Checked)&&!_filling)UpdateTabTitles();};rows.Add(row);
+                    }
+                    if(rows.Count==0)rows.Add(new InsulationRow{System="Нет элементов с параметром «"+InsulationData.ParamAbbrev+"»",Placeholder=true,Type=NoIns});
+                    _grids[g].Columns[2].Visibility=_bySizeShown?Visibility.Visible:Visibility.Collapsed;
                 }
-                if (grid.Rows.Count == 0)
-                {
-                    int i = grid.Rows.Add(false, "Нет элементов с параметром «" + InsulationData.ParamAbbrev + "»", "", NoIns, "");
-                    grid.Rows[i].ReadOnly = true;
-                    grid.Rows[i].Tag = null;
-                }
-            }
-            UpdateTabTitles();
-            UpdateMode();
+            }finally{_filling=false;}
+            UpdateTabTitles();UpdateMode();
         }
-
         void SaveGridsToMemory()
         {
-            for (int g = 0; g < 3; g++)
-            {
-                _grids[g].EndEdit();
-                foreach (DataGridViewRow row in _grids[g].Rows)
-                {
-                    if (!(row.Tag is ValueTuple<string, string> tag)) continue;
-                    var (a, sz) = tag;
-                    string k = Key(g, a, sz);
-                    _checkedMem[k] = row.Cells[0].Value is bool b && b;
-                    string type = row.Cells[3].Value as string;
-                    string thick = Convert.ToString(row.Cells[4].Value)?.Trim() ?? "";
-                    if (string.IsNullOrEmpty(type) || type == NoIns) continue;
-                    var mem = new InsRowMemory { TypeName = type, Thickness = thick };
-                    _s.Rows[k] = mem;
-                    _s.Rows[KeyAny(g, a)] = mem; // для другого режима группировки
+            for(int g=0;g<3;g++){
+                Commit(_grids[g]);
+                foreach(var row in _rows[g].Where(r=>!r.Placeholder)){
+                    string k=Key(g,row.System,row.Size);_checkedMem[k]=row.Checked;
+                    if(string.IsNullOrEmpty(row.Type)||row.Type==NoIns)continue;
+                    var mem=new InsRowMemory{TypeName=row.Type,Thickness=row.Thickness?.Trim()??""};
+                    _s.Rows[k]=mem;_s.Rows[KeyAny(g,row.System)]=mem;
                 }
             }
         }
-
-        void SaveSettings()
-        {
-            _s.BySize = _cbBySize.Checked;
-            _s.Scope = (int)CurrentScope();
-            _s.Save();
-        }
-
-        void UpdateTabTitles()
-        {
-            for (int g = 0; g < 3; g++)
-            {
-                var rows = _grids[g].Rows.Cast<DataGridViewRow>().Where(r => r.Tag != null).ToList();
-                int chk = rows.Count(r => r.Cells[0].Value is bool b && b);
-                _tabs.TabPages[g].Text = $"{InsulationData.GroupNames[g]} ({chk}/{rows.Count})";
-            }
-        }
-
-        DataGridView CurrentGrid => _grids[_tabs.SelectedIndex < 0 ? 0 : _tabs.SelectedIndex];
-
+        void SaveSettings(){_s.BySize=_cbBySize.IsChecked==true;_s.Scope=(int)CurrentScope();_s.Save();}
+        void UpdateTabTitles(){for(int g=0;g<3;g++){var rows=_rows[g].Where(r=>!r.Placeholder).ToList();_tabs.SetLabel(g,$"{InsulationData.GroupNames[g]} ({rows.Count(r=>r.Checked)}/{rows.Count})");}}
         void ApplyBulk()
         {
-            var g = CurrentGrid;
-            g.EndEdit();
-            string type = _cmbBulkType.SelectedItem as string ?? NoIns;
-            string thick = _tbBulkThick.Text.Trim();
-            var rows = new HashSet<DataGridViewRow>(g.SelectedRows.Cast<DataGridViewRow>());
-            foreach (DataGridViewCell c in g.SelectedCells) rows.Add(c.OwningRow);
-            foreach (var r in rows.Where(r => r.Tag != null))
-            {
-                r.Cells[3].Value = type;
-                if (thick.Length > 0) r.Cells[4].Value = thick;
-                r.Cells[0].Value = true;
-            }
+            var grid=_grids[_tabs.SelectedIndex];Commit(grid);
+            string type=_cmbBulkType.SelectedItem as string??NoIns,thick=_tbBulkThick.Text.Trim();
+            foreach(var row in grid.SelectedItems.OfType<InsulationRow>().Where(r=>!r.Placeholder).ToList())
+            {row.Type=type;if(thick.Length>0)row.Thickness=thick;row.Checked=true;}
             UpdateTabTitles();
         }
-
-        void SetAllChecked(bool on)
+        void SetAllChecked(bool on){Commit(_grids[_tabs.SelectedIndex]);foreach(var row in _rows[_tabs.SelectedIndex].Where(r=>!r.Placeholder))row.Checked=on;UpdateTabTitles();}
+        InsScope CurrentScope()=>(InsScope)_scope.SelectedIndex;
+        string ScopeText()=>CurrentScope()==InsScope.Selected?"выбранные элементы":CurrentScope()==InsScope.ActiveView?"активный вид":"весь проект";
+        void UpdateMode()
         {
-            var g = CurrentGrid;
-            g.EndEdit();
-            foreach (DataGridViewRow r in g.Rows) if (r.Tag != null) r.Cells[0].Value = on;
-            UpdateTabTitles();
+            bool remove=_mode.SelectedIndex==1;
+            foreach(var grid in _grids){grid.Columns[3].Visibility=grid.Columns[4].Visibility=remove?Visibility.Collapsed:Visibility.Visible;}
+            _cmbBulkType.IsEnabled=_tbBulkThick.IsEnabled=_btnBulk.IsEnabled=!remove&&!_running;
+            _btnRun.Content=_running?"Стоп":remove?"Удалить":"Выполнить";
         }
-
-        InsScope CurrentScope() =>
-            _rbSelected.Checked ? InsScope.Selected : _rbView.Checked ? InsScope.ActiveView : InsScope.Project;
-
-        // ------------------------------------------------------------ запуск
-
         void OnRun()
         {
-            if (_running) { _cancel = true; _btnRun.Enabled = false; return; }
+            if (_running) { _cancel = true; _btnRun.IsEnabled = false; return; }
 
-            bool remove = _rbRemove.Checked;
+            bool remove = _mode.SelectedIndex == 1;
             bool bySize = _bySizeShown;
             var maps = new Dictionary<(string, string), InsRule>[3];
             int rowsTotal = 0;
@@ -332,21 +179,21 @@ namespace VKiPT.Utilities
             for (int g = 0; g < 3; g++)
             {
                 maps[g] = new Dictionary<(string, string), InsRule>();
-                _grids[g].EndEdit();
-                foreach (DataGridViewRow row in _grids[g].Rows)
+                Commit(_grids[g]);
+                foreach (var row in _rows[g])
                 {
-                    if (!(row.Tag is ValueTuple<string, string> tag) || !(row.Cells[0].Value is bool b && b)) continue;
-                    var (a, sz) = tag;
+                    if (row.Placeholder || !row.Checked) continue;
+                    string a=row.System, sz=row.Size;
                     var key = (a, bySize ? sz : null);
                     string label = sz != null ? $"{a} {sz}" : a;
 
                     if (remove) { maps[g][key] = new InsRule(); rowsTotal++; continue; }
 
-                    string typeName = row.Cells[3].Value as string;
+                    string typeName = row.Type;
                     if (string.IsNullOrEmpty(typeName) || typeName == NoIns || !_typeByName.TryGetValue(typeName, out var type))
                     { Log($"Пропущена {label}: не выбран тип изоляции."); continue; }
 
-                    string txt = Convert.ToString(row.Cells[4].Value)?.Trim().Replace(',', '.') ?? "";
+                    string txt = row.Thickness?.Trim().Replace(',', '.') ?? "";
                     if (txt.Length == 0) { Log($"Пропущена {label}: не указана толщина."); continue; }
                     if (!double.TryParse(txt, NumberStyles.Float, CultureInfo.InvariantCulture, out double mm))
                     { Log($"Пропущена {label}: неверная толщина «{txt}»."); continue; }
@@ -359,9 +206,9 @@ namespace VKiPT.Utilities
 
             if (rowsTotal == 0) { Log("Ошибка: не отмечена ни одна подходящая строка."); return; }
 
-            if (remove && MessageBox.Show(this,
+            if (remove && MessageBox.Show(_window,
                     $"Удалить изоляцию у элементов отмеченных систем ({rowsTotal} строк)?\nОбласть: {ScopeText()}.",
-                    Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                    _window.Title, MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
                 return;
 
             SaveGridsToMemory();
@@ -386,48 +233,21 @@ namespace VKiPT.Utilities
             }
         }
 
-        string ScopeText() => _rbSelected.Checked ? "выбранные элементы" : _rbView.Checked ? "активный вид" : "весь проект";
 
         void SetRunning(bool on)
         {
-            _running = on;
-            _cancel = false;
-            foreach (Control c in new Control[] { _gbAction, _cbBySize, _tabs, _gbScope, _btnClose }) c.Enabled = !on;
-            _btnRun.Enabled = true;
-            if (!on) { _bar.Value = 0; _lblStatus.Text = ""; }
-            UpdateMode();
+            _running=on;_cancel=false;
+            foreach(var c in new[]{_action,_bulk,_table,_scopePanel,(FrameworkElement)_btnClose})c.IsEnabled=!on;
+            _btnRun.IsEnabled=true;if(!on){_bar.Value=0;_lblStatus.Text="";}UpdateMode();
         }
-
-        void Log(string text)
-        {
-            _tbLog.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}\r\n");
-        }
-
-        // ------------------------------------------------------------ прогресс (IProgressSink)
-
-        public void Phase(string text, int total)
-        {
-            _bar.Maximum = Math.Max(1, total);
-            _bar.Value = 0;
-            _lblStatus.Text = text;
-            _last = -1000;
-            Pump(0);
-        }
-
-        public void Report(int current)
-        {
-            long t = _tick.ElapsedMilliseconds;
-            if (t - _last < 100 && current < _bar.Maximum) return;
-            _last = t;
-            Pump(current);
-        }
-
+        void Log(string text){_tbLog.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}\r\n");_tbLog.ScrollToEnd();}
+        public void Phase(string text,int total){_bar.Maximum=Math.Max(1,total);_bar.Value=0;_lblStatus.Text=text;_last=-1000;Pump(0);}
+        public void Report(int current){long t=_tick.ElapsedMilliseconds;if(t-_last<100&&current<_bar.Maximum)return;_last=t;Pump(current);}
         void Pump(int current)
         {
-            _bar.Value = Math.Max(0, Math.Min(current, _bar.Maximum));
-            _lblStatus.Text = $"{_bar.Value} из {_bar.Maximum}";
-            Application.DoEvents();
-            if (_cancel) throw new OperationCanceledException();
+            _bar.Value=Math.Max(0,Math.Min(current,_bar.Maximum));_lblStatus.Text=$"{_bar.Value} из {_bar.Maximum}";
+            _window.Dispatcher.Invoke(DispatcherPriority.Background,new Action(()=>{}));
+            if(_cancel)throw new OperationCanceledException();
         }
     }
 }

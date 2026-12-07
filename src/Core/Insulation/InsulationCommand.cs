@@ -34,8 +34,8 @@ namespace VKiPT.Utilities
                 }
 
                 var settings = InsulationSettings.Load();
-                using (var form = new InsulationForm(uidoc, settings, types))
-                    form.ShowDialog(new WindowWrapper(data.Application.MainWindowHandle));
+                var form = new InsulationForm(uidoc, settings, types, data.Application.MainWindowHandle);
+                form.ShowDialog();
                 return Result.Succeeded;
             }
             catch (Exception ex)

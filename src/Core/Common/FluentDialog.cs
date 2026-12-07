@@ -58,7 +58,7 @@ namespace VKiPT.Utilities
             Caption("×","Закрыть",()=>Close());
             var caption=Text(title,14,Ink);caption.FontWeight=FontWeights.SemiBold;caption.Margin=new Thickness(12,0,8,0);caption.VerticalAlignment=VerticalAlignment.Center;caption.TextWrapping=TextWrapping.NoWrap;caption.TextTrimming=TextTrimming.CharacterEllipsis;
             header.Children.Add(caption);
-            footer=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(12,6,12,12)};
+            footer=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(12,6,12,12),Visibility=Visibility.Collapsed};
             DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
         }
         internal TextBlock Text(string text,double size=13,Brush brush=null)=>new TextBlock{Text=text??"",FontSize=size,Foreground=brush??Ink,TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center};
@@ -94,6 +94,7 @@ namespace VKiPT.Utilities
         }
         internal void SetActions(string save,Func<bool> commit)
         {
+            footer.Visibility=Visibility.Visible;
             var cancel=MakeButton("Отмена");cancel.IsCancel=true;footer.Children.Add(cancel);
             var ok=MakeButton(save,true);ok.IsDefault=true;ok.Click+=(s,e)=>{if(commit())DialogResult=true;};footer.Children.Add(ok);
         }
@@ -111,6 +112,8 @@ namespace VKiPT.Utilities
             for(int i=0;i<options.Length;i++){int index=i;var b=dialog.MakeButton(options[i]);b.Click+=(s,e)=>Select(index);buttons[i]=b;Children.Add(b);}
             Select(selected);
         }
+        internal void SetLabel(int index,string label)=>buttons[index].Content=label;
+        internal void SetOptionEnabled(int index,bool enabled)=>buttons[index].IsEnabled=enabled;
         internal void Select(int selected)
         {
             if(selected<0||selected>=buttons.Length)selected=0;
