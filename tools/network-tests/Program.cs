@@ -182,6 +182,7 @@ static class Program
         BundleTests.Run(Check);
         HotUpdateTests.Run(Check);
         PipeSpacingTests.Run(Check);
+        InheritElevationTests.Run(Check);
         VisLinkNameTests.Run(Check);
         TaskDateGroupTests.Run(Check);
         GitHubTransportTests.Run(Check);

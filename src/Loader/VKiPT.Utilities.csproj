@@ -44,6 +44,7 @@
   <ItemGroup>
     <Compile Include="..\Shared\FeatureKeys.cs" Link="Shared\FeatureKeys.cs" />
     <Compile Include="..\Shared\PipeSpacingGeometry.cs" Link="Shared\PipeSpacingGeometry.cs" />
+    <Compile Include="..\Shared\InheritElevationActivationGate.cs" Link="Shared\InheritElevationActivationGate.cs" />
     <Compile Include="..\Shared\VersionSnapshots.cs" Link="Shared\VersionSnapshots.cs" />
     <Compile Include="..\Shared\MetadataWorkerPackage.cs" Link="Shared\MetadataWorkerPackage.cs" />
     <Compile Include="..\Core\Update\ReleaseChannel.cs" Link="PublicUpdate\ReleaseChannel.cs" />

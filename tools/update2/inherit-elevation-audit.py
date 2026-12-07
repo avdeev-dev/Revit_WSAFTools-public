@@ -1,0 +1,47 @@
+"""Static acceptance checks for the inherit-elevation toggle state and one-shot activation."""
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[2]
+
+def read(path):
+    return (root / path).read_text(encoding="utf-8-sig")
+
+source = read("src/Loader/InheritElevation.cs")
+tests = read("tools/network-tests/InheritElevationTests.cs")
+program = read("tools/network-tests/Program.cs")
+loader_project = read("src/Loader/VKiPT.Utilities.csproj")
+test_project = read("tools/network-tests/NetworkTests.csproj")
+workflow = read(".github/workflows/command-strip-4.7.0-wip.yml")
+build = read("tools/update2/panehost/build.ps1")
+baseline = read("tools/update2/panehost/baseline.json")
+
+if "target.IsChecked = true;\n                        if (handler != null) handler.Execute(target);" not in source:
+    raise SystemExit("Native toggle must be checked before invoking its command handler")
+if "Activation.MarkInvoked(context);" not in source:
+    raise SystemExit("One-shot activation latch is not marked after command execution")
+if "if (!target.IsChecked) target.IsChecked = true;" not in source:
+    raise SystemExit("Stale native checked state is not reasserted")
+if "if (target == null || !target.IsEnabled || !target.IsVisible)" not in source or "Activation.Reset();" not in source:
+    raise SystemExit("Activation latch is not reset when the contextual target disappears")
+if "_lastPress" in source or "h.Execute(tb)" in source:
+    raise SystemExit("Legacy repeated command execution remains")
+if 'Button.ItemText = Enabled ? "Наследовать отметку: вкл" : "Наследовать отметку";' not in source:
+    raise SystemExit("Plugin ribbon button does not expose a persistent on/off label")
+print("PASS: native toggle state is set before command invocation")
+print("PASS: one-shot activation latch prevents repeated command toggles")
+print("PASS: missing/hidden/disabled contextual target resets the latch")
+print("PASS: plugin ribbon button exposes explicit enabled label")
+
+if "InheritElevationActivationGate" not in loader_project or "InheritElevationActivationGate" not in test_project:
+    raise SystemExit("Shared activation gate is not linked into loader and tests")
+if "InheritElevationTests.Run(Check);" not in program or "inherit-elevation-audit.py" not in workflow:
+    raise SystemExit("Regression tests/audit are not wired into CI")
+if "inherit elevation does not re-execute when AdWindows leaves IsChecked false" not in tests:
+    raise SystemExit("Regression test for stale IsChecked is missing")
+print("PASS: activation-gate regression tests are included in CI")
+
+if "if($v -ne '4.7.4'" not in build:
+    raise SystemExit("Candidate build script does not validate VERSION 4.7.4")
+if '"hotVersion1": "4.7.5"' not in baseline or '"hotVersion2": "4.7.6"' not in baseline or '"changedLoaderVersion": "4.7.7"' not in baseline:
+    raise SystemExit("Hot-update smoke fixture versions collide with candidate version")
+print("PASS: 4.7.4 build gate and non-colliding hot-update fixture versions")

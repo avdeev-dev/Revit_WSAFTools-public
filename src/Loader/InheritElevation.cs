@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -7,21 +8,23 @@ using System.Windows.Threading;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
+using VKiPT.Utilities.Shared;
 using AW = Autodesk.Windows;
 
 namespace VKiPT.Utilities.Loader
 {
     /// <summary>
-    /// «Наследовать отметку»: пока режим включён, плагин следит за лентой Revit и, как только появляется
-    /// вкладка размещения трубы с выключенной кнопкой «Наследовать отметку», нажимает её.
-    /// Это покрывает команду «Труба», повторный старт после Esc и «Создать аналог».
-    /// Живёт в загрузчике (один экземпляр на сеанс) — ядро обновляется без перезапуска, а таймер должен быть один.
+    /// «Наследовать отметку»: пока режим включён, плагин следит за контекстной вкладкой размещения трубы
+    /// и активирует встроенный переключатель Revit при каждом новом появлении этой вкладки.
+    /// Программный ICommand.Execute сам по себе не обязан переключать IsChecked как физический клик,
+    /// поэтому состояние фиксируется отдельно и команда не нажимается повторно на каждом такте таймера.
     /// </summary>
     public static class InheritElevation
     {
         static DispatcherTimer _timer;
-        static DateTime _lastPress = DateTime.MinValue;
+        static DateTime _lastAttempt = DateTime.MinValue;
         static DateTime _lastAccessCheck = DateTime.MinValue;
+        static readonly InheritElevationActivationGate Activation = new InheritElevationActivationGate();
         public static PushButton Button;
         public static bool Enabled { get; private set; }
 
@@ -39,11 +42,14 @@ namespace VKiPT.Utilities.Loader
         static void Set(bool on, bool save)
         {
             Enabled = on;
+            Activation.Reset();
+            _lastAttempt = DateTime.MinValue;
+
             if (on)
             {
                 if (_timer == null)
                 {
-                    // таймер интерфейсного потока Revit: обращения к ленте — только из него
+                    // Таймер работает в UI-потоке Revit; AdWindows не трогаем из фонового потока.
                     _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(200) };
                     _timer.Tick += (s, e) => Tick();
                 }
@@ -53,14 +59,14 @@ namespace VKiPT.Utilities.Loader
 
             if (Button != null)
             {
-                Button.LargeImage = App.Icon(on ? "inherit_on32.png" : "inherit_off32.png");
-                Button.Image = App.Icon(on ? "inherit_on16.png" : "inherit_off16.png");
+                RefreshIcons();
                 string tip = on
-                    ? "Включено: «Наследовать отметку» нажимается автоматически при размещении трубы. Нажмите, чтобы выключить."
-                    : "Выключено. Нажмите, чтобы плагин сам включал «Наследовать отметку» при команде «Труба», после Esc и при «Создать аналог».";
+                    ? "Включено: плагин автоматически активирует встроенное «Наследовать отметку» при размещении трубы, после Esc и при «Создать аналог». Нажмите, чтобы выключить."
+                    : "Выключено. Нажмите, чтобы автоматически включать встроенное «Наследовать отметку» при команде «Труба», после Esc и при «Создать аналог».";
                 App.RememberTip(Button.Name, tip);
                 try { Button.ToolTip = App.TipsEnabled() ? tip : ""; } catch { }
             }
+
             if (save)
                 try
                 {
@@ -104,7 +110,14 @@ namespace VKiPT.Utilities.Loader
             }
         }
 
-        /// <summary>Тема Revit сменилась — значок переключателя под новую тему.</summary>
+        static string ContextKey(AW.RibbonTab tab, AW.RibbonToggleButton button)
+        {
+            string tabId = string.IsNullOrWhiteSpace(tab.Id) ? Norm(tab.Title) : tab.Id;
+            string buttonId = string.IsNullOrWhiteSpace(button.Id) ? Norm(button.Text) : button.Id;
+            return tabId + "|" + buttonId;
+        }
+
+        /// <summary>Тема Revit сменилась — значок и подпись переключателя под новую тему и состояние.</summary>
         public static void RefreshIcons()
         {
             try
@@ -112,22 +125,29 @@ namespace VKiPT.Utilities.Loader
                 if (Button == null) return;
                 Button.LargeImage = App.Icon(Enabled ? "inherit_on32.png" : "inherit_off32.png");
                 Button.Image = App.Icon(Enabled ? "inherit_on16.png" : "inherit_off16.png");
+                Button.ItemText = Enabled ? "Наследовать отметку: вкл" : "Наследовать отметку";
             }
             catch { }
         }
 
         static void Tick()
         {
-            if ((DateTime.UtcNow - _lastAccessCheck).TotalSeconds >= 5)
+            if (!Enabled) return;
+
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastAccessCheck).TotalSeconds >= 5)
             {
-                _lastAccessCheck = DateTime.UtcNow;
+                _lastAccessCheck = now;
                 if (!App.CanUse("InheritElevation")) { Set(false, save: false); return; }
             }
+
             try
             {
                 var ribbon = AW.ComponentManager.Ribbon;
-                if (ribbon == null) return;
-                if ((DateTime.Now - _lastPress).TotalMilliseconds < 700) return;   // дать Revit обновить состояние кнопки
+                if (ribbon == null) { Activation.Reset(); return; }
+
+                AW.RibbonToggleButton target = null;
+                string context = null;
 
                 foreach (var tab in ribbon.Tabs)
                 {
@@ -135,20 +155,57 @@ namespace VKiPT.Utilities.Loader
                     foreach (var panel in tab.Panels)
                     {
                         if (panel?.Source == null) continue;
-                        foreach (var it in Walk(panel.Source.Items))
+                        foreach (var item in Walk(panel.Source.Items))
                         {
-                            if (!(it is AW.RibbonToggleButton tb) || !IsInheritElevation(tb)) continue;
-                            if (tb.IsChecked || !tb.IsEnabled || !tb.IsVisible) return;
-                            var h = tb.CommandHandler;
-                            if (h != null && h.CanExecute(tb)) h.Execute(tb);
-                            else tb.IsChecked = true;
-                            _lastPress = DateTime.Now;
-                            return;
+                            if (!(item is AW.RibbonToggleButton button) || !IsInheritElevation(button)) continue;
+                            target = button;
+                            context = ContextKey(tab, button);
+                            break;
                         }
+                        if (target != null) break;
                     }
+                    if (target != null) break;
                 }
+
+                if (target == null || !target.IsEnabled || !target.IsVisible)
+                {
+                    Activation.Reset();
+                    return;
+                }
+
+                if (Activation.ShouldInvoke(context, target.IsChecked, target.IsEnabled, target.IsVisible))
+                {
+                    if ((now - _lastAttempt).TotalMilliseconds < 700) return;
+                    _lastAttempt = now;
+
+                    var handler = target.CommandHandler;
+                    if (handler != null && !handler.CanExecute(target)) return;
+
+                    bool wasChecked = target.IsChecked;
+                    try
+                    {
+                        // Повторяем порядок обычного ToggleButton: сначала меняется IsChecked, затем вызывается команда.
+                        target.IsChecked = true;
+                        if (handler != null) handler.Execute(target);
+                        if (!target.IsChecked) target.IsChecked = true;
+                        Activation.MarkInvoked(context);
+                    }
+                    catch
+                    {
+                        try { target.IsChecked = wasChecked; } catch { }
+                        throw;
+                    }
+                    return;
+                }
+
+                // После первого вызова не переключаем команду повторно, даже если AdWindows
+                // не отразил IsChecked. Восстанавливаем только визуальное состояние.
+                if (!target.IsChecked) target.IsChecked = true;
             }
-            catch { /* лента в переходном состоянии — попробуем на следующем такте */ }
+            catch (Exception ex)
+            {
+                Trace.WriteLine("VKiPT inherit elevation ribbon state: " + ex);
+            }
         }
     }
 
