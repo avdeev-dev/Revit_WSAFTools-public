@@ -35,9 +35,9 @@ if start < 0 or end < 0:
 startup = loader[start:end]
 if "if (uiapp.ActiveUIDocument == null) return;" not in startup:
     raise SystemExit("Startup does not wait for an active model")
-if "RestoreCommandStrip" not in startup or "app.Idling -= StartTasksOnce" not in startup:
+if "RestoreCommandStrip" not in startup or "_tasksApp.Idling -= StartTasksOnce" not in startup:
     raise SystemExit("Startup does not restore and then release its Idling hook")
-if startup.find("RestoreCommandStrip") > startup.find("app.Idling -= StartTasksOnce"):
+if startup.find("RestoreCommandStrip") > startup.find("_tasksApp.Idling -= StartTasksOnce"):
     raise SystemExit("Idling hook is removed before restoration")
 print("PASS: startup waits for first active model, restores saved strips, then unsubscribes")
 
