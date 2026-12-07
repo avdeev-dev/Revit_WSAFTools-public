@@ -1,8 +1,8 @@
 {
   "repository": "avdeev-dev/Revit_WSAFTools-public",
-  "commit": "1fecd6e7b01ff270fd04fc797ca8f091fe36be9d",
-  "branch": "dev/update-2.2-command-strip-4.6.3",
-  "run": 47692385867,
-  "artifact": "Tools-4.6.3-COMMAND-STRIP-Revit",
-  "version": "4.6.3"
+  "commit": "276af5f9ef208c00b1a8d76aa8ba38df0138608b",
+  "branch": "dev/update-2.3-multiribbon-4.7.0",
+  "run": 47697296254,
+  "artifact": "Tools-4.7.0-CANDIDATE-Revit",
+  "version": "4.7.0"
 }

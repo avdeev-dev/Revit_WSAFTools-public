@@ -83,9 +83,10 @@ namespace VKiPT.Utilities
             row2.Children.Add(_search); row2.Children.Add(_banner);
             Grid.SetRow(row2, 2); Children.Add(row2);
 
-            _items = strip&&full?(Panel)new System.Windows.Controls.Primitives.UniformGrid{Columns=1}:new StackPanel();
+            _items = strip&&full?(Panel)new Grid():new StackPanel();
             _items.Margin=new Thickness(4,2,4,4);
             _scroll = new ScrollViewer { Content = _items, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+            if(strip)FluentScroll.Apply(_scroll,_bg,_stripBorder,_tabOn);
             Grid.SetRow(_scroll, 4); Children.Add(_scroll);
             if(strip){Width=Math.Min(350,maxWidth);MaxHeight=maxHeight;Height=double.NaN;RowDefinitions[4].Height=GridLength.Auto;_scroll.MaxHeight=Math.Max(80,maxHeight-112);}
 
@@ -230,6 +231,7 @@ namespace VKiPT.Utilities
         void RenderList()
         {
             _items.Children.Clear();
+            if(_items is Grid empty){empty.RowDefinitions.Clear();empty.ColumnDefinitions.Clear();}
             if (!_snap.ViewOk || _detached) return;
             var expected = _snap;
             string q = (_search.Text ?? "").Trim();
@@ -238,7 +240,7 @@ namespace VKiPT.Utilities
             if (_tab == 0)
             {
                 var labels=VisLinkNames.Labels(_snap.Links.Select(x=>x.Name),_vs.LinkAliases);
-                foreach (var it in _snap.Links.Where(x => !_vs.HiddenLinks.Contains(x.Name) && (Match(x.Name) || Match(x.WsName)||Match(labels[x.Name]))))
+                foreach (var it in _snap.Links.Where(x => !_vs.HiddenLinks.Contains(x.Name) && (Match(x.Name) || Match(x.WsName)||Match(labels[x.Name]))).OrderBy(x=>labels[x.Name],StringComparer.CurrentCultureIgnoreCase).ThenBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(x=>x.Id))
                 {
                     string label=labels[it.Name];
                     string details=it.Name+(string.IsNullOrEmpty(it.WsName)?"":"\nРН: "+it.WsName);
@@ -260,7 +262,7 @@ namespace VKiPT.Utilities
             {
                 var list = _section == 0 ? _snap.Model : _section == 1 ? _snap.Annot : _snap.Filters;
                 var hidden = _section == 0 ? _vs.HiddenModel : _section == 1 ? _vs.HiddenAnnot : null;
-                foreach (var it in list.Where(x => (hidden == null || !hidden.Contains(x.Name)) && Match(x.Name)))
+                foreach (var it in list.Where(x => (hidden == null || !hidden.Contains(x.Name)) && Match(x.Name)).OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(x=>x.Id))
                 {
                     long id = it.Id;
                     _items.Children.Add(Item(it.Name, "", it.On, true, _section == 2
@@ -269,11 +271,11 @@ namespace VKiPT.Utilities
                 }
                 if (list.Count == 0) _items.Children.Add(Note(_section == 2 ? "На виде нет фильтров." : "Нет категорий."));
             }
-            if(_strip&&_full&&_items is System.Windows.Controls.Primitives.UniformGrid grid)
+            if(_strip&&_full&&_items is Grid grid)
             {
                 int rows=Math.Max(1,(int)((_maxHeight-112)/26));
                 int cols=Math.Max(1,Math.Min(5,Math.Min((int)(_maxWidth/230),(int)Math.Ceiling(_items.Children.Count/(double)rows))));
-                grid.Columns=cols;
+                ColumnMajorLayout.Apply(grid,cols);
                 Width=Math.Min(_maxWidth,Math.Max(300,cols*230));
             }
         }

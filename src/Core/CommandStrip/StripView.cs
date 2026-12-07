@@ -28,7 +28,9 @@ namespace VKiPT.Utilities
         internal bool AtTop => top;
         internal bool HasTasks=>showTasks;
         internal bool HasVisibility=>showVisibility;
-        private readonly StackPanel root, tasksRow, visibilityRow;
+        private readonly StackPanel root, tasksRow, visibilityRow, visibilityActions;
+        private readonly Grid topGrid, visibilityGrid;
+        private readonly Brush temporaryOff, temporaryOn, temporaryInk, temporaryActiveInk;
         private readonly ScrollViewer taskScroll, visibilityScroll;
         private readonly Popup flyout;
         private readonly DispatcherTimer openTimer, closeTimer;
@@ -77,6 +79,10 @@ namespace VKiPT.Utilities
             Accent=StripFluentStyle.BrushOf(palette.Accent);
             BlueBg=StripFluentStyle.BrushOf(palette.Sel);
             if(SystemParameters.HighContrast){Ink=SystemColors.ControlTextBrush;Muted=SystemColors.ControlTextBrush;BorderBrushSoft=SystemColors.ControlTextBrush;}
+            temporaryOff=SystemParameters.HighContrast?SystemColors.ControlBrush:B(dark?"#554661":"#E9DFF2");
+            temporaryOn=SystemParameters.HighContrast?SystemColors.HighlightBrush:B(dark?"#765399":"#D2B5EC");
+            temporaryInk=SystemParameters.HighContrast?SystemColors.ControlTextBrush:B(dark?"#F0E1FF":"#56366E");
+            temporaryActiveInk=SystemParameters.HighContrast?SystemColors.HighlightTextBrush:B(dark?"#FFFFFF":"#38204D");
             buttonTemplate=StripFluentStyle.ButtonTemplate(Accent);
             Background=Surface;
             Foreground=Ink;
@@ -89,14 +95,15 @@ namespace VKiPT.Utilities
             root=new StackPanel { Margin=new Thickness(5,1,5,1) };
             var chrome=new Border { BorderBrush=BorderBrushSoft,BorderThickness=new Thickness(0),Background=Surface,Child=root };
             Content=chrome;
-            var topGrid=new Grid();
+            topGrid=new Grid();
             topGrid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+            topGrid.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
             topGrid.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
             tasksRow=new StackPanel{Orientation=Orientation.Horizontal};
             taskScroll=Scroll(tasksRow);
             topGrid.Children.Add(taskScroll);
             service=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
-            Grid.SetColumn(service,1); topGrid.Children.Add(service);
+            Grid.SetColumn(service,2); topGrid.Children.Add(service);
             var move=Button("⇅",Muted,Surface);move.ToolTip="Переместить вверх / вниз";
             move.Click+=(s,e)=>{CloseMenu();if(MoveRequested!=null)MoveRequested(!top);else{top=!top;StripLocal.SaveTop(top);LayoutChanged?.Invoke();}};
             move.ToolTip=showTasks&&showVisibility?"Переместить обе ленты; раздельное положение — в настройках":"Переместить эту ленту вверх / вниз";
@@ -118,7 +125,12 @@ namespace VKiPT.Utilities
             root.Children.Add(topGrid);
             visibilityRow=new StackPanel{Orientation=Orientation.Horizontal};
             visibilityScroll=Scroll(visibilityRow);
-            root.Children.Add(visibilityScroll);
+            visibilityGrid=new Grid();
+            visibilityGrid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+            visibilityGrid.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+            visibilityGrid.Children.Add(visibilityScroll);
+            visibilityActions=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(5,0,0,0)};
+            root.Children.Add(visibilityGrid);
 
             flyoutBody=new Border {Background=PopupSurface,BorderBrush=BorderBrushSoft,BorderThickness=new Thickness(1),CornerRadius=StripFluentStyle.FlyoutRadius,Padding=new Thickness(12),MaxHeight=900,MinWidth=290,MaxWidth=1600,SnapsToDevicePixels=true,UseLayoutRounding=true};
             // WPF's normal transparent popup; animate only opacity, never geometry.
@@ -175,7 +187,10 @@ namespace VKiPT.Utilities
                 density==StripDensity.Compact?"Компактный":"Минимальный";
             densityButton.ToolTip="Высота панели: "+densityButton.Content+". Нажмите для переключения режима";
             foreach(var b in service.Children.OfType<Button>())SizeStripButton(b);
-            visibilityScroll.Visibility=showTasks&&showVisibility&&density!=StripDensity.Minimal?Visibility.Visible:Visibility.Collapsed;
+            bool separateRow=showTasks&&showVisibility&&density!=StripDensity.Minimal;
+            visibilityGrid.Visibility=separateRow?Visibility.Visible:Visibility.Collapsed;
+            if(visibilityActions.Parent is Panel oldParent)oldParent.Children.Remove(visibilityActions);
+            if(showVisibility){Grid.SetColumn(visibilityActions,1);(separateRow?visibilityGrid:topGrid).Children.Add(visibilityActions);}
             RenderTasks();
             RenderVisibility();
             Height=StripHeight;
@@ -289,6 +304,7 @@ namespace VKiPT.Utilities
         {
             temporaryViewButton=null;
             ClearRow(visibilityRow);
+            ClearRow(visibilityActions);
             if(visService==null||!showVisibility)return;
             var row=!showTasks||density==StripDensity.Minimal?tasksRow:visibilityRow;
             AddStripLabel(row,"Видимость",Muted,true);
@@ -303,18 +319,18 @@ namespace VKiPT.Utilities
                 SizeStripButton(temporaryViewButton);
                 ToolTipService.SetShowOnDisabled(temporaryViewButton,true);
                 temporaryViewButton.Click+=(s,e)=>CrashLog.Safe(()=>{CloseMenu();visService.ToggleTemporaryView();UpdateTemporaryViewButton();},"временные свойства вида");
-                row.Children.Add(temporaryViewButton);
+                visibilityActions.Children.Add(temporaryViewButton);
                 UpdateTemporaryViewButton();
             }
-            if(!hiddenButtons.Contains("vis-settings"))AddAction(row,"⚙",()=>visService.ShowStripSettings(new WindowWrapper(owner)),"Настройки видимости");
+            if(!hiddenButtons.Contains("vis-settings"))AddAction(visibilityActions,"⚙",()=>visService.ShowStripSettings(new WindowWrapper(owner)),"Настройки видимости");
         }
         private void UpdateTemporaryViewButton()
         {
             if(temporaryViewButton==null||visService==null)return;
             bool enabled=visService.TemporaryViewState(out bool active);
             temporaryViewButton.IsEnabled=enabled;
-            temporaryViewButton.Background=active?BlueBg:ButtonFill;
-            temporaryViewButton.Foreground=active?Accent:Ink;
+            temporaryViewButton.Background=active?temporaryOn:temporaryOff;
+            temporaryViewButton.Foreground=active?temporaryActiveInk:temporaryInk;
             temporaryViewButton.Content=active?"✓ Временный вид":"Временный вид";
             temporaryViewButton.ToolTip=TemporaryViewTip+(enabled?"":"\nНедоступно или выполняется изменение.")+(string.IsNullOrEmpty(visService.TemporaryViewError)?"":"\n"+visService.TemporaryViewError);
         }
@@ -362,7 +378,7 @@ namespace VKiPT.Utilities
             }
             if(all.Count==0)stack.Children.Add(Label("Нет задач",Muted));
             if(all.Count>50)stack.Children.Add(Label("Ещё "+(all.Count-50)+" — в полном списке",Muted));
-            return new ScrollViewer{Content=stack,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxHeight=380};
+            return FluentScroll.Create(stack,PopupSurface,BorderBrushSoft,Accent,380);
         }
         private FrameworkElement SettingsMenu()
         {
@@ -413,7 +429,7 @@ namespace VKiPT.Utilities
                 CloseMenu();CommandStripSession.ReloadSettings();
             };
             stack.Children.Add(apply);
-            return new ScrollViewer{Content=stack,MaxHeight=600,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+            return FluentScroll.Create(stack,PopupSurface,BorderBrushSoft,Accent,600);
         }
         private void ReleaseVisibility()
         {
@@ -423,7 +439,7 @@ namespace VKiPT.Utilities
         }
         private FrameworkElement VisibilityMenu(string key)
         {
-            var stack=MenuHeader(key);
+            var stack=MenuHeader(key=="Связи"?"Видимость связи":key);
             // Use current monitor limits; full mode uses multiple columns and
             // only scrolls when the list cannot physically fit.
             var screen=System.Windows.Forms.Screen.FromHandle(owner).WorkingArea;

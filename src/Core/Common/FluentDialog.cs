@@ -86,7 +86,7 @@ namespace VKiPT.Utilities
             StripFluentStyle.StyleSearch(tb,Card,Ink,BorderBrushSoft,Accent);return tb;
         }
         internal Border Panel(UIElement child)=>new Border{Child=child,Background=Card,BorderBrush=BorderBrushSoft,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(8),Padding=new Thickness(10),Margin=new Thickness(3)};
-        internal ScrollViewer Scroll(UIElement child)=>new ScrollViewer{Content=child,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,CanContentScroll=false};
+        internal ScrollViewer Scroll(UIElement child)=>FluentScroll.Create(child,Card,BorderBrushSoft,Accent);
         internal void SetBody(UIElement element)
         {
             if(body!=null)root.Children.Remove(body);

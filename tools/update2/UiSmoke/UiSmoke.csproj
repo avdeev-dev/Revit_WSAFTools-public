@@ -16,6 +16,8 @@
   <Compile Include="../../../src/Core/Common/FluentDialog.cs" Link="FluentDialog.cs"/>
   <Compile Include="../../../src/Core/CommandStrip/StripFluentStyle.cs" Link="StripFluentStyle.cs"/>
   <Compile Include="../../../src/Core/Common/ExperimentalMode.cs" Link="ExperimentalMode.cs"/>
+  <Compile Include="../../../src/Core/Common/ColumnMajorLayout.cs" Link="ColumnMajorLayout.cs"/>
+  <Compile Include="../../../src/Core/Common/FluentScroll.cs" Link="FluentScroll.cs"/>
  </ItemGroup>
  <ItemGroup Condition="'$(TargetFramework)' == 'net48'"><Reference Include="System.Drawing"/></ItemGroup>
 </Project>

@@ -90,6 +90,7 @@ namespace VKiPT.Utilities
             foreach(string name in links.Concat(s.HiddenLinks).Concat(s.LinkAliases.Keys).Distinct().OrderBy(n=>n,NaturalComparer.Instance))
             {
                 var row=Columns();row.Background=linkRows.Count%2==0?d.Card:d.Alternate;
+                row.MinHeight=34;
                 var check=d.Check("",!s.HiddenLinks.Contains(name));check.HorizontalAlignment=HorizontalAlignment.Center;
                 System.Windows.Automation.AutomationProperties.SetName(check,"Показывать "+name);
                 var alias=d.Edit(s.LinkAliases.TryGetValue(name,out var value)?value:"",80);
@@ -101,7 +102,7 @@ namespace VKiPT.Utilities
             FrameworkElement Page(UIElement list,Action<bool> select)
             {
                 var p=new DockPanel();
-                var bar=new StackPanel{Orientation=Orientation.Horizontal};
+                var bar=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,8,0,0)};
                 var all=d.MakeButton("Все");var none=d.MakeButton("Ничего");
                 all.Click+=(o,e)=>select(true);none.Click+=(o,e)=>select(false);
                 bar.Children.Add(all);bar.Children.Add(none);DockPanel.SetDock(bar,Dock.Bottom);p.Children.Add(bar);

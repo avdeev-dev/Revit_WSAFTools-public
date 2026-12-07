@@ -1,4 +1,4 @@
-name: Tools 4.7.0 local integration candidate
+name: Tools 4.7.1 local integration candidate
 on:
   push:
     branches: ['dev/update-2.3-multiribbon-4.7.0']
@@ -42,7 +42,7 @@ jobs:
         run: ./tools/update2/panehost/build.ps1 -Year '${{ matrix.year }}'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Tools-4.7.0-CANDIDATE-Revit${{ matrix.year }}
+          name: Tools-4.7.1-CANDIDATE-Revit${{ matrix.year }}
           path: tasks-output/
           if-no-files-found: error
           retention-days: 30
