@@ -29,8 +29,8 @@ namespace VKiPT.Utilities
             try
             {
                 LowHeightForm f;
-                using (f = new LowHeightForm(doc))
-                    if (f.ShowDialog(owner) != DialogResult.OK) return Result.Cancelled;
+                using (f = new LowHeightForm(doc,data.Application.MainWindowHandle))
+                    if (!f.ShowDialog()) return Result.Cancelled;
 
                 // область проверки — рамкой на плане
                 if (f.Options.AreaMode)

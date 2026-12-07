@@ -155,3 +155,7 @@ Follow-up static compile review found remaining qualified `Grid.SetColumn` calls
 
 ## 4.7.3 WIP: first large settings dialog migration
 Replaced the above-ceiling settings form with an owned WPF FluentDialog. Kept AbCeilingService, AbOptions, source/link transforms, INI key/value format, category/workset/level selection semantics, mark settings and the post-dialog PickBox flow unchanged. Added shared WPF RGB color picker; color edits commit only on confirmation. Build and live Revit validation pending.
+
+
+## 4.7.3 WIP: low-height settings migration
+Migrated the low-height settings form to owned WPF FluentDialog with four task-oriented pages. Kept LowHeightService, LhOptions, link/source transforms, dual-zone selection, workset/category/level semantics, INI key/value format, area PickBox flow and post-dialog analysis/draw path unchanged. Reused the WPF RGB color picker. Build and live Revit validation pending.
