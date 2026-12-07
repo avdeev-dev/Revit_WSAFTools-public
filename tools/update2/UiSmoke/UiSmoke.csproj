@@ -23,6 +23,8 @@
   <Compile Include="../../../src/Core/Insulation/InsulationRow.cs" Link="InsulationRow.cs"/>
   <Compile Include="../../../src/Core/Insulation/AutoInsDraftRow.cs" Link="AutoInsDraftRow.cs"/>
   <Compile Include="../../../src/Core/Common/FluentCheckList.cs" Link="FluentCheckList.cs"/>
+  <Compile Include="../../../src/Core/Common/FluentNumberField.cs" Link="FluentNumberField.cs"/>
+  <Compile Include="../../../src/Core/Common/FluentColorPicker.cs" Link="FluentColorPicker.cs"/>
   <Compile Include="../../../src/Core/Tasks/TaskEditorInput.cs" Link="TaskEditorInput.cs"/>
   <Compile Include="../../../src/Core/Tasks/TaskListQuery.cs" Link="TaskListQuery.cs"/>
  </ItemGroup>

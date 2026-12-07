@@ -58,5 +58,16 @@ print("Dialog source files:", len(rows), "; WPF FluentDialog:", counts["WPF Flue
       "; custom WPF:", counts["WPF custom window"],
       "; WinForms:", counts["WinForms with FluentTheme"] + counts["WinForms pending redesign"],
       "; native pane references:", len(panes))
+winforms = counts["WinForms with FluentTheme"] + counts["WinForms pending redesign"]
 if panes:
     raise SystemExit("Native pane implementation remains")
+if winforms:
+    raise SystemExit("WinForms windows remain; WPF migration is incomplete")
+for required in (
+    "src/Core/CeilingSpace/AbCeilingForm.cs",
+    "src/Core/LowHeight/LowHeightForm.cs",
+    "src/Core/ClearHeight/SettingsForm.cs",
+):
+    source = (root / required).read_text(encoding="utf-8-sig")
+    if "new FluentDialog(" not in source or re.search(r"System\.Windows\.Forms|:\s*Form\b", source):
+        raise SystemExit("Expected WPF FluentDialog migration missing: " + required)

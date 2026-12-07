@@ -10,6 +10,8 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Autodesk.Revit.DB;
 using WpfGrid = System.Windows.Controls.Grid;
+using WpfVisibility = System.Windows.Visibility;
+using WpfColor = System.Windows.Media.Color;
 using BIC = Autodesk.Revit.DB.BuiltInCategory;
 
 namespace VKiPT.Utilities
@@ -106,8 +108,8 @@ namespace VKiPT.Utilities
         void AddTabs(StackPanel body,string[] names,UIElement[] pages)
         {
             var tabs=new FluentChoice(_dialog,names,0);tabs.Margin=new Thickness(0,0,0,8);body.Children.Add(tabs);
-            for(int i=0;i<pages.Length;i++){pages[i].Visibility=i==0?Visibility.Visible:Visibility.Collapsed;body.Children.Add(pages[i]);}
-            tabs.Changed+=i=>{for(int k=0;k<pages.Length;k++)pages[k].Visibility=k==i?Visibility.Visible:Visibility.Collapsed;};
+            for(int i=0;i<pages.Length;i++){pages[i].Visibility=i==0?WpfVisibility.Visible:WpfVisibility.Collapsed;body.Children.Add(pages[i]);}
+            tabs.Changed+=i=>{for(int k=0;k<pages.Length;k++)pages[k].Visibility=k==i?WpfVisibility.Visible:WpfVisibility.Collapsed;};
         }
         void BuildUi()
         {
@@ -317,7 +319,7 @@ namespace VKiPT.Utilities
         }
         void PaintDisc(DisciplineEditor ed)
         {
-            var d=ed.Model;var c=Color.FromRgb(d.R,d.G,d.B);
+            var d=ed.Model;var c=WpfColor.FromRgb(d.R,d.G,d.B);
             ed.Color.Background=new SolidColorBrush(c);ed.Color.Foreground=(d.R*299+d.G*587+d.B*114)/1000>140?Brushes.Black:Brushes.White;
             ed.Color.Content=$"{d.R}, {d.G}, {d.B}";
         }
@@ -333,7 +335,7 @@ namespace VKiPT.Utilities
         }
         void PaintOther()
         {
-            if(_btnOther==null)return;var c=Color.FromRgb(_other.R,_other.G,_other.B);
+            if(_btnOther==null)return;var c=WpfColor.FromRgb(_other.R,_other.G,_other.B);
             _btnOther.Background=new SolidColorBrush(c);_btnOther.Foreground=(_other.R*299+_other.G*587+_other.B*114)/1000>140?Brushes.Black:Brushes.White;
             _btnOther.Content=$"{_other.R}, {_other.G}, {_other.B}";
         }

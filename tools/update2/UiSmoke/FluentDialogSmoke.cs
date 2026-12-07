@@ -89,6 +89,15 @@ static class FluentDialogSmoke
                 checks.SetItemChecked(1,true);Check(changes2==1&&checks.CheckedItems.Contains(7L),"typed check list toggle "+dark);
                 checks.SetAll(false);Check(!checks.CheckedItems.Any(),"typed check list clear selection "+dark);
                 checks.Clear();Check(checks.Count==0,"typed check list clear rows "+dark);
+                var numericHost=new StackPanel();
+                var numeric=new FluentNumberField(d,numericHost,"Тестовое значение",12.5,0,20,1);
+                numeric.Box.Text="12.5";
+                Check(numeric.TryRead(out var numericValue)&&Math.Abs(numericValue-12.5)<0.001,"fluent numeric accepts bounded decimal "+dark);
+                numeric.Box.Text="21";Check(!numeric.TryRead(out numericValue),"fluent numeric rejects value above maximum "+dark);
+                numeric.Box.Text="-1";Check(!numeric.TryRead(out numericValue),"fluent numeric rejects value below minimum "+dark);
+                numeric.Box.Text="12.55";Check(!numeric.TryRead(out numericValue),"fluent numeric rejects excess precision "+dark);
+                numeric.Box.Text="invalid";Check(!numeric.TryRead(out numericValue),"fluent numeric rejects non-numeric input "+dark);
+                layout.Children.Add(numericHost);
                 var scroll=d.Scroll(layout);
                 if(!SystemParameters.HighContrast)
                 {

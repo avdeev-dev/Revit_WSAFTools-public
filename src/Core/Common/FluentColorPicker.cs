@@ -17,11 +17,16 @@ namespace VKiPT.Utilities
                 body.Children.Add(dialog.Text("Введите значения RGB или измените их по отдельности. Исходный цвет не изменится, пока вы не подтвердите выбор.",12,dialog.Muted));
                 var preview=new Border{Height=76,CornerRadius=new CornerRadius(8),BorderBrush=dialog.BorderBrushSoft,BorderThickness=new Thickness(1),Margin=new Thickness(4,12,4,8)};
                 var previewText=dialog.Text("",16);previewText.FontWeight=FontWeights.SemiBold;previewText.HorizontalAlignment=HorizontalAlignment.Center;previewText.VerticalAlignment=VerticalAlignment.Center;preview.Child=previewText;body.Children.Add(preview);
-                var fields=new StackPanel{Orientation=Orientation.Horizontal};
-                var rf=new FluentNumberField(dialog,fields,"Красный",r,0,255);
-                var gf=new FluentNumberField(dialog,fields,"Зелёный",g,0,255);
-                var bf=new FluentNumberField(dialog,fields,"Синий",b,0,255);
+                var fields=new Grid{Margin=new Thickness(0,4,0,4)};
+                fields.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+                fields.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+                fields.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+                var red=new StackPanel();var green=new StackPanel();var blue=new StackPanel();
+                var rf=new FluentNumberField(dialog,red,"Красный",r,0,255);
+                var gf=new FluentNumberField(dialog,green,"Зелёный",g,0,255);
+                var bf=new FluentNumberField(dialog,blue,"Синий",b,0,255);
                 rf.Box.Width=90;gf.Box.Width=90;bf.Box.Width=90;
+                fields.Children.Add(red);Grid.SetColumn(green,1);fields.Children.Add(green);Grid.SetColumn(blue,2);fields.Children.Add(blue);
                 body.Children.Add(fields);
                 void Refresh()
                 {
