@@ -22,6 +22,7 @@
   <Compile Include="../../../src/Core/Insulation/InsulationRow.cs" Link="InsulationRow.cs"/>
   <Compile Include="../../../src/Core/Insulation/AutoInsDraftRow.cs" Link="AutoInsDraftRow.cs"/>
   <Compile Include="../../../src/Core/Common/FluentCheckList.cs" Link="FluentCheckList.cs"/>
+  <Compile Include="../../../src/Core/Tasks/TaskEditorInput.cs" Link="TaskEditorInput.cs"/>
  </ItemGroup>
  <ItemGroup Condition="'$(TargetFramework)' == 'net48'"><Reference Include="System.Drawing"/></ItemGroup>
 </Project>

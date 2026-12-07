@@ -37,6 +37,10 @@ static class FluentDialogSmoke
         draft.Min="";draft.Max="";Check(draft.TryRead(out lo,out hi,out th,out col,out err)&&lo==0&&hi==10000,"auto insulation open range");
         var ordered=new System.Collections.ObjectModel.ObservableCollection<AutoInsDraftRow>{draft,new AutoInsDraftRow{System="В1"}};
         var specific=ordered[1];ordered.Move(1,0);Check(ReferenceEquals(ordered[0],specific),"auto insulation explicit rule order");
+        Check(TaskEditorInput.ParseDate("7.12.2026")==new DateTime(2026,12,7),"task date parsing");
+        Check(!TaskEditorInput.ParseDate("31.02.2026").HasValue,"task invalid date");
+        Check(TaskEditorInput.ParseTime("9")=="09:00"&&TaskEditorInput.ParseTime("9.30")=="09:30","task free time input");
+        Check(TaskEditorInput.ParseTime("")==""&&TaskEditorInput.ParseTime("25:00")==null&&TaskEditorInput.ParseTime("-01:00")==null,"task empty and invalid time");
         foreach(bool dark in new[]{false,true})
         {
             var p=FluentPaletteFactory.Make(dark);

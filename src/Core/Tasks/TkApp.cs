@@ -28,6 +28,7 @@ namespace VKiPT.Utilities
         readonly Timer _remindTimer = new Timer { Interval = 30000 };
         readonly Timer _firstTimer = new Timer { Interval = 6000 };
         readonly List<Form> _forms = new List<Form>();
+        readonly List<TkEditorForm> _editors = new List<TkEditorForm>();
         readonly List<TkToast> _toasts = new List<TkToast>();
         TkMainForm _main;
         bool _disposed, _themeFromRevit;
@@ -110,6 +111,8 @@ namespace VKiPT.Utilities
             try { AppDomain.CurrentDomain.SetData(QatActionKey, null); } catch { }
             try { _remindTimer.Stop(); _remindTimer.Dispose(); } catch { }
             try { _firstTimer.Stop(); _firstTimer.Dispose(); } catch { }
+            foreach(var editor in _editors.ToList())try{editor.Close();}catch{}
+            _editors.Clear();
             foreach (var f in _forms.ToList()) try { f.Close(); } catch { }
             try { Bridge.Dispose(); } catch (Exception ex) { CrashLog.Write(ex, "задачи: освобождение ExternalEvent"); }
             try { _ui.Dispose(); } catch { }
@@ -252,13 +255,10 @@ namespace VKiPT.Utilities
 
         public void OpenEditor(string path, bool shared, TaskItem task, IEnumerable<string> users, bool linkCurrent = false, IWin32Window owner = null)
         {
-            var f = new TkEditorForm(this, path, shared, task, users, TasksChanged);
-            Register(f);
-            f.Show(owner ?? Owner);
-            // вывести наверх: откреплённая панель и Revit не должны закрыть новое окно собой
-            try { f.TopMost = true; f.TopMost = false; } catch { }
-            f.Activate();
-            f.BringToFront();
+            if(_disposed)return;
+            var f=new TkEditorForm(this,path,shared,task,users,TasksChanged,(owner??Owner).Handle);
+            _editors.Add(f);f.Closed+=()=>_editors.Remove(f);
+            try{f.Show();}catch{_editors.Remove(f);try{f.Close();}catch{}throw;}
             if (linkCurrent) f.LinkCurrent(false);
         }
 
