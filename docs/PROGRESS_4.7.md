@@ -114,3 +114,6 @@ Migrated ViewsToSheetForm and RenameViewsForm to owned FluentDialog. Preserve ti
 
 ## 4.7.2 checkpoint 21: automatic tags and dimensions
 AutoTagForm now uses owned WPF FluentDialog; separate command modes with independent layouts, typed pipe-type tag mapping, bulk copy, scoped sections, scrollable dimension options and selection/deletion guard. Preserve all AtOptions fields, existing autotag.ini keys, supported tag/line/dimension identities and existing command/service semantics. Explicit integer range validation for the original zero-decimal numeric fields. No model or Bootstrap changes. CI pending; live Revit placement and manual visual checks required.
+
+## 4.7.2 checkpoint 22: ribbon settings
+Migrated RibbonSettingsCommand (ordinary Revit ribbon, not Command Strip) to owned FluentDialog with grouped nested functions, search, counts, expand/collapse, select all and tooltip preference. Preserve independent block and item choices, skip/filter rules, hidden-file names and format, loader refresh callback, settings panel exclusion. No loader, Bootstrap or channel changes. CI pending. Remaining audit must distinguish historical coordination forms, active auxiliary dialogs and native OS/Revit dialogs. Manual visual acceptance pending.
