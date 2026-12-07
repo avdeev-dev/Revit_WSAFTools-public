@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace VKiPT.Utilities
 {
@@ -46,6 +47,7 @@ namespace VKiPT.Utilities
             element.Resources[SystemColors.HighlightTextBrushKey]=d.Ink;
             element.Resources[SystemColors.InactiveSelectionHighlightBrushKey]=d.Selected;
             element.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey]=d.Ink;
+            if(element is ComboBox combo && combo.IsEditable)ThemeEditableComboBox(combo,d);
             var item=new Style(typeof(ComboBoxItem));
             item.Setters.Add(new Setter(Control.BackgroundProperty,d.Card));
             item.Setters.Add(new Setter(Control.ForegroundProperty,d.Ink));
@@ -63,6 +65,70 @@ namespace VKiPT.Utilities
             var scroll=new ScrollViewer();FluentScroll.Apply(scroll,d.Card,d.BorderBrushSoft,d.Accent);
             if(scroll.Resources.Contains(typeof(ScrollBar)))element.Resources[typeof(ScrollBar)]=scroll.Resources[typeof(ScrollBar)];
         }
+        // The default WPF editable ComboBox template contains a separate PART_EditableTextBox
+        // and a ToggleButton. ThemeResources used to theme only the outer ComboBox and its items,
+        // leaving the native editor with the Windows light background in dark dialogs.
+        private static void ThemeEditableComboBox(ComboBox combo,FluentDialog d)
+        {
+            combo.Background=d.Card;
+            combo.Foreground=d.Ink;
+            combo.BorderBrush=d.BorderBrushSoft;
+            combo.Padding=new Thickness(7,4,7,4);
+
+            void Apply()
+            {
+                combo.ApplyTemplate();
+                if(combo.Template?.FindName("PART_EditableTextBox",combo) is TextBox editor)
+                {
+                    editor.Background=d.Card;
+                    editor.Foreground=d.Ink;
+                    editor.BorderBrush=Brushes.Transparent;
+                    editor.BorderThickness=new Thickness(0);
+                    editor.Padding=new Thickness(7,4,7,4);
+                    editor.VerticalContentAlignment=VerticalAlignment.Center;
+                    editor.CaretBrush=d.Ink;
+                    editor.SelectionBrush=d.Selected;
+                    editor.SelectionTextBrush=d.Ink;
+                }
+
+                var toggle=FindVisualChild<ToggleButton>(combo);
+                if(toggle!=null)
+                {
+                    toggle.Background=d.Card;
+                    toggle.Foreground=d.Ink;
+                    toggle.BorderBrush=d.BorderBrushSoft;
+                }
+            }
+
+            // Apply immediately when the template is already available, then once more after
+            // Loaded so default theme templates created during attachment receive the same palette.
+            Apply();
+            if(combo.IsLoaded)
+                combo.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(Apply));
+            else
+            {
+                RoutedEventHandler loaded=null;
+                loaded=(sender,args)=>
+                {
+                    combo.Loaded-=loaded;
+                    combo.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(Apply));
+                };
+                combo.Loaded+=loaded;
+            }
+        }
+
+        private static T FindVisualChild<T>(DependencyObject parent) where T:DependencyObject
+        {
+            for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++)
+            {
+                var child=VisualTreeHelper.GetChild(parent,i);
+                if(child is T match)return match;
+                var nested=FindVisualChild<T>(child);
+                if(nested!=null)return nested;
+            }
+            return null;
+        }
+
         internal static DataGrid Create(FluentDialog d)
         {
             var grid=new DataGrid{AutoGenerateColumns=false,CanUserAddRows=false,CanUserDeleteRows=false,

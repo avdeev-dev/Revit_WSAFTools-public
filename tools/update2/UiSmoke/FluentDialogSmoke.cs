@@ -2,6 +2,7 @@ using System.Linq;
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using VKiPT.Utilities;
 
@@ -10,6 +11,17 @@ namespace VKiPT.Utilities { internal static class FluentTheme { internal static 
 static class FluentDialogSmoke
 {
     static void Check(bool ok,string name){if(!ok)throw new Exception(name);Console.WriteLine("PASS "+name);}
+    static T VisualChild<T>(DependencyObject parent) where T:DependencyObject
+    {
+        for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++)
+        {
+            var child=VisualTreeHelper.GetChild(parent,i);
+            if(child is T match)return match;
+            var nested=VisualChild<T>(child);
+            if(nested!=null)return nested;
+        }
+        return null;
+    }
     internal static void Run()
     {
         const string key="VKiPT.Ribbon.ExperimentalReady";
@@ -83,6 +95,11 @@ static class FluentDialogSmoke
                 var combo=FluentTable.Combo(d,new[]{"A","B"});combo.SelectedIndex=0;combo.ApplyTemplate();
                 if(!SystemParameters.HighContrast)Check(combo.Template.FindName("PART_Popup",combo)!=null,"fluent combo popup "+dark);
                 combo.SelectedIndex=1;Check((string)combo.SelectedItem=="B","combo selection "+dark);
+
+                var editableCombo=new ComboBox{IsEditable=true,IsTextSearchEnabled=false,MinHeight=30};
+                editableCombo.Items.Add("A");editableCombo.Text="A";editableCombo.ApplyTemplate();
+                FluentTable.ThemeResources(editableCombo,d);layout.Children.Add(editableCombo);
+
                 var checks=new FluentCheckList(d);int changes2=0;checks.Changed+=()=>changes2++;
                 checks.Add("АР  (особый)","АР  (особый)  (3)",true);checks.Add(7L,"Вид",false);
                 Check(checks.Count==2&&checks.CheckedItems.Cast<string>().Single()=="АР  (особый)","typed check list identity "+dark);
@@ -112,6 +129,15 @@ static class FluentDialogSmoke
                 Check(check.ApplyTemplate()||check.Template!=null,"checkbox template "+dark);
                 check.IsChecked=true;check.UpdateLayout();Check(check.IsChecked==true,"checkbox state "+dark);
                 Check(edit.Template!=null&&edit.Text=="АР"&&edit.MaxLength==80,"alias editor "+dark);
+                var editableEditor=editableCombo.Template?.FindName("PART_EditableTextBox",editableCombo) as TextBox;
+                Check(editableEditor!=null,"editable combo native editor part "+dark);
+                Check(editableEditor.Background==d.Card&&editableEditor.Foreground==d.Ink&&
+                    editableEditor.BorderThickness==new Thickness(0)&&editableEditor.CaretBrush==d.Ink&&
+                    editableEditor.SelectionBrush==d.Selected,"editable combo editor palette "+dark);
+                var editableToggle=VisualChild<ToggleButton>(editableCombo);
+                Check(editableToggle!=null&&editableToggle.Background==d.Card&&
+                    editableToggle.Foreground==d.Ink&&editableToggle.BorderBrush==d.BorderBrushSoft,
+                    "editable combo dropdown palette "+dark);
                 ((Button)choice.Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(choice.SelectedIndex==1&&changed==1,"independent choice event "+dark);
                 Check(d.MinWidth==470&&d.MinHeight==380,"minimum dialog size "+dark);

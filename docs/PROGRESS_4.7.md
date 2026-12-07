@@ -1,4 +1,4 @@
-# WFAS Tools 4.7.1–4.7.3 progress
+# WFAS Tools 4.7.1–4.7.5 progress
 
 Base 4.7.0: 276af5f9ef208c00b1a8d76aa8ba38df0138608b; CI 47697296254. User confirmed Command Strip works; UI refinements requested. No channel publication.
 
@@ -223,3 +223,13 @@ Package smoke diagnostic: contract hashes matched exactly across Loader/Core and
 - Final CI run `47787890244` completed successfully: UI audit and all four Revit build/package jobs (2024, 2025, 2026, 2027). The UI/network test job reported 263 PASS lines, including 12 inherit-elevation gate assertions. Revit 2024 artifact `16045981967` (outer ZIP SHA256 `559cbe82d68e37f872bd5719e44edb71ed454f97660d2b5653226c03a4803dcd`; inner package SHA256 `3830d739baea84e41cff2136b2043e6409a1d7890d9a4617eb1ca98121715a6d`); 2025 `16046021873`; 2026 `16046071669`; 2027 `16046365417`.
 - The 2024 package descriptor is `WFAS_Tools|2024|4.7.4|Alpha`; package smoke confirms the pinned 4.7.3 source, candidate identity, local-source discovery/download, NextStart full update and rollback. UI smoke includes 24 WPF state assertions.
 - This is still a WIP Alpha candidate, not a Stable release. No live Revit host activation or model-level acceptance is claimed. Manual acceptance remains required for the native contextual toggle under Pipe, Esc/re-entry and Create Similar.
+
+
+## 4.7.5 WIP — editable ComboBox Fluent theme — 2026-12-07
+- User screenshots from the 4.7.4 build showed white editable fields in Pipe Align, Family Parameter Fill and View Export settings.
+- Source diagnosis: these controls are WPF editable ComboBoxes. The shared `FluentTable.ThemeResources` themed the outer ComboBox and dropdown items, but did not theme the template's internal `PART_EditableTextBox` or dropdown ToggleButton. The Windows default template therefore retained a light editor surface inside dark dialogs.
+- Central fix in `FluentTable.ThemeResources`: apply the owning dialog's Card/Ink/border palette to the editable text editor and dropdown toggle, including caret and text selection. Keep the native WPF ComboBox template, text editing, item selection, keyboard behavior and popup lifecycle; no form-specific overrides and no engineering logic changes.
+- Affected existing call sites: PipeAlignForm system parameter selector; FamilyParamForm system and bulk parameter selectors; ViewExportCommands destination-folder selector. All already route through the shared ThemeResources helper.
+- Added WPF smoke assertions for editable editor and dropdown surfaces in both light and dark palettes. Existing non-editable ComboBox popup/selection tests remain.
+- Candidate version 4.7.5; package smoke baseline is the exact 4.7.4 Alpha WIP artifact from run 47787890244. Hot-update smoke sequence is 4.7.5 -> 4.7.6 -> 4.7.7 with changed Loader 4.7.8.
+- WIP only. No Alpha/Stable branch, release, PBCord, Calculations or WFAS_Core changes. CI must pass all Revit 2024–2027 builds and the WPF smoke. Live visual acceptance in Revit is still required; no host test is claimed.
