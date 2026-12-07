@@ -335,6 +335,8 @@ namespace VKiPT.Utilities.Loader
             AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.ExperimentalReady", false);
             AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.TestMode", false);
             app.Idling -= StartTasksOnce;
+            _tasksStarted = false;
+            _tasksApp = null;
             app.Idling -= HotUpdateQueue.OnIdle;
             app.Idling -= Update2Boundary.OnIdle;
             Update2Boundary.Unregister();
@@ -436,20 +438,32 @@ namespace VKiPT.Utilities.Loader
         /// <summary>В первый момент простоя после запуска Revit: запуск напоминаний о задачах (по настройке).</summary>
         static void StartTasksOnce(object sender, Autodesk.Revit.UI.Events.IdlingEventArgs e)
         {
-            try { if (_tasksApp != null) _tasksApp.Idling -= StartTasksOnce; } catch { }
-            if (_tasksStarted || !(sender is UIApplication uiapp)) return;
-            _tasksStarted = true;
-            if (CanUse("Tasks")) QatTasks.Init();              // кнопка «Задачи» на панели быстрого доступа (данные придут от службы задач)
-            if (CanUse("PipeAlignQuick")) ModifyTabButton.Init();       // «Выровнять по связи» во вкладке «Изменить» (видна при выборе труб)
-            RibbonTune.KeepText(TabName); // Revit не должен прятать подписи кнопок плагина при нехватке ширины
-            QatFunctions.Init();          // выбранные функции плагина — на панели быстрого доступа
+            if (!(sender is UIApplication uiapp)) return;
+            if (!_tasksStarted)
+            {
+                _tasksStarted = true;
+                if (CanUse("Tasks")) QatTasks.Init();              // кнопка «Задачи» на панели быстрого доступа (данные придут от службы задач)
+                if (CanUse("PipeAlignQuick")) ModifyTabButton.Init();       // «Выровнять по связи» во вкладке «Изменить» (видна при выборе труб)
+                RibbonTune.KeepText(TabName); // Revit не должен прятать подписи кнопок плагина при нехватке ширины
+                QatFunctions.Init();          // выбранные функции плагина — на панели быстрого доступа
+                try
+                {
+                    var core = CoreLoader.Get();
+                    var t = core.GetType("VKiPT.Utilities.TasksHost", false);
+                    t?.GetMethod("StartBackground")?.Invoke(null, new object[] { uiapp });
+                }
+                catch { /* программа задач запустится по кнопке «Задачи» */ }
+            }
+            // Keep the Idling hook until a model is active; Revit can start at the Home screen.
+            if (uiapp.ActiveUIDocument == null) return;
             try
             {
                 var core = CoreLoader.Get();
                 var t = core.GetType("VKiPT.Utilities.TasksHost", false);
-                t?.GetMethod("StartBackground")?.Invoke(null, new object[] { uiapp });
+                t?.GetMethod("RestoreCommandStrip")?.Invoke(null, new object[] { uiapp });
             }
-            catch { /* программа задач запустится по кнопке «Задачи» */ }
+            catch (Exception ex) { System.Diagnostics.Trace.WriteLine("WFAS command strip restore: " + ex); }
+            try { if (_tasksApp != null) _tasksApp.Idling -= StartTasksOnce; } catch { }
         }
 
 #if !REVIT2024

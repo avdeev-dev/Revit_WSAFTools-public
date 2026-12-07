@@ -11,6 +11,18 @@ internal static class PipeSpacingTests
         check(moves[0].Id==2&&moves[0].Offset==0&&moves[1].Id==a.Id&&moves[1].Offset==10&&moves[2].Offset==10&&n.X==1,"left anchor and reversed direction");
         var horizontal=G.Plan(new[]{S(1,0,0,100,0),S(2,100,50,0,50)},20,out n);
         check(horizontal[0].Id==2&&horizontal[1].Offset==-30&&n.Y==-1,"top anchor for horizontal axes");
+        var middleAnchor=G.Plan(new[]{c,a,b},20,a.Id,out n);
+        check(middleAnchor[0].Id==2&&Math.Abs(middleAnchor[0].Offset+10)<1e-8&&
+              middleAnchor[1].Id==a.Id&&Math.Abs(middleAnchor[1].Offset)<1e-8&&
+              Math.Abs(middleAnchor[2].Offset)<1e-8&&
+              Math.Abs(middleAnchor[1].Target-middleAnchor[0].Target-20)<1e-8&&
+              Math.Abs(middleAnchor[2].Target-middleAnchor[1].Target-20)<1e-8,
+              "user-selected middle anchor stays fixed and both sides receive equal spacing");
+        var rightAnchor=G.Plan(new[]{c,a,b},20,c.Id,out n);
+        check(rightAnchor[2].Id==c.Id&&Math.Abs(rightAnchor[2].Offset)<1e-8,
+              "user-selected rightmost anchor stays fixed");
+        rejected=false;try{G.Plan(new[]{a,b},20,999,out _);}catch(ArgumentException){rejected=true;}
+        check(rejected,"anchor must belong to selected pipes");
         var diagonal=G.Plan(new[]{S(1,0,0,100,100),S(2,10,-10,110,90)},20,out n);
         check(diagonal[0].Offset==0&&Math.Abs(diagonal[1].Target-diagonal[0].Target-20)<1e-8,"rotated plan");
         bool rejected=false;try{G.Plan(new[]{a,S(4,0,0,100,0)},20,out _);}catch(ArgumentException){rejected=true;}check(rejected,"nonparallel rejected");

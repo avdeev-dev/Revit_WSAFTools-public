@@ -56,14 +56,33 @@ namespace VKiPT.Utilities.Shared
         internal static List<Move> Plan(IList<Segment> pipes,double gap,out Point normal)
         {
             if(pipes==null||pipes.Count<2||pipes.Count>200||!Finite(gap)||gap<=0)
+            {
+                normal=default(Point);
                 throw new ArgumentException("Выберите от 2 до 200 труб и положительный зазор.");
+            }
+            var n=Normal(pipes[0]);
+            long anchorId=pipes.OrderBy(p=>p.Mid.Dot(n)).ThenBy(p=>p.Id).First().Id;
+            return Plan(pipes,gap,anchorId,out normal);
+        }
+        internal static List<Move> Plan(IList<Segment> pipes,double gap,long anchorId,out Point normal)
+        {
+            if(pipes==null||pipes.Count<2||pipes.Count>200||!Finite(gap)||gap<=0)
+            {
+                normal=default(Point);
+                throw new ArgumentException("Выберите от 2 до 200 труб и положительный зазор.");
+            }
             var first=pipes[0];
             if(pipes.Any(p=>!Parallel(first,p))||pipes.Select(p=>p.Id).Distinct().Count()!=pipes.Count)
                 throw new ArgumentException("Выберите разные прямые трубы, параллельные в проекции активного плана.");
             var n=Normal(first);normal=n;
             var ordered=pipes.Select(p=>new{p.Id,Offset=p.Mid.Dot(n)}).OrderBy(p=>p.Offset).ThenBy(p=>p.Id).ToArray();
-            double start=ordered[0].Offset;
-            return ordered.Select((p,i)=>new Move{Id=p.Id,Offset=start+i*gap-p.Offset,Target=start+i*gap}).ToList();
+            int anchorIndex=Array.FindIndex(ordered,p=>p.Id==anchorId);
+            if(anchorIndex<0)throw new ArgumentException("Неподвижная труба должна входить в выбранный набор.");
+            double anchorOffset=ordered[anchorIndex].Offset;
+            return ordered.Select((p,i)=>{
+                double target=anchorOffset+(i-anchorIndex)*gap;
+                return new Move{Id=p.Id,Offset=target-p.Offset,Target=target};
+            }).ToList();
         }
         internal static double DistanceToSegment(Point p,Segment s,out double fraction)
         {

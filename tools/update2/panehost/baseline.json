@@ -1,12 +1,12 @@
 {
   "repository": "avdeev-dev/Revit_WSAFTools-public",
-  "commit": "55d5e35e3f23c8bee3dfcebdee0e186f687824d8",
+  "commit": "9ee5fd3ae7535fa85b11f27a94e45f0772dfc8ee",
   "branch": "dev/update-2.3-multiribbon-4.7.0",
-  "run": 47787890244,
-  "artifact": "Tools-4.7.4-WIP-Revit",
-  "version": "4.7.4",
-  "hotBaseVersion": "4.7.6",
-  "hotVersion1": "4.7.7",
-  "hotVersion2": "4.7.8",
-  "changedLoaderVersion": "4.7.9"
+  "run": 47827397624,
+  "artifact": "Tools-4.7.6-WIP-Revit",
+  "version": "4.7.6",
+  "hotBaseVersion": "4.7.7",
+  "hotVersion1": "4.7.8",
+  "hotVersion2": "4.7.9",
+  "changedLoaderVersion": "4.7.10"
 }

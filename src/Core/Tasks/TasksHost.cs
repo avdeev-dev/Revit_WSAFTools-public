@@ -133,6 +133,12 @@ namespace VKiPT.Utilities
         /// <summary>Открыть окно задач (кнопка «Задачи»); служба напоминаний запускается, если ещё не работает.</summary>
         public static void Show(UIApplication app) => TkApp.Ensure(app).ShowFromCommand(app);
 
+        /// <summary>Восстановить последнюю конфигурацию мультиленты при первом открытом документе.</summary>
+        public static void RestoreCommandStrip(UIApplication app)
+        {
+            if (app != null && app.ActiveUIDocument != null) CommandStripSession.Restore(app);
+        }
+
         /// <summary>При старте Revit (событие простоя): запустить напоминания без окна, если это включено в настройках.</summary>
         public static void StopExperimental(UIApplication app)
         {

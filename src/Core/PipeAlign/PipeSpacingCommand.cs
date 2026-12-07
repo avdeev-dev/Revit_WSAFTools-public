@@ -27,6 +27,13 @@ namespace VKiPT.Utilities
             public bool AllowElement(Element e)=>e is Pipe || e is Group;
             public bool AllowReference(Autodesk.Revit.DB.Reference r,XYZ p)=>false;
         }
+        sealed class AnchorPipeFilter:ISelectionFilter
+        {
+            readonly HashSet<ElementId> allowed;
+            internal AnchorPipeFilter(IEnumerable<ElementId> ids){allowed=new HashSet<ElementId>(ids);}
+            public bool AllowElement(Element e)=>allowed.Contains(e.Id)&&(e is Pipe||e is Group);
+            public bool AllowReference(Autodesk.Revit.DB.Reference r,XYZ p)=>false;
+        }
         sealed class Snapshot
         {
             internal Pipe Pipe;
@@ -217,11 +224,21 @@ namespace VKiPT.Utilities
             internal string Reason="";
             public FailureProcessingResult PreprocessFailures(FailuresAccessor a)
             {
-                var messages=a.GetFailureMessages();
-                if(messages.Count==0)return FailureProcessingResult.Continue;
-                // No DeleteWarning, DeleteElements or automatic resolution.
-                Reason=messages[0].GetDescriptionText();
-                return FailureProcessingResult.ProceedWithRollBack;
+                foreach(var failure in a.GetFailureMessages())
+                {
+                    if(failure.GetSeverity()==FailureSeverity.Warning)
+                    {
+                        // Suppress only warnings raised inside this pipe-spacing transaction.
+                        // Errors and document-corruption failures still roll the operation back.
+                        Debug.WriteLine("Pipe spacing warning suppressed: "+failure.GetDescriptionText());
+                        try{a.DeleteWarning(failure);}
+                        catch(Exception ex){Reason=ex.Message;return FailureProcessingResult.ProceedWithRollBack;}
+                        continue;
+                    }
+                    Reason=failure.GetDescriptionText();
+                    return FailureProcessingResult.ProceedWithRollBack;
+                }
+                return FailureProcessingResult.Continue;
             }
         }
         sealed class Options
@@ -236,18 +253,18 @@ namespace VKiPT.Utilities
             if(!G.Finite(d)||d<=0)throw new InvalidOperationException("Не определён наружный диаметр трубы "+p.Id.Value);
             return d;
         }
-        static Options Ask(IntPtr owner,int count)
+        static Options Ask(IntPtr owner)
         {
             var d=new FluentDialog(owner,Title,560,450,420,320);
             var body=new System.Windows.Controls.StackPanel();
-            var value=new FluentNumberField(d,body,"Межосевое расстояние, мм ("+count+" труб)",200,1,100000,1);
+            var value=new FluentNumberField(d,body,"Межосевое расстояние, мм",200,1,100000,1);
             var connected=d.Check("",true);connected.Content=d.Text("Перемещать подключённые трубы (с проверкой соединений)");body.Children.Add(connected);
             var groups=d.Check("",true);groups.Content=d.Text("Перемещать экземпляры групп целиком");body.Children.Add(groups);
             var whole=d.Check("",false);whole.Content=d.Text("Вместе с соосным участком и его деталями");body.Children.Add(whole);
             connected.Checked+=(s,e)=>whole.IsEnabled=true;connected.Unchecked+=(s,e)=>whole.IsEnabled=false;
-            body.Children.Add(d.Text("Крайняя левая (для горизонтальных на экране — верхняя) труба неподвижна. Расстояние задаётся между осями в проекции активного плана; уклон труб сохраняется. Смежные участки Revit может подстроить; группы не разбираются.",12,d.Muted));
+            body.Children.Add(d.Text("Сначала задайте расстояние, затем выберите трубы и укажите неподвижную. Она останется на месте; остальные будут выстроены с заданным шагом по обе стороны от неё.",12,d.Muted));
             Options answer=null;
-            d.SetBody(d.Scroll(body));d.SetActions("Выставить",()=>{
+            d.SetBody(d.Scroll(body));d.SetActions("Далее",()=>{
                 if(!value.Validate(d,out var gap))return false;
                 answer=new Options{Gap=gap,Connected=connected.IsChecked==true,Groups=groups.IsChecked==true,WholeRun=connected.IsChecked==true&&whole.IsChecked==true};return true;
             });
@@ -257,26 +274,38 @@ namespace VKiPT.Utilities
         {
             var ui=data.Application;var uidoc=ui.ActiveUIDocument;var doc=uidoc?.Document;
             if(doc==null||doc.IsFamilyDocument||!(doc.ActiveView is ViewPlan view)||view.IsTemplate)
-            {TaskDialog.Show(Title,"Откройте рабочий план проекта.");return Result.Cancelled;}
+            {message="Откройте рабочий план проекта.";return Result.Cancelled;}
             try
             {
-                var ids=uidoc.Selection.GetElementIds().ToList();
-                if(ids.Count<2)ids=uidoc.Selection.PickObjects(ObjectType.Element,new PipeFilter(),"Выберите минимум две параллельные трубы и нажмите Готово").Select(r=>r.ElementId).Distinct().ToList();
+                var answer=Ask(ui.MainWindowHandle);if(answer==null)return Result.Cancelled;
+                var picked=uidoc.Selection.PickObjects(ObjectType.Element,new PipeFilter(),"Выберите трубы для выравнивания и нажмите Готово");
+                var selectedRoots=picked.Select(r=>r.ElementId).Distinct().ToList();
                 var expanded=new List<ElementId>();
-                foreach(var id in ids)
+                var anchorCandidates=new HashSet<ElementId>(selectedRoots);
+                foreach(var id in selectedRoots)
                 {
                     var e=doc.GetElement(id);
-                    if(e is Pipe)expanded.Add(id);
+                    if(e is Pipe p){expanded.Add(p.Id);anchorCandidates.Add(p.Id);}
                     else if(e is Group group)
                     {
                         var pipes=GroupPipes(doc,group);
                         if(pipes.Count!=1)throw new InvalidOperationException("В группе "+id.Value+" не одна труба. Выберите нужные трубы внутри группы через Tab.");
-                        expanded.Add(pipes[0].Id);
+                        expanded.Add(pipes[0].Id);anchorCandidates.Add(pipes[0].Id);
                     }
                     else throw new InvalidOperationException("Выберите трубы или группы с одной трубой.");
                 }
-                ids=expanded.Distinct().ToList();
+                var ids=expanded.Distinct().ToList();
                 if(ids.Count<2||ids.Count>200)throw new InvalidOperationException("Выберите от 2 до 200 труб.");
+                var anchorRef=uidoc.Selection.PickObject(ObjectType.Element,new AnchorPipeFilter(anchorCandidates),"Выберите неподвижную трубу из выбранных");
+                var anchorElement=doc.GetElement(anchorRef.ElementId);
+                Pipe anchorPipe=anchorElement as Pipe;
+                if(anchorPipe==null&&anchorElement is Group anchorGroup)
+                {
+                    var anchorPipes=GroupPipes(doc,anchorGroup);
+                    if(anchorPipes.Count==1)anchorPipe=anchorPipes[0];
+                }
+                if(anchorPipe==null||!ids.Contains(anchorPipe.Id))
+                    throw new InvalidOperationException("Неподвижную трубу нужно выбрать из набора выбранных труб.");
                 var snapshots=new List<Snapshot>();
                 foreach(var id in ids)
                 {
@@ -290,9 +319,8 @@ namespace VKiPT.Utilities
                     // because the complete 3D pipe is translated along the plan's horizontal normal.
                     snapshots.Add(new Snapshot{Pipe=p,A=a,B=b,Axis=axis,Diameter=Diameter(p)});
                 }
-                var answer=Ask(ui.MainWindowHandle,snapshots.Count);if(answer==null)return Result.Cancelled;
                 double gap=answer.Gap/Foot;
-                var moves=G.Plan(snapshots.Select(s=>s.Axis).ToList(),gap,out var n);
+                var moves=G.Plan(snapshots.Select(s=>s.Axis).ToList(),gap,anchorPipe.Id.Value,out var n);
                 var byId=snapshots.ToDictionary(s=>s.Axis.Id);
                 for(int i=1;i<moves.Count;i++)
                 {
@@ -301,7 +329,7 @@ namespace VKiPT.Utilities
                         throw new InvalidOperationException("Межосевое расстояние меньше суммы наружных радиусов соседних труб.");
                 }
                 var moving=moves.Where(m=>Math.Abs(m.Offset)>Tol).ToList();
-                if(moving.Count==0){TaskDialog.Show(Title,"Заданный зазор уже соблюдён.");return Result.Succeeded;}
+                if(moving.Count==0)return Result.Succeeded;
                 XYZ normal=view.RightDirection*n.X+view.UpDirection*n.Y;
                 if(Math.Abs(normal.Z)>1e-8)throw new InvalidOperationException("Поддерживается только горизонтальная плоскость плана.");
                 var network=NetworkSnapshot.Capture(doc,snapshots.Select(s=>s.Pipe.Id));
@@ -349,17 +377,6 @@ namespace VKiPT.Utilities
                         groupChecks.Add(unit.Key,(lp.Point,unit.Value));
                     }
                 }
-                int connectedCount=moving.Count(m=>network.States[m.Id].Connected);
-                int extra=units.Count(u=>!moves.Any(m=>Root(doc,byId[m.Id].Pipe).Id.Value==u.Key));
-                if(connectedCount>0||groupChecks.Count>0||extra>0)
-                {
-                    var confirm=new TaskDialog(Title){MainInstruction="Переместить трубы с сохранением соединений?",
-                        MainContent=$"Выбранных труб к перемещению: {moving.Count}; подключённых: {connectedCount}; экземпляров групп: {groupChecks.Count}; дополнительных единиц участка: {extra}.\nКонтролируется сеть/группы: {network.States.Count} элементов.\nRevit может изменить длины и положение смежных участков. Группы перемещаются целиком, не редактируются. При нарушении соединений, геометрии выбранных труб или предупреждении Revit операция будет отменена.",
-                        CommonButtons=TaskDialogCommonButtons.Cancel};
-                    confirm.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,"Переместить и проверить");
-                    if(confirm.Show()!=TaskDialogResult.CommandLink1)return Result.Cancelled;
-                }
-
                 bool Exact(Line l,XYZ a0,XYZ b0,double offset)
                 {
                     if(l==null)return false;
@@ -409,7 +426,6 @@ namespace VKiPT.Utilities
                     Verify();
                     if(tg.Assimilate()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил операцию.");
                 }
-                TaskDialog.Show(Title,"Перемещено выбранных труб: "+moving.Count+". Межосевой зазор: "+answer.Gap.ToString("0.#")+" мм. Крайняя труба сохранена. Физические соединения и состав групп проверены.");
                 return Result.Succeeded;
             }
             catch(Autodesk.Revit.Exceptions.OperationCanceledException){return Result.Cancelled;}

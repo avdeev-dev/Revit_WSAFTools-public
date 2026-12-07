@@ -1,4 +1,4 @@
-name: Tools 4.7.6 WIP pipe connector document identity fix
+name: Tools 4.7.7 WIP multi-ribbon persistence and pipe spacing workflow
 on:
   push:
     branches: ['dev/update-2.3-multiribbon-4.7.0']
@@ -15,6 +15,7 @@ jobs:
           persist-credentials: false
       - run: python3 tools/update2/ui-audit.py
       - run: python3 tools/update2/pipe-spacing-audit.py
+      - run: python3 tools/update2/multistrip-persistence-audit.py
       - run: python3 tools/update2/inherit-elevation-audit.py
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
@@ -48,7 +49,7 @@ jobs:
         run: ./tools/update2/panehost/build.ps1 -Year '${{ matrix.year }}'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Tools-4.7.6-WIP-Revit${{ matrix.year }}
+          name: Tools-4.7.7-WIP-Revit${{ matrix.year }}
           path: tasks-output/
           if-no-files-found: error
           retention-days: 30

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Windows.Interop;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Events;
+using VKiPT.Utilities.Shared;
 
 namespace VKiPT.Utilities
 {
@@ -41,6 +42,8 @@ namespace VKiPT.Utilities
             return value=="top"?true:value=="bottom"?false:LoadTop();
         }
         internal static void SaveTop(bool tasks,bool value)=>Save(PositionFile(tasks),value?"top":"bottom");
+        internal static CommandStripState LoadSections()=>CommandStripState.Parse(Read("command-strip-state.txt"));
+        internal static void SaveSections(bool tasks,bool visibility)=>Save("command-strip-state.txt",new CommandStripState(tasks,visibility).ToStorage());
     }
     // Session-pinned services: no new global handlers, no update while strip is live.
     internal sealed class CommandStripSession : IDisposable
@@ -58,12 +61,12 @@ namespace VKiPT.Utilities
         private readonly Stopwatch clock=Stopwatch.StartNew();
         private long next;
         private bool disposed,subscribed;
-        private CommandStripSession(UIApplication app,bool tasksSection)
+        private CommandStripSession(UIApplication app,bool tasksSection,bool visibilitySection)
         {
             ui=app;
             if(Permissions.Allowed("Tasks"))tasks=TkApp.Ensure(app);
             if(Permissions.Allowed("VisPane"))visibility=VisApp.Ensure(app);
-            showTasks=tasksSection&&tasks!=null;showVisibility=!tasksSection&&visibility!=null;
+            showTasks=tasksSection&&tasks!=null;showVisibility=visibilitySection&&visibility!=null;
         }
         internal static void Show(UIApplication app,bool tasksSection)
         {
@@ -71,15 +74,29 @@ namespace VKiPT.Utilities
             if(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession existing&&!existing.disposed)
             {existing.ToggleSection(tasksSection,app);return;}
             if(AppDomain.CurrentDomain.GetData(Key) is IDisposable old)old.Dispose();
-            if(app.ActiveUIDocument==null)
+            if(app==null||app.ActiveUIDocument==null)
             {TaskDialog.Show("ВКиПТ","Откройте модель для командной строки.");return;}
+            OpenSession(app,tasksSection,!tasksSection,true);
+        }
+        internal static void Restore(UIApplication app)
+        {
+            if(!Enabled||app==null||app.ActiveUIDocument==null)return;
+            if(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession existing&&!existing.disposed)return;
+            var saved=StripLocal.LoadSections();
+            if(!saved.Tasks&&!saved.Visibility)return;
+            if(AppDomain.CurrentDomain.GetData(Key) is IDisposable old)old.Dispose();
+            OpenSession(app,saved.Tasks,saved.Visibility,false);
+        }
+        private static void OpenSession(UIApplication app,bool tasksSection,bool visibilitySection,bool persist)
+        {
             CommandStripSession session=null;
             try
             {
-                session=new CommandStripSession(app,tasksSection);
+                session=new CommandStripSession(app,tasksSection,visibilitySection);
                 if(!session.showTasks&&!session.showVisibility){session.Dispose();return;}
                 AppDomain.CurrentDomain.SetData(Key,session);
                 session.Open();
+                if(persist)StripLocal.SaveSections(session.showTasks,session.showVisibility);
             }
             catch(Exception ex)
             {
@@ -98,6 +115,7 @@ namespace VKiPT.Utilities
             if(tasksSection&&tasks!=null)showTasks=!showTasks;
             if(!tasksSection&&visibility!=null)showVisibility=!showVisibility;
             dirty=true;
+            StripLocal.SaveSections(showTasks,showVisibility);
             StripLocal.Log("Sections tasks="+showTasks+" visibility="+showVisibility);
         }
         private void RequestClose(bool taskSection,bool visibilitySection)
@@ -106,6 +124,7 @@ namespace VKiPT.Utilities
             if(taskSection)showTasks=false;
             if(visibilitySection)showVisibility=false;
             dirty=true;
+            StripLocal.SaveSections(showTasks,showVisibility);
         }
         private StripView Create(bool native,bool taskSection,bool visibilitySection,bool atTop)
         {
