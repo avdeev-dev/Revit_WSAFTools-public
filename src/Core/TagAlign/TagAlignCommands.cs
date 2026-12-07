@@ -1,16 +1,10 @@
 using System;
-using System.Drawing;
-using System.Windows.Forms;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
-using Form = System.Windows.Forms.Form;
-using Label = System.Windows.Forms.Label;
-using Button = System.Windows.Forms.Button;
-using CheckBox = System.Windows.Forms.CheckBox;
-using Control = System.Windows.Forms.Control;
-using ComboBox = System.Windows.Forms.ComboBox;
 using TaskDialog = Autodesk.Revit.UI.TaskDialog;
+using System.Windows;
+using System.Windows.Controls;
 
 namespace VKiPT.Utilities
 {
@@ -70,34 +64,18 @@ namespace VKiPT.Utilities
                 }
                 catch { }
 
-                using (var f = new Form
-                {
-                    Text = title, Font = new Font("Segoe UI", 9f), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
-                    StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(470, 196)
-                })
-                {
-                    f.Controls.Add(new Label { Text = $"Выбрано марок: {tags.Count}. После «ОК» укажите марку-образец.", Left = 10, Top = 10, Width = 450 });
-                    f.Controls.Add(new Label { Text = "Марки:", Left = 10, Top = 44, Width = 70 });
-                    var cTag = new ComboBox { Left = 84, Top = 40, Width = 376, DropDownStyle = ComboBoxStyle.DropDownList };
-                    cTag.Items.AddRange(new object[] { "не двигать", "в линию — полки на уровне образца", "в столбец — начала полок на одной вертикали с образцом" });
-                    cTag.SelectedIndex = Math.Max(0, Math.Min(2, tagMode));
-                    f.Controls.Add(new Label { Text = "Выноски:", Left = 10, Top = 80, Width = 70 });
-                    var cLead = new ComboBox { Left = 84, Top = 76, Width = 376, DropDownStyle = ComboBoxStyle.DropDownList };
-                    cLead.Items.AddRange(new object[] { "не трогать", "параллельно, под углом 45°", "параллельно, под углом 60°", "вертикально (90° к полке)", "параллельно, как у образца" });
-                    cLead.SelectedIndex = Math.Max(0, Math.Min(4, leadMode));
-                    f.Controls.Add(new Label
-                    {
-                        Text = "Выноска идёт из начала полки к элементу под выбранным углом; точка на трубе подбирается так, чтобы угол был точным.",
-                        Left = 10, Top = 110, Width = 450, Height = 34, ForeColor = SystemColors.GrayText
-                    });
-                    var ok = new Button { Text = "ОК", Left = 276, Top = 154, Width = 90, Height = 30, DialogResult = DialogResult.OK };
-                    var cancel = new Button { Text = "Отмена", Left = 370, Top = 154, Width = 90, Height = 30, DialogResult = DialogResult.Cancel };
-                    f.Controls.AddRange(new Control[] { cTag, cLead, ok, cancel });
-                    f.AcceptButton = ok; f.CancelButton = cancel;
-                    FluentTheme.Apply(f);
-                    if (f.ShowDialog(new WindowWrapper(data.Application.MainWindowHandle)) != DialogResult.OK) return Result.Cancelled;
-                    tagMode = cTag.SelectedIndex; leadMode = cLead.SelectedIndex;
-                }
+                var dialog=new FluentDialog(data.Application.MainWindowHandle,title,720,520,560,390);
+                var body=new StackPanel();
+                body.Children.Add(dialog.Text($"Выбрано марок: {tags.Count}. После подтверждения укажите марку-образец.",13,dialog.Muted));
+                body.Children.Add(dialog.Text("Марки",13));
+                var cTag=FluentTable.Combo(dialog,new[]{"не двигать","в линию — полки на уровне образца","в столбец — начала полок на одной вертикали с образцом"});
+                cTag.SelectedIndex=Math.Max(0,Math.Min(2,tagMode));body.Children.Add(cTag);
+                body.Children.Add(dialog.Text("Выноски",13));
+                var cLead=FluentTable.Combo(dialog,new[]{"не трогать","параллельно, под углом 45°","параллельно, под углом 60°","вертикально (90° к полке)","параллельно, как у образца"});
+                cLead.SelectedIndex=Math.Max(0,Math.Min(4,leadMode));body.Children.Add(cLead);
+                body.Children.Add(dialog.Panel(dialog.Text("Выноска идёт из начала полки к элементу под выбранным углом; точка на трубе подбирается так, чтобы угол был точным.",12,dialog.Muted)));
+                dialog.SetBody(dialog.Scroll(body));dialog.SetActions("Продолжить",()=>{tagMode=cTag.SelectedIndex;leadMode=cLead.SelectedIndex;return true;});
+                if(dialog.ShowDialog()!=true)return Result.Cancelled;
                 try { System.IO.File.WriteAllText(FilePath, tagMode + "|" + leadMode); } catch { }
 
                 IndependentTag reference = null;
@@ -161,46 +139,23 @@ namespace VKiPT.Utilities
             var o = TagAlignOptions.Load();
             var doc = data.Application.ActiveUIDocument?.Document;
             var styles = doc == null ? new System.Collections.Generic.List<GraphicsStyle>() : SystemLegendService.LineStyles(doc);
-            using (var f = new Form
-            {
-                Text = "Выравнивание марок — настройки", Font = new Font("Segoe UI", 9f), FormBorderStyle = FormBorderStyle.FixedDialog,
-                MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(520, 250)
-            })
-            {
-                f.Controls.Add(new Label { Text = "Шаг между полками марок, мм (в модели):", Left = 10, Top = 16, Width = 270 });
-                var gap = new NumericUpDown { Left = 284, Top = 12, Width = 90, DecimalPlaces = 0, Increment = 50, Minimum = 10, Maximum = 10000, Value = (decimal)Math.Max(10, Math.Min(10000, o.StepMm)) };
-                f.Controls.Add(new Label { Text = "расстояние от полки до полки; по образцу — 400", Left = 10, Top = 46, Width = 500, ForeColor = SystemColors.GrayText });
-                f.Controls.Add(new Label { Text = "Порядок марок:", Left = 10, Top = 80, Width = 110 });
-                var order = new ComboBox { Left = 124, Top = 76, Width = 386, DropDownStyle = ComboBoxStyle.DropDownList };
-                order.Items.AddRange(new object[] { "как стоят сейчас", "по положению элементов" });
-                order.SelectedIndex = o.SortByElements ? 1 : 0;
-                f.Controls.Add(new Label { Text = "Выноски:", Left = 10, Top = 114, Width = 110 });
-                var mode = new ComboBox { Left = 124, Top = 110, Width = 386, DropDownStyle = ComboBoxStyle.DropDownList };
-                mode.Items.AddRange(new object[] { "линии детализации — как на чертежах (рекомендуется)", "выноски самих марок", "не трогать" });
-                mode.SelectedIndex = Math.Max(0, Math.Min(2, o.LeaderMode));
-                f.Controls.Add(new Label { Text = "Стиль линий:", Left = 10, Top = 148, Width = 110 });
-                var style = new ComboBox { Left = 124, Top = 144, Width = 386, DropDownStyle = ComboBoxStyle.DropDownList };
-                style.Items.Add("<по умолчанию>");
-                foreach (var g in styles) style.Items.Add(g.Name);
-                int si = style.Items.IndexOf(o.LineStyle ?? "");
-                style.SelectedIndex = si > 0 ? si : 0;
-                mode.SelectedIndexChanged += (s, e) => style.Enabled = mode.SelectedIndex == 0;
-                style.Enabled = mode.SelectedIndex == 0;
-                f.Controls.Add(new Label
-                {
-                    Text = "Линии детализации рисуют общую линию точно от дальней трубы до последней полки (не зависят от семейства марки); " +
-                           "«Обновить марки» перерисовывает их.", Left = 10, Top = 176, Width = 500, Height = 34, ForeColor = SystemColors.GrayText
-                });
-                var ok = new Button { Text = "ОК", Left = 326, Top = 212, Width = 90, Height = 30, DialogResult = DialogResult.OK };
-                var cancel = new Button { Text = "Отмена", Left = 422, Top = 212, Width = 90, Height = 30, DialogResult = DialogResult.Cancel };
-                f.Controls.AddRange(new Control[] { gap, order, mode, style, ok, cancel });
-                f.AcceptButton = ok; f.CancelButton = cancel;
-                FluentTheme.Apply(f);
-                if (f.ShowDialog(new WindowWrapper(data.Application.MainWindowHandle)) != DialogResult.OK) return Result.Cancelled;
-                o.StepMm = (double)gap.Value; o.SortByElements = order.SelectedIndex == 1;
-                o.LeaderMode = mode.SelectedIndex; o.LineStyle = style.SelectedIndex > 0 ? (string)style.SelectedItem : "";
-                o.Save();
-            }
+            var dialog=new FluentDialog(data.Application.MainWindowHandle,"Выравнивание марок — настройки",720,600,560,440);
+            var body=new StackPanel();
+            var gap=new FluentNumberField(dialog,body,"Шаг между полками марок, мм (в модели; по образцу — 400)",o.StepMm,10,10000);
+            body.Children.Add(dialog.Text("Порядок марок",12,dialog.Muted));
+            var order=FluentTable.Combo(dialog,new[]{"как стоят сейчас","по положению элементов"});order.SelectedIndex=o.SortByElements?1:0;body.Children.Add(order);
+            body.Children.Add(dialog.Text("Выноски",12,dialog.Muted));
+            var mode=FluentTable.Combo(dialog,new[]{"линии детализации — как на чертежах (рекомендуется)","выноски самих марок","не трогать"});mode.SelectedIndex=Math.Max(0,Math.Min(2,o.LeaderMode));body.Children.Add(mode);
+            body.Children.Add(dialog.Text("Стиль линий",12,dialog.Muted));
+            var styleItems=new System.Collections.Generic.List<string>{"<по умолчанию>"};styleItems.AddRange(styles.Select(g=>g.Name));
+            var style=FluentTable.Combo(dialog,styleItems);int si=styleItems.IndexOf(o.LineStyle??"");style.SelectedIndex=si>0?si:0;style.IsEnabled=mode.SelectedIndex==0;
+            mode.SelectionChanged+=(s,e)=>style.IsEnabled=mode.SelectedIndex==0;body.Children.Add(style);
+            body.Children.Add(dialog.Text("Линии детализации рисуют общую линию точно от дальней трубы до последней полки (не зависят от семейства марки); «Обновить марки» перерисовывает их.",12,dialog.Muted));
+            dialog.SetBody(dialog.Scroll(body));dialog.SetActions("Сохранить",()=>{
+                if(!gap.Validate(dialog,out var gapValue))return false;
+                o.StepMm=gapValue;o.SortByElements=order.SelectedIndex==1;o.LeaderMode=mode.SelectedIndex;o.LineStyle=style.SelectedIndex>0?style.SelectedItem as string:"";o.Save();return true;
+            });
+            if(dialog.ShowDialog()!=true)return Result.Cancelled;
             return Result.Succeeded;
         }
     }

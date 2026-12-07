@@ -1,20 +1,14 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Windows.Forms;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
-using Form = System.Windows.Forms.Form;
-using Label = System.Windows.Forms.Label;
-using Button = System.Windows.Forms.Button;
-using ComboBox = System.Windows.Forms.ComboBox;
-using TextBox = System.Windows.Forms.TextBox;
-using Control = System.Windows.Forms.Control;
 using TaskDialog = Autodesk.Revit.UI.TaskDialog;
+using System.Windows;
+using System.Windows.Controls;
 using View = Autodesk.Revit.DB.View;
 
 namespace VKiPT.Utilities
@@ -162,47 +156,38 @@ namespace VKiPT.Utilities
             var sections = doc == null ? new List<string>()
                 : new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>().Where(v => !v.IsTemplate && v.ViewType == ViewType.Section)
                     .Select(v => v.Name).OrderBy(n => n, NaturalComparer.Instance).ToList();
-            using (var f = new Form
+            var dialog=new FluentDialog(data.Application.MainWindowHandle,"Вернуть разрез — настройки",760,560,580,420);
+            var body=new StackPanel();
+            body.Children.Add(dialog.Text("Настройте подпись и назначенный разрез для каждой из четырёх кнопок мультиленточной панели.",13,dialog.Muted));
+            var names=new TextBox[SectionReturnOptions.Count];
+            var combos=new ComboBox[SectionReturnOptions.Count];
+            for(int i=0;i<SectionReturnOptions.Count;i++)
             {
-                Text = "Вернуть разрез — настройки", Font = new Font("Segoe UI", 9f), FormBorderStyle = FormBorderStyle.FixedDialog,
-                MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(600, 250)
-            })
-            {
-                FormHandle.Ensure(f);
-                f.Controls.Add(new Label { Text = "Подпись кнопки", Left = 10, Top = 10, Width = 200 });
-                f.Controls.Add(new Label { Text = "Разрез, который кнопка переносит в точку щелчка", Left = 220, Top = 10, Width = 370 });
-                var names = new TextBox[SectionReturnOptions.Count];
-                var combos = new ComboBox[SectionReturnOptions.Count];
-                for (int i = 0; i < SectionReturnOptions.Count; i++)
-                {
-                    names[i] = new TextBox { Left = 10, Top = 34 + i * 32, Width = 200, Text = o.Names[i] };
-                    combos[i] = new ComboBox { Left = 220, Top = 34 + i * 32, Width = 370, DropDownStyle = ComboBoxStyle.DropDownList };
-                    combos[i].Items.Add("<не задан>");
-                    foreach (var s in sections) combos[i].Items.Add(s);
-                    if (!string.IsNullOrWhiteSpace(o.Sections[i]) && !sections.Contains(o.Sections[i])) combos[i].Items.Add(o.Sections[i]);
-                    int si = combos[i].Items.IndexOf(o.Sections[i]);
-                    combos[i].SelectedIndex = si > 0 ? si : 0;
-                    f.Controls.Add(names[i]); f.Controls.Add(combos[i]);
-                }
-                f.Controls.Add(new Label
-                {
-                    Text = "Кнопка → щелчок на плане: разрез переносится из любого места и с любого уровня в точку щелчка и на уровень этого плана.",
-                    Left = 10, Top = 166, Width = 580, Height = 34, ForeColor = SystemColors.GrayText
-                });
-                var ok = new Button { Text = "Сохранить", Left = 406, Top = 208, Width = 90, Height = 30, DialogResult = DialogResult.OK };
-                var cancel = new Button { Text = "Отмена", Left = 500, Top = 208, Width = 90, Height = 30, DialogResult = DialogResult.Cancel };
-                f.Controls.AddRange(new Control[] { ok, cancel });
-                f.AcceptButton = ok; f.CancelButton = cancel;
-                FluentTheme.Apply(f);
-                if (f.ShowDialog(new WindowWrapper(data.Application.MainWindowHandle)) != DialogResult.OK) return Result.Cancelled;
-                for (int i = 0; i < SectionReturnOptions.Count; i++)
-                {
-                    o.Names[i] = names[i].Text.Trim().Length > 0 ? names[i].Text.Trim() : "Вернуть разрез " + (i + 1);
-                    o.Sections[i] = combos[i].SelectedIndex > 0 ? (string)combos[i].SelectedItem : "";
-                }
-                o.Save();
-                SectionReturnService.UpdateRibbon(data.Application);
+                var row=new Grid{Margin=new Thickness(3,6,3,6)};
+                row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(2,GridUnitType.Star)});
+                row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(3,GridUnitType.Star)});
+                var left=new StackPanel();left.Children.Add(dialog.Text("Подпись кнопки "+(i+1),12,dialog.Muted));
+                names[i]=dialog.Edit(o.Names[i],128);left.Children.Add(names[i]);row.Children.Add(left);
+                var right=new StackPanel();right.Children.Add(dialog.Text("Разрез",12,dialog.Muted));
+                var choices=new List<string>{"<не задан>"};
+                choices.AddRange(sections);
+                if(!string.IsNullOrWhiteSpace(o.Sections[i])&&!choices.Contains(o.Sections[i]))choices.Add(o.Sections[i]);
+                combos[i]=FluentTable.Combo(dialog,choices);
+                int si=choices.IndexOf(o.Sections[i]);combos[i].SelectedIndex=si>=0?si:0;
+                right.Children.Add(combos[i]);Grid.SetColumn(right,1);row.Children.Add(right);
+                body.Children.Add(dialog.Panel(row));
             }
+            body.Children.Add(dialog.Text("При нажатии кнопки разрез переносится в указанную точку на активном плане и на уровень этого плана.",12,dialog.Muted));
+            dialog.SetBody(dialog.Scroll(body));
+            dialog.SetActions("Сохранить",()=>{
+                for(int i=0;i<SectionReturnOptions.Count;i++)
+                {
+                    o.Names[i]=string.IsNullOrWhiteSpace(names[i].Text)?"Вернуть разрез "+(i+1):names[i].Text.Trim();
+                    o.Sections[i]=combos[i].SelectedIndex>0?combos[i].SelectedItem as string:"";
+                }
+                o.Save();SectionReturnService.UpdateRibbon(data.Application);return true;
+            });
+            if(dialog.ShowDialog()!=true)return Result.Cancelled;
             return Result.Succeeded;
         }
     }

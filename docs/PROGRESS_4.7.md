@@ -129,3 +129,6 @@ Model angle selection and box correction settings migrated to owned WPF FluentDi
 
 ## 4.7.2 checkpoint 23–24 CI
 47760157556: all four builds/packages and UI audit passed. 47760301923: UI audit passed but all four builds failed (CS0136, button local `back` conflicts with existing numeric rotation local). Rename button to restoreButton; no algorithm change. Re-run pending.
+
+## 4.7.2 checkpoint 25: section return, opening check, tag alignment
+Migrated SectionReturnSettingsCommand, OpeningCheckCommand settings and both TagAlign settings dialogs to owned WPF FluentDialog. Kept INI keys/format, defaults, selection quick-check path, Revit element picking, scope-dependent visibility, family filters, dimensions/ranges, save timing and tag-reference selection. Added bounded numeric validation via FluentNumberField. Removed WinForms form dependencies from these command windows; Revit TaskDialog and native selection remain unchanged. CI pending. Remaining WinForms forms are the two major analysis windows (ceiling-space and low-height), clear-height settings, and rotate-axis dialog. Bootstrap UpdateWindow remains a separate pinned snapshot; no changes there.

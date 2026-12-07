@@ -1,17 +1,11 @@
 using System;
-using System.Drawing;
 using System.Linq;
-using System.Windows.Forms;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
-using Form = System.Windows.Forms.Form;
-using Label = System.Windows.Forms.Label;
-using Button = System.Windows.Forms.Button;
-using CheckBox = System.Windows.Forms.CheckBox;
-using ComboBox = System.Windows.Forms.ComboBox;
-using Control = System.Windows.Forms.Control;
 using TaskDialog = Autodesk.Revit.UI.TaskDialog;
+using System.Windows;
+using System.Windows.Controls;
 
 namespace VKiPT.Utilities
 {
@@ -63,65 +57,41 @@ namespace VKiPT.Utilities
                     return Result.Succeeded;
                 }
 
-                using (var f = new Form
-                {
-                    Text = title, Font = new Font("Segoe UI", 9f), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
-                    StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(500, 390)
-                })
-                {
-                    FormHandle.Ensure(f);
-                    f.Controls.Add(new Label { Text = "Где:", Left = 10, Top = 15, Width = 40 });
-                    var scope = new ComboBox { Left = 54, Top = 12, Width = 436, DropDownStyle = ComboBoxStyle.DropDownList };
-                    scope.Items.AddRange(new object[] { "Вся модель", "Активный вид", "Выбрать боксы (после «Проверить»)" });
-                    scope.SelectedIndex = Math.Max(0, Math.Min(1, c.Scope));
-                    var cbSlab = new CheckBox { Text = "Боксы в перекрытиях — на стены снизу и сверху плиты (сдвиг в плане):", Left = 10, Top = 48, Width = 330, Checked = c.SlabBoxes };
-                    var cbKrW = new CheckBox { Text = "АР и КР", Left = 344, Top = 48, Width = 146, Checked = c.KrWalls };
-                    UiTips.New().SetToolTip(cbKrW, "Снято — только стены АР; отмечено — стены АР и КР (монолитные стены под плитой).");
-                    f.Controls.Add(new Label { Text = "по проекции: стена у плиты в пределах, мм:", Left = 30, Top = 79, Width = 250 });
-                    var gap = new NumericUpDown { Left = 284, Top = 76, Width = 80, Minimum = 0, Maximum = 5000, Increment = 50, Value = (decimal)Math.Max(0, Math.Min(5000, c.WallGapMm)) };
-                    UiTips.New().SetToolTip(gap, "Бокс в плите проверяется по проекции на стену: верх стены снизу (или низ стены сверху) не дальше этого от плиты — " +
-                                                 "бокс может не касаться стены физически, но в плане попадать на неё.");
-                    var cbWall = new CheckBox { Text = "Боксы в стенах — на перекрытия по сторонам стены (сдвиг по высоте)", Left = 10, Top = 104, Width = 480, Checked = c.WallBoxes };
-                    f.Controls.Add(new Label { Text = "искать перекрытия за гранью стены, мм:", Left = 30, Top = 135, Width = 250 });
-                    var tol = new NumericUpDown { Left = 284, Top = 132, Width = 80, Minimum = 0, Maximum = 2000, Increment = 10, Value = (decimal)Math.Max(0, Math.Min(2000, c.TolMm)) };
-                    var cbShift = new CheckBox { Text = "Сдвигать автоматически (если трубы остаются внутри бокса)", Left = 10, Top = 166, Width = 480, Checked = c.AutoShift };
-                    var cbForce = new CheckBox { Text = "…даже если трубы выйдут из бокса (или в боксе нет труб)", Left = 30, Top = 192, Width = 460, Checked = c.ForceShift };
-                    cbForce.Enabled = cbShift.Checked;
-                    cbShift.CheckedChanged += (s4, e4) => cbForce.Enabled = cbShift.Checked;
-                    var cbColor = new CheckBox { Text = "Подкрасить на активном виде (смещён — фиолетовый, попадает — красный)", Left = 10, Top = 222, Width = 480, Checked = c.Colorize };
-                    var cbManual = new CheckBox { Text = "Также боксы, поставленные вручную (то же семейство, что в настройках расстановки)", Left = 10, Top = 284, Width = 480, Checked = c.IncludeManual };
-                    var lblFam = new Label { Text = "Семейство боксов:", Left = 10, Top = 255, Width = 120 };
-                    f.Controls.Add(lblFam);
-                    var cmbFam = new ComboBox { Left = 134, Top = 252, Width = 356, DropDownStyle = ComboBoxStyle.DropDownList };
-                    cmbFam.Items.Add("<боксы, поставленные плагином>");
-                    foreach (var fn in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_GenericModel).OfClass(typeof(FamilySymbol))
-                                 .Cast<FamilySymbol>().Select(x => x.FamilyName).Distinct().OrderBy(x => x, NaturalComparer.Instance))
-                        cmbFam.Items.Add(fn);
-                    int fi0 = string.IsNullOrEmpty(c.Family) ? 0 : cmbFam.Items.IndexOf(c.Family);
-                    cmbFam.SelectedIndex = Math.Max(0, fi0);
-                    cbManual.Enabled = cmbFam.SelectedIndex == 0;
-                    cmbFam.SelectedIndexChanged += (s2, e2) => cbManual.Enabled = cmbFam.SelectedIndex == 0;
-                    // «Выбрать боксы» — семейство определяется по самим выбранным боксам: выбор семейства не нужен
-                    void SyncScope() { bool pick = scope.SelectedIndex == 2; lblFam.Visible = cmbFam.Visible = cbManual.Visible = !pick; }
-                    scope.SelectedIndexChanged += (s3, e3) => SyncScope();
-                    SyncScope();
-                    UiTips.New().SetToolTip(cmbFam, "Выбранное семейство — проверяются все его экземпляры (поставленные плагином и вручную). Размеры — по параметрам из настроек расстановки, иначе по геометрии бокса.");
-                    f.Controls.Add(new Label
-                    {
-                        Text = "Без сдвига боксы только помечаются. Трубы внутри бокса плагин находит сам — по пересечению с телом бокса.",
-                        Left = 10, Top = 312, Width = 480, Height = 32, ForeColor = SystemColors.GrayText
-                    });
-                    var ok = new Button { Text = "Проверить", Left = 300, Top = 350, Width = 94, Height = 30, DialogResult = DialogResult.OK };
-                    var cancel = new Button { Text = "Отмена", Left = 400, Top = 350, Width = 90, Height = 30, DialogResult = DialogResult.Cancel };
-                    f.Controls.AddRange(new Control[] { scope, cbSlab, cbKrW, gap, cbWall, tol, cbShift, cbForce, cbColor, cmbFam, cbManual, ok, cancel });
-                    f.AcceptButton = ok; f.CancelButton = cancel;
-                    FluentTheme.Apply(f);
-                    if (f.ShowDialog(new WindowWrapper(data.Application.MainWindowHandle)) != DialogResult.OK) return Result.Cancelled;
-                    c.Scope = scope.SelectedIndex; c.SlabBoxes = cbSlab.Checked; c.WallBoxes = cbWall.Checked; c.AutoShift = cbShift.Checked; c.ForceShift = cbForce.Checked;
-                    c.Colorize = cbColor.Checked; c.IncludeManual = cbManual.Checked; c.TolMm = (double)tol.Value;
-                    c.Family = cmbFam.SelectedIndex > 0 ? (string)cmbFam.SelectedItem : "";
-                    c.KrWalls = cbKrW.Checked; c.WallGapMm = (double)gap.Value;
-                }
+                var dialog=new FluentDialog(data.Application.MainWindowHandle,title,760,820,560,540);
+                var body=new StackPanel();
+                body.Children.Add(dialog.Text("Где выполнять проверку",15));
+                var scope=FluentTable.Combo(dialog,new[]{"Вся модель","Активный вид","Выбрать боксы (после «Проверить»)"});
+                scope.SelectedIndex=Math.Max(0,Math.Min(1,c.Scope));body.Children.Add(scope);
+                var cbSlab=dialog.Check("",c.SlabBoxes);cbSlab.Content=dialog.Text("Боксы в перекрытиях — на стены снизу и сверху плиты (сдвиг в плане)");body.Children.Add(cbSlab);
+                var cbKrW=dialog.Check("",c.KrWalls);cbKrW.Content=dialog.Text("Учитывать стены АР и КР");cbKrW.ToolTip="Снято — только стены АР; отмечено — стены АР и КР (монолитные стены под плитой).";cbSlab.Margin=new Thickness(4,8,4,4);body.Children.Add(cbKrW);
+                var gap=new FluentNumberField(dialog,body,"По проекции: стена у плиты в пределах, мм (0–5000)",c.WallGapMm,0,5000);
+                gap.Box.ToolTip="Бокс в плите проверяется по проекции на стену: верх стены снизу (или низ стены сверху) не дальше этого от плиты — бокс может не касаться стены физически, но в плане попадать на неё.";
+                var cbWall=dialog.Check("",c.WallBoxes);cbWall.Content=dialog.Text("Боксы в стенах — на перекрытия по сторонам стены (сдвиг по высоте)");body.Children.Add(cbWall);
+                var tol=new FluentNumberField(dialog,body,"Искать перекрытия за гранью стены, мм (0–2000)",c.TolMm,0,2000);
+                var cbShift=dialog.Check("",c.AutoShift);cbShift.Content=dialog.Text("Сдвигать автоматически (если трубы остаются внутри бокса)");body.Children.Add(cbShift);
+                var cbForce=dialog.Check("",c.ForceShift);cbForce.Content=dialog.Text("…даже если трубы выйдут из бокса (или в боксе нет труб)");cbForce.Margin=new Thickness(24,3,3,3);cbForce.IsEnabled=cbShift.IsChecked==true;body.Children.Add(cbForce);
+                cbShift.Checked+=(s,e)=>cbForce.IsEnabled=true;cbShift.Unchecked+=(s,e)=>{cbForce.IsEnabled=false;cbForce.IsChecked=false;};
+                var cbColor=dialog.Check("",c.Colorize);cbColor.Content=dialog.Text("Подкрасить на активном виде (смещён — фиолетовый, попадает — красный)");body.Children.Add(cbColor);
+                body.Children.Add(dialog.Text("Семейство боксов",13));
+                var families=FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_GenericModel).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>().Select(x=>x.FamilyName).Distinct().OrderBy(x=>x,NaturalComparer.Instance).ToList();
+                var familyChoices=new System.Collections.Generic.List<string>{"<боксы, поставленные плагином>"};familyChoices.AddRange(families);
+                var cmbFam=FluentTable.Combo(dialog,familyChoices);
+                int fi0=string.IsNullOrEmpty(c.Family)?0:familyChoices.IndexOf(c.Family);cmbFam.SelectedIndex=Math.Max(0,fi0);body.Children.Add(cmbFam);
+                var cbManual=dialog.Check("",c.IncludeManual);cbManual.Content=dialog.Text("Также боксы, поставленные вручную (то же семейство, что в настройках расстановки)");cbManual.IsEnabled=cmbFam.SelectedIndex==0;body.Children.Add(cbManual);
+                cmbFam.SelectionChanged+=(s,e)=>cbManual.IsEnabled=cmbFam.SelectedIndex==0;
+                scope.SelectionChanged+=(s,e)=>{bool pick=scope.SelectedIndex==2;cmbFam.Visibility=pick?Visibility.Collapsed:Visibility.Visible;cbManual.Visibility=pick?Visibility.Collapsed:Visibility.Visible;};
+                void SyncScope(){bool pick=scope.SelectedIndex==2;cmbFam.Visibility=pick?Visibility.Collapsed:Visibility.Visible;cbManual.Visibility=pick?Visibility.Collapsed:Visibility.Visible;}
+                SyncScope();
+                body.Children.Add(dialog.Text("Без сдвига боксы только помечаются. Трубы внутри бокса плагин находит сам — по пересечению с телом бокса.",12,dialog.Muted));
+                dialog.SetBody(dialog.Scroll(body));
+                dialog.SetActions("Проверить",()=>{
+                    if(!gap.Validate(dialog,out var gapValue)||!tol.Validate(dialog,out var tolValue))return false;
+                    c.Scope=scope.SelectedIndex;c.SlabBoxes=cbSlab.IsChecked==true;c.WallBoxes=cbWall.IsChecked==true;
+                    c.AutoShift=cbShift.IsChecked==true;c.ForceShift=cbForce.IsChecked==true;c.Colorize=cbColor.IsChecked==true;
+                    c.IncludeManual=cbManual.IsChecked==true;c.TolMm=tolValue;c.Family=cmbFam.SelectedIndex>0?cmbFam.SelectedItem as string:"";
+                    c.KrWalls=cbKrW.IsChecked==true;c.WallGapMm=gapValue;return true;
+                });
+                if(dialog.ShowDialog()!=true)return Result.Cancelled;
                 try
                 {
                     System.IO.File.WriteAllText(Ini, string.Join("|", c.SlabBoxes ? "1" : "0", c.WallBoxes ? "1" : "0", c.AutoShift ? "1" : "0", c.Colorize ? "1" : "0",
