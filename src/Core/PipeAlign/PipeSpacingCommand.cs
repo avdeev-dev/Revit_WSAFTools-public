@@ -12,6 +12,7 @@ using Autodesk.Revit.DB.Plumbing;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Selection;
 using G=VKiPT.Utilities.Shared.PipeSpacingGeometry;
+using DI=VKiPT.Utilities.Shared.PipeSpacingDocumentIdentity;
 using WF=System.Windows.Forms;
 
 namespace VKiPT.Utilities
@@ -96,17 +97,22 @@ namespace VKiPT.Utilities
             foreach(Connector c in manager.Connectors)
             {
                 if(!Physical(c))continue;
-                var port=new Port{Connected=c.IsConnected};
+                var port=new Port();
                 state.Ports.Add(c.Id,port);
-                if(!port.Connected)continue;
+                if(!c.IsConnected)continue;
                 foreach(Connector other in c.AllRefs)
                 {
-                    if(!Physical(other)||other.Owner==null||other.Owner.Id==e.Id||!c.IsConnectedTo(other))continue;
-                    if(other.Owner.Document!=doc)throw new InvalidOperationException("Обнаружена внешняя связь соединителя.");
+                    if(!Physical(other)||other.Owner==null||other.Owner.Id==e.Id)continue;
+                    // Revit Document wrappers are not compared by managed reference.
+                    // GetHashCode is stable for wrappers of the same document in this Revit session.
+                    var ownerDocument=other.Owner.Document;
+                    if(ownerDocument==null||!DI.SameDocument(doc.GetHashCode(),ownerDocument.GetHashCode()))continue;
+                    if(!c.IsConnectedTo(other))continue;
                     port.Peers.Add((other.Owner.Id.Value,other.Id),c.Origin.DistanceTo(other.Origin));
                 }
-                if(port.Peers.Count==0)
-                    throw new InvalidOperationException("Не удалось однозначно определить физическое соединение элемента "+e.Id.Value+".");
+                // Only a physical peer in the current document makes this a movable connection.
+                // External/link references are not physical host-model edges and are ignored.
+                port.Connected=port.Peers.Count>0;
             }
             return state;
         }

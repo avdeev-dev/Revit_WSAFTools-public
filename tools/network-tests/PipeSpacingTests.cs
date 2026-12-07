@@ -43,5 +43,9 @@ internal static class PipeSpacingTests
         after[(2,3)]=0.012;check(!VKiPT.Utilities.PipeSpacingMovePlan.SamePeers(before,after,0.001),"separation rejected");
         after.Remove((2,3));after.Add((2,4),0.01);
         check(!VKiPT.Utilities.PipeSpacingMovePlan.SamePeers(before,after,0.001),"connector replacement rejected");
+        check(VKiPT.Utilities.Shared.PipeSpacingDocumentIdentity.SameDocument(41234,41234),
+              "same open Revit document identity across wrappers");
+        check(!VKiPT.Utilities.Shared.PipeSpacingDocumentIdentity.SameDocument(41234,56789),
+              "different Revit document identity is not a local connector edge");
     }
 }

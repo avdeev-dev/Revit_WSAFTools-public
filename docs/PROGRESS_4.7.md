@@ -233,3 +233,13 @@ Package smoke diagnostic: contract hashes matched exactly across Loader/Core and
 - Added WPF smoke assertions for editable editor and dropdown surfaces in both light and dark palettes. Existing non-editable ComboBox popup/selection tests remain.
 - Candidate version 4.7.5; package smoke baseline is the exact 4.7.4 Alpha WIP artifact from run 47787890244. Hot-update smoke sequence is 4.7.5 -> 4.7.6 -> 4.7.7 with changed Loader 4.7.8.
 - WIP only. No Alpha/Stable branch, release, PBCord, Calculations or WFAS_Core changes. CI must pass all Revit 2024–2027 builds and the WPF smoke. Live visual acceptance in Revit is still required; no host test is claimed.
+
+
+## 4.7.6 WIP — pipe spacing connector document identity — 2026-12-07
+- User reproduced the message «Обнаружена внешняя связь соединителя» in «Выставить зазор у труб» and correctly noted that Revit does not permit physical pipe connections to elements in an RVT link.
+- Root cause in the 4.7.5 candidate: `ReadState` compared `other.Owner.Document != doc`. This compares managed Document wrappers rather than Revit document identity. Autodesk documents `Document.GetHashCode()` as the same for Document instances representing the same document currently open in the Revit session (including Revit 2024).
+- Fix: compare the owner and active document using their documented session hash identities; do not call `Connector.IsConnectedTo` for references owned by another document. Such non-local references are ignored as non-host physical edges instead of aborting the command.
+- A connector is now treated as connected for move-planning only when a physical peer in the current document is found. The existing bidirectional graph audit, connector IDs, peer distances, group membership checks, Revit failure rollback and post-commit verification remain in place.
+- Added deterministic tests for same-document wrapper identity and different-document identity, and static audit gates to prevent reintroduction of reference comparison or incorrect connected-state derivation.
+- Candidate version 4.7.6 in root and Loader version markers. Full-update baseline is the successful 4.7.5 WIP CI run 47810791661 (commit 9d5813447cec7753a2ab45896ef4b70571b61878); hot-update smoke sequence 4.7.6 -> 4.7.7 -> 4.7.8 with changed Loader 4.7.9.
+- WIP only. No Alpha/Stable branch, release, PBCord, Calculations or WFAS_Core changes. CI and live Revit model acceptance are pending.

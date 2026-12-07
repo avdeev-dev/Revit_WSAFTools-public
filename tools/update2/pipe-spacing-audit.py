@@ -45,6 +45,14 @@ if "параллельные в проекции активного плана" 
     raise SystemExit("Plan-projection validation message is missing")
 print("PASS: pipe spacing uses active-plan projection without rejecting vertical slope")
 
+if "other.Owner.Document!=doc" in command or "other.Owner.Document != doc" in command:
+    raise SystemExit("Connector document identity still uses managed object comparison")
+if "DI.SameDocument(doc.GetHashCode(),ownerDocument.GetHashCode())" not in command:
+    raise SystemExit("Connector owner document is not compared by Revit's session identity")
+if "port.Connected=port.Peers.Count>0" not in command:
+    raise SystemExit("Connected state is not derived from local physical peers")
+print("PASS: connector ownership uses Revit document identity and ignores non-local references")
+
 if "var other=p.Mid.Dot(n)" in geometry:
     raise SystemExit("Gap preview still measures between segment midpoints")
 if "double otherFraction=(t-p.A.Dot(u))/otherAlong;" not in geometry:
