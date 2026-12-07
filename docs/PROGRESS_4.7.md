@@ -151,3 +151,7 @@ Follow-up static compile review found remaining qualified `Grid.SetColumn` calls
 - Remaining WinForms review targets: `src/Core/CeilingSpace/AbCeilingForm.cs`, `src/Core/ClearHeight/SettingsForm.cs`, `src/Core/LowHeight/LowHeightForm.cs`. They already call FluentTheme.Apply but are not yet accepted as full layout redesign; inspect and redesign individually rather than counting palette application as completion.
 - Custom WPF windows still require manual review: Bootstrap UpdateWindow, CommandStrip StripWindow, TkToast and Rollback VersionHistoryWindow. Bootstrap/loader contract intentionally unchanged.
 - Next: per-file redesign of the three remaining WinForms windows, then review custom WPF windows and shared control states; after that run regression/NextStart/hot-update/rollback package checks. No live Revit or visual DPI acceptance claimed.
+
+
+## 4.7.3 WIP: first large settings dialog migration
+Replaced the above-ceiling settings form with an owned WPF FluentDialog. Kept AbCeilingService, AbOptions, source/link transforms, INI key/value format, category/workset/level selection semantics, mark settings and the post-dialog PickBox flow unchanged. Added shared WPF RGB color picker; color edits commit only on confirmation. Build and live Revit validation pending.

@@ -30,8 +30,8 @@ namespace VKiPT.Utilities
             try
             {
                 AbCeilingForm f;
-                using (f = new AbCeilingForm(doc))
-                    if (f.ShowDialog(owner) != DialogResult.OK) return Result.Cancelled;
+                using (f = new AbCeilingForm(doc,data.Application.MainWindowHandle))
+                    if (!f.ShowDialog()) return Result.Cancelled;
 
                 if (f.Options.AreaMode)
                 {
