@@ -111,3 +111,6 @@ Migrated QatSettingsCommand (grouped function list, search, explicit group selec
 
 ## 4.7.2 checkpoint 20: sheets and rename preview
 Migrated ViewsToSheetForm and RenameViewsForm to owned FluentDialog. Preserve titleblock/viewport identity, three placement modes, parameter values, margin limits, INI files and the original SheetsService preview/placement rules. New typed preview and explicit numeric validation. No changes to transaction or model logic. CI pending, manual layout and rename acceptance pending.
+
+## 4.7.2 checkpoint 21: automatic tags and dimensions
+AutoTagForm now uses owned WPF FluentDialog; separate command modes with independent layouts, typed pipe-type tag mapping, bulk copy, scoped sections, scrollable dimension options and selection/deletion guard. Preserve all AtOptions fields, existing autotag.ini keys, supported tag/line/dimension identities and existing command/service semantics. Explicit integer range validation for the original zero-decimal numeric fields. No model or Bootstrap changes. CI pending; live Revit placement and manual visual checks required.
