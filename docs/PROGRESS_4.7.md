@@ -87,3 +87,9 @@ Both export settings and destination picker migrated to owned WPF FluentDialog, 
 
 ## 4.7.2 checkpoint 15: schematic seed
 FishForm moved to owned modal FluentDialog; linked source checklist and collapsible floor groups with per-floor and bulk selection, keyword filtering, separate scrollable geometry/format settings. Retain FishService, saved selection keys, defaults, axis, grouping and dimension limits. Add explicit numeric validation. CI and live schematic generation/DPI acceptance pending.
+
+## 4.7.2 checkpoint 14–15 CI
+47757415135 and 47757620373: all four target packages and UI audit passed. User requested interim install candidate: commit 000ef2d447b763353ba711d1d9af927ed58cdce3, Revit2024 artifact 16033320687. No release/channel promotion; practical Revit acceptance pending.
+
+## 4.7.2 checkpoint 16: system legend
+Migrated main legend editor to owned WPF FluentDialog with editable typed rows, system color swatches, explicit ordering, view selection, separate formatting settings and validated numeric dimensions. Keep legend analysis/build services, style settings file, color rules, row order and model interaction unchanged. CI pending. No channel promotion.
