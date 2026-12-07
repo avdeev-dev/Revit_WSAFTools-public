@@ -57,3 +57,9 @@ Migrated NetworkReportForm and NetworkGapForm to owned modal WPF FluentDialog wi
 
 ## 4.7.2 checkpoint 9: pipe alignment
 Owned modal WPF FluentDialog with scrollable settings column, scoped table and explicit result/align actions, typed rows, wrapping descriptions/tooltips and log. Kept PipeAlignService geometry, transaction and confirmation, scope, whole-run option, tolerances and pipe_align.ini keys. Invalid/out-of-range numeric input rejects the action; changed search parameters invalidate prior results and require new analysis. Previously checked rows retain their state when toggling display of matching rows. Existing command adapter unchanged. CI pending (checkpoint 8 also pending); live Revit and DPI acceptance required.
+
+## 4.7.2 checkpoint 8–9 CI
+47755105587 and 47755296345: all target builds/packages and UI audit passed. Live Revit not tested.
+
+## 4.7.2 checkpoint 10: riser numbering
+Owned modal FluentDialog for numbering settings and level picker. Two scrollable sections, typed system table, mode/scope choices, editable parameter names, level checklist with bulk controls, explicit validation of start number and numeric ranges. Retain RiserCommand, RiserModel, RiserNumbering, RiserSettings format, modes, ordering, branching options and level logic. Changed system parameter requires new system search before commit. Existing ProgressForm not yet migrated. CI and real Revit acceptance pending.

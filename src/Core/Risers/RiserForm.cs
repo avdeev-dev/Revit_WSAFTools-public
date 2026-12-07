@@ -1,216 +1,168 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
+using System.Globalization;
 using System.Linq;
-using System.Windows.Forms;
-using DB = Autodesk.Revit.DB;
-using UIDocument = Autodesk.Revit.UI.UIDocument;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using Forms=System.Windows.Forms;
+using DB=Autodesk.Revit.DB;
+using UIDocument=Autodesk.Revit.UI.UIDocument;
 
 namespace VKiPT.Utilities
 {
-    public class RiserForm : Form
+    public class RiserForm : IDisposable
     {
         readonly UIDocument _uidoc;
         readonly RiserSettings _s;
         readonly List<DB.Level> _levels;
-
-        ComboBox _cmbSysParam, _cmbNumParam, _cmbOrder, _cmbLevelRule;
-        Button _btnLevels;
-        CheckBox _cbTrunk;
         readonly HashSet<string> _levelSel;
-        TextBox _tbFormat, _tbShortFormat;
-        CheckBox _cbFittings, _cbLevel, _cbShort;
-        RadioButton _rbRewrite, _rbStart, _rbKeep, _rbProject, _rbView, _rbSelected, _rbRiserStart;
-        NumericUpDown _nBand, _nMinHeight, _nMaxOffset;
-        DataGridView _grid;
-        Label _lblSys;
+        readonly static string[] SysParams={InsulationData.ParamAbbrev,"SMNX_Имя системы","Имя системы","Классификация системы"};
+        FluentDialog _window;
+        ComboBox _cmbSysParam,_cmbNumParam,_cmbOrder,_cmbLevelRule;
+        Button _btnLevels;
+        CheckBox _cbTrunk,_cbFittings,_cbLevel,_cbShort;
+        TextBox _tbFormat,_tbShortFormat,_nBand,_nMinHeight,_nMaxOffset;
+        FluentChoice _mode,_scope;
+        DataGrid _grid;
+        TextBlock _lblSys;
+        List<Row> _rows=new List<Row>();
+        string _foundParam;
+        bool closed;
+        public HashSet<string> SelectedSystems{get;private set;}=new HashSet<string>();
+        public List<double> LevelZs{get;private set;}=new List<double>();
 
-        static readonly string[] SysParams = { InsulationData.ParamAbbrev, "SMNX_Имя системы", "Имя системы", "Классификация системы" };
-
-        public RiserForm(UIDocument uidoc, RiserSettings s)
+        public RiserForm(UIDocument uidoc,RiserSettings s)
         {
-            FormHandle.Ensure(this);   // дескриптор — до заполнения полей (см. FormHandle)
-            _uidoc = uidoc;
-            _s = s;
-            _levels = new DB.FilteredElementCollector(uidoc.Document).OfClass(typeof(DB.Level)).Cast<DB.Level>()
-                .OrderBy(l => l.ProjectElevation).ToList();
-            _levelSel = new HashSet<string>(s.LevelNames.Where(n => _levels.Any(l => l.Name == n)));
-            BuildUi();
-            FindSystems();
-            UpdateEnabled();
-            FluentTheme.Apply(this);
+            _uidoc=uidoc;_s=s;
+            _levels=new DB.FilteredElementCollector(uidoc.Document).OfClass(typeof(DB.Level)).Cast<DB.Level>().OrderBy(l=>l.ProjectElevation).ToList();
+            _levelSel=new HashSet<string>(s.LevelNames.Where(n=>_levels.Any(l=>l.Name==n)));
         }
-
+        public Forms.DialogResult ShowDialog(Forms.IWin32Window owner)
+        {
+            if(_window!=null)throw new InvalidOperationException("Окно уже было открыто.");
+            _window=new FluentDialog(owner?.Handle??IntPtr.Zero,"Нумерация стояков — "+VersionInfo.Full,1060,790,620,480);
+            _window.Closed+=(o,e)=>closed=true;
+            BuildUi();FindSystems();UpdateEnabled();
+            return _window.ShowDialog()==true?Forms.DialogResult.OK:Forms.DialogResult.Cancel;
+        }
+        public void Dispose(){if(_window!=null&&!closed)_window.Close();}
+        void Label(StackPanel p,string text,bool title=false)
+        {
+            var t=_window.Text(text,title?15:12,title?_window.Ink:_window.Muted);
+            if(title)t.FontWeight=FontWeights.SemiBold;
+            t.Margin=new Thickness(3,5,3,3);p.Children.Add(t);
+        }
+        Button ButtonFor(string title,Action action,bool primary=false)
+        {
+            var b=_window.MakeButton(title,primary);
+            b.Click+=(o,e)=>{try{action();}catch(Exception ex){CrashLog.Write(ex,"нумерация стояков: окно");Warn(ex.Message);}};
+            return b;
+        }
+        ComboBox Combo(StackPanel p,string label,IEnumerable<string> items,bool editable=false)
+        {
+            Label(p,label);
+            var c=editable?new ComboBox{IsEditable=true,IsTextSearchEnabled=false,Background=_window.Card,Foreground=_window.Ink,BorderBrush=_window.BorderBrushSoft,MinHeight=30,Margin=new Thickness(3)}:FluentTable.Combo(_window,items.ToList());
+            if(editable){FluentTable.ThemeResources(c,_window);foreach(var v in items)c.Items.Add(v);}
+            p.Children.Add(c);return c;
+        }
+        TextBox Edit(StackPanel p,string label,string value)
+        {
+            Label(p,label);var t=_window.Edit(value,int.MaxValue);t.Margin=new Thickness(3);p.Children.Add(t);return t;
+        }
+        TextBox Number(StackPanel p,string label,double value,double min,double max,double fallback)
+        {
+            if(double.IsNaN(value)||double.IsInfinity(value))value=fallback;
+            var t=Edit(p,label,Math.Max(min,Math.Min(max,value)).ToString(CultureInfo.CurrentCulture));t.ToolTip="Диапазон: "+min+"–"+max+" мм";return t;
+        }
+        CheckBox Check(StackPanel p,string text,bool value)
+        {
+            var b=_window.Check("",value);b.Content=_window.Text(text);b.ToolTip=text;p.Children.Add(b);return b;
+        }
         void BuildUi()
         {
-            Text = "Нумерация стояков — " + VersionInfo.Full;
-            Font = new Font("Segoe UI", 9f);
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = MinimizeBox = false;
-            StartPosition = FormStartPosition.CenterParent;
-            AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(760, 708);
+            var grid=new Grid();grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1)});
+            var left=new StackPanel();
+            Label(left,"1. Системы",true);
+            _cmbSysParam=Combo(left,"Имя системы из параметра",SysParams,true);_cmbSysParam.Text=_s.SystemParam;
+            var searchActions=new WrapPanel();
+            searchActions.Children.Add(ButtonFor("Найти системы",()=>{SaveGrid();FindSystems();},true));
+            _lblSys=_window.Text("",12,_window.Muted);searchActions.Children.Add(_lblSys);left.Children.Add(searchActions);
+            _grid=FluentTable.Create(_window);_grid.Height=240;_grid.CanUserSortColumns=false;
+            var check=FluentTable.CheckColumn(_window,nameof(Row.Use));check.Header="✓";_grid.Columns.Add(check);
+            _grid.Columns.Add(FluentTable.TextColumn(_window,"Система",nameof(Row.Name),2,true,90));
+            _grid.Columns.Add(FluentTable.TextColumn(_window,"Труб",nameof(Row.Count),0.8,true,65));
+            _grid.Columns.Add(FluentTable.TextColumn(_window,"Начать с №",nameof(Row.Start),1,false,90));left.Children.Add(_grid);
+            _cmbSysParam.SelectionChanged+=(o,e)=>{if(_window.IsVisible)_window.Dispatcher.BeginInvoke(new Action(()=>{if(closed)return;try{SaveGrid();FindSystems();}catch(Exception ex){Warn(ex.Message);}}));};
+            Label(left,"2. Запись номера",true);
+            _cmbNumParam=Combo(left,"Параметр номера",TextParams(),true);_cmbNumParam.Text=_s.NumberParam;
+            _cbFittings=Check(left,"Записывать также в фитинги и арматуру",_s.IncludeFittings);
+            _tbFormat=Edit(left,"Формат номера",_s.Format);
+            Label(left,"{n} — номер стояка, {sys} — система. Ответвления: 2 → 2.1, 2.2.");
+            Label(left,"3. Режим нумерации",true);
+            _mode=new FluentChoice(_window,new[]{"Перезапись с 1","С заданных номеров","С учётом текущих"},Math.Max(0,Math.Min(2,_s.Mode)));left.Children.Add(_mode);
+            Label(left,"С учётом текущих: дополнить новые и исправить заменённые участки.");
+            _mode.Changed+=i=>UpdateEnabled();
 
-            // --- Системы
-            var gbSys = Group("Системы", 8, 6, 744, 204);
-            Lbl(gbSys, "Имя системы из параметра:", 10, 24, 170);
-            _cmbSysParam = new ComboBox { Left = 182, Top = 20, Width = 220, DropDownStyle = ComboBoxStyle.DropDown };
-            _cmbSysParam.Items.AddRange(SysParams);
-            _cmbSysParam.Text = _s.SystemParam;
-            var btnFind = new Button { Text = "Найти системы", Left = 410, Top = 19, Width = 130, Height = 26 };
-            _lblSys = new Label { Left = 548, Top = 24, Width = 190, ForeColor = SystemColors.GrayText };
-            gbSys.Controls.AddRange(new Control[] { _cmbSysParam, btnFind, _lblSys });
-            _grid = new DataGridView
-            {
-                Left = 10, Top = 52, Width = 724, Height = 142,
-                AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false,
-                RowHeadersVisible = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
-                BackgroundColor = SystemColors.Window, SelectionMode = DataGridViewSelectionMode.CellSelect
-            };
-            _grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "Нумеровать", FillWeight = 14 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Система", ReadOnly = true, FillWeight = 40 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Вертикальных труб", ReadOnly = true, FillWeight = 22 });
-            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Начать с №", FillWeight = 18 });
-            _grid.CurrentCellDirtyStateChanged += (o, e) =>
-            {
-                if (_grid.IsCurrentCellDirty && _grid.CurrentCell is DataGridViewCheckBoxCell) _grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
-            };
-            gbSys.Controls.Add(_grid);
-            btnFind.Click += (o, e) => { SaveGrid(); FindSystems(); };
-            _cmbSysParam.SelectionChangeCommitted += (o, e) => BeginInvoke(new Action(() => { SaveGrid(); FindSystems(); }));
-
-            // --- Номер
-            var gbNum = Group("Номер", 8, 214, 744, 82);
-            Lbl(gbNum, "Записывать в параметр:", 10, 24, 170);
-            _cmbNumParam = new ComboBox { Left = 182, Top = 20, Width = 260, DropDownStyle = ComboBoxStyle.DropDown };
-            foreach (var nm in TextParams()) _cmbNumParam.Items.Add(nm);
-            _cmbNumParam.Text = _s.NumberParam;
-            _cbFittings = new CheckBox { Text = "…и в фитинги/арматуру на стояке", Left = 452, Top = 22, Width = 280, Checked = _s.IncludeFittings };
-            Lbl(gbNum, "Формат номера:", 10, 52, 170);
-            _tbFormat = new TextBox { Left = 182, Top = 49, Width = 120, Text = _s.Format };
-            Lbl(gbNum, "{n} — номер стояка (у каждой системы свой счёт). Ответвления: 2 → 2.1, 2.2. Можно добавить {sys}", 310, 52, 428)
-                .ForeColor = SystemColors.GrayText;
-            gbNum.Controls.AddRange(new Control[] { _cmbNumParam, _cbFittings, _tbFormat });
-
-            // --- Режим
-            var gbMode = Group("Режим", 8, 300, 744, 74);
-            _rbRewrite = new RadioButton { Text = "Перезапись — пронумеровать заново с 1", Left = 12, Top = 20, Width = 360 };
-            _rbStart = new RadioButton { Text = "Новая нумерация с номеров «Начать с №»", Left = 12, Top = 44, Width = 360 };
-            _rbKeep = new RadioButton { Text = "С учётом текущих номеров: дополнить новые, исправить заменённые участки", Left = 380, Top = 20, Width = 356, Height = 44 };
-            gbMode.Controls.AddRange(new Control[] { _rbRewrite, _rbStart, _rbKeep });
-            (_s.Mode == 0 ? _rbRewrite : _s.Mode == 1 ? _rbStart : _rbKeep).Checked = true;
-            _rbStart.CheckedChanged += (o, e) => UpdateEnabled();
-
-            // --- Порядок и область
-            var gbOrder = Group("Порядок нумерации", 8, 378, 370, 78);
-            _cmbOrder = new ComboBox { Left = 10, Top = 20, Width = 350, DropDownStyle = ComboBoxStyle.DropDownList };
-            _cmbOrder.Items.AddRange(RiserNumbering.OrderNames);
-            _cmbOrder.SelectedIndex = Math.Max(0, Math.Min(_s.Order, RiserNumbering.OrderNames.Length - 1));
-            Lbl(gbOrder, "Допуск «в одном ряду», мм:", 10, 52, 190);
-            _nBand = Num(gbOrder, 204, 48, _s.BandMm, 0, 20000, 50);
-            gbOrder.Controls.Add(_cmbOrder);
-
-            int sel = _uidoc.Selection.GetElementIds().Count;
-            var gbScope = Group("Область", 382, 378, 370, 78);
-            _rbProject = new RadioButton { Text = "Весь проект", Left = 10, Top = 20, Width = 170 };
-            _rbView = new RadioButton { Text = "Активный вид", Left = 186, Top = 20, Width = 170 };
-            _rbSelected = new RadioButton { Text = $"Выбранные ({sel})", Left = 10, Top = 46, Width = 170, Enabled = sel > 0 };
-            _rbRiserStart = new RadioButton { Text = "Начало стояка (указать)", Left = 186, Top = 46, Width = 178 };
-            gbScope.Controls.AddRange(new Control[] { _rbProject, _rbView, _rbSelected, _rbRiserStart });
-            var sc = (RiserScope)_s.Scope;
-            if (sc == RiserScope.Selected && sel == 0) sc = RiserScope.Project;
-            (sc == RiserScope.ActiveView ? _rbView : sc == RiserScope.Selected ? _rbSelected :
-             sc == RiserScope.RiserStart ? _rbRiserStart : _rbProject).Checked = true;
-
-            // --- Подъёмы и опуски
-            var gbShort = Group("Стояки, подъёмы и опуски", 8, 460, 744, 110);
-            Lbl(gbShort, "Стояк — вертикаль высотой не менее, мм (все отрезки друг над другом):", 10, 24, 440);
-            _nMinHeight = Num(gbShort, 456, 20, _s.MinRiserHeightMm, 100, 100000, 100);
-            _cbLevel = new CheckBox { Text = "…а также подъём/опуск, если:", Left = 10, Top = 50, Width = 206, Checked = _s.UseLevel };
-            _cmbLevelRule = new ComboBox { Left = 218, Top = 47, Width = 232, DropDownStyle = ComboBoxStyle.DropDownList };
-            _cmbLevelRule.Items.AddRange(new object[] { "не пересекает ни один из уровней", "целиком ниже уровня (верхнего из отмеченных)" });
-            _cmbLevelRule.SelectedIndex = Math.Max(0, Math.Min(1, _s.LevelRule));
-            _btnLevels = new Button { Left = 456, Top = 46, Width = 278, Height = 25, TextAlign = ContentAlignment.MiddleLeft };
-            _btnLevels.Click += (o, e) => PickLevels();
-            UpdateLevelsButton();
-            _cbShort = new CheckBox { Text = "Нумеровать подъёмы и опуски отдельно, формат:", Left = 10, Top = 78, Width = 440, Checked = _s.NumberShort };
-            _tbShortFormat = new TextBox { Left = 456, Top = 76, Width = 120, Text = _s.ShortFormat };
-            gbShort.Controls.AddRange(new Control[] { _cbLevel, _cmbLevelRule, _btnLevels, _cbShort, _tbShortFormat });
-            _cbLevel.CheckedChanged += (o, e) => UpdateEnabled();
-            _cbShort.CheckedChanged += (o, e) => UpdateEnabled();
-
-            // --- Дополнительно
-            var gbAdv = Group("Дополнительно", 8, 574, 744, 78);
-            Lbl(gbAdv, "Макс. длина смещения / разветвления по горизонтали до следующего стояка, мм:", 10, 24, 470);
-            _nMaxOffset = Num(gbAdv, 486, 20, _s.MaxOffsetMm, 100, 100000, 100);
-            _cbTrunk = new CheckBox
-            {
-                Text = "Основной стояк, идущий выше ответвления, сохраняет номер (суффиксы .1, .2 — только у ответвлений)",
-                Left = 10, Top = 50, Width = 726, Checked = _s.KeepTrunkNumber
-            };
-            gbAdv.Controls.Add(_cbTrunk);
-
-            var ok = new Button { Text = "Пронумеровать", Left = 534, Top = 666, Width = 120, Height = 30 };
-            var cancel = new Button { Text = "Отмена", Left = 662, Top = 666, Width = 90, Height = 30, DialogResult = DialogResult.Cancel };
-            ok.Click += OnOk;
-            Controls.AddRange(new Control[] { ok, cancel });
-            AcceptButton = ok; CancelButton = cancel;
+            var right=new StackPanel();
+            Label(right,"4. Порядок и область",true);
+            _cmbOrder=Combo(right,"Порядок нумерации",RiserNumbering.OrderNames);_cmbOrder.SelectedIndex=Math.Max(0,Math.Min(_s.Order,RiserNumbering.OrderNames.Length-1));
+            _nBand=Number(right,"Допуск «в одном ряду», мм",_s.BandMm,0,20000,500);
+            int sel=_uidoc.Selection.GetElementIds().Count;
+            int scope=Math.Max(0,Math.Min(3,_s.Scope));if(scope==2&&sel==0)scope=0;
+            _scope=new FluentChoice(_window,new[]{"Весь проект","Активный вид","Выбранные ("+sel+")","Начало стояка"},scope);_scope.SetOptionEnabled(2,sel>0);right.Children.Add(_scope);
+            Label(right,"5. Стояки, подъёмы и опуски",true);
+            _nMinHeight=Number(right,"Минимальная высота стояка, мм",_s.MinRiserHeightMm,100,100000,1500);
+            _cbLevel=Check(right,"Определять подъёмы / опуски также по уровням",_s.UseLevel);
+            _cmbLevelRule=Combo(right,"Правило",new[]{"Не пересекает ни один уровень","Целиком ниже верхнего отмеченного уровня"});_cmbLevelRule.SelectedIndex=Math.Max(0,Math.Min(1,_s.LevelRule));
+            _btnLevels=ButtonFor("Уровни…",PickLevels);right.Children.Add(_btnLevels);UpdateLevelsButton();
+            _cbShort=Check(right,"Нумеровать подъёмы и опуски отдельно",_s.NumberShort);
+            _tbShortFormat=Edit(right,"Формат подъёмов и опусков",_s.ShortFormat);
+            Label(right,"6. Дополнительные настройки",true);
+            _nMaxOffset=Number(right,"Макс. горизонтальное смещение / разветвление, мм",_s.MaxOffsetMm,100,100000,3000);
+            _cbTrunk=Check(right,"Основной стояк выше ответвления сохраняет номер; суффиксы .1, .2 — только у ответвлений",_s.KeepTrunkNumber);
+            _cbLevel.Checked+=(o,e)=>UpdateEnabled();_cbLevel.Unchecked+=(o,e)=>UpdateEnabled();
+            _cbShort.Checked+=(o,e)=>UpdateEnabled();_cbShort.Unchecked+=(o,e)=>UpdateEnabled();
+            var a=_window.Panel(left);var b=_window.Panel(right);
+            grid.Children.Add(a);Grid.SetColumn(b,1);grid.Children.Add(b);
+            _window.SetBody(_window.Scroll(grid));_window.SetActions("Пронумеровать",Commit);
         }
-
         void UpdateEnabled()
         {
-            _grid.Columns[3].ReadOnly = !_rbStart.Checked;
-            _grid.Columns[3].DefaultCellStyle.ForeColor = _rbStart.Checked ? SystemColors.ControlText : SystemColors.GrayText;
-            _cmbLevelRule.Enabled = _btnLevels.Enabled = _cbLevel.Checked;
-            _tbShortFormat.Enabled = _cbShort.Checked;
+            _grid.Columns[3].IsReadOnly=_mode.SelectedIndex!=1;
+            _cmbLevelRule.IsEnabled=_btnLevels.IsEnabled=_cbLevel.IsChecked==true;
+            _tbShortFormat.IsEnabled=_cbShort.IsChecked==true;
         }
-
         void UpdateLevelsButton()
         {
-            int n = _levelSel.Count;
-            _btnLevels.Text = n == 0 ? "Уровни: не выбраны…"
-                : n <= 2 ? "Уровни: " + string.Join(", ", _levels.Where(l => _levelSel.Contains(l.Name)).Select(l => l.Name))
-                : $"Уровни: выбрано {n}…";
+            int n=_levelSel.Count;
+            _btnLevels.Content=n==0?"Уровни: не выбраны…":n<=2?"Уровни: "+string.Join(", ",_levels.Where(l=>_levelSel.Contains(l.Name)).Select(l=>l.Name)):"Уровни: выбрано "+n+"…";
+            _btnLevels.ToolTip=string.Join(", ",_levels.Where(l=>_levelSel.Contains(l.Name)).Select(l=>l.Name));
         }
-
         void PickLevels()
         {
-            using (var f = new Form
-            {
-                Text = "Уровни для подъёмов и опусков", Font = Font, FormBorderStyle = FormBorderStyle.FixedDialog,
-                MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent,
-                ClientSize = new Size(420, 430), ShowInTaskbar = false
-            })
-            {
-                var hint = new Label
-                {
-                    Left = 8, Top = 6, Width = 404, Height = 52, ForeColor = SystemColors.GrayText,
-                    Text = _cmbLevelRule.SelectedIndex == 0
-                        ? "Отметьте уровни этажей (можно разных секций): вертикаль, не пересекающая их, — подъём/опуск."
-                        : "Вертикаль, целиком лежащая ниже верхнего из отмеченных уровней, — подъём/опуск."
-                };
-                var list = new CheckedListBox { Left = 8, Top = 60, Width = 404, Height = 316, CheckOnClick = true, IntegralHeight = false };
-                foreach (var l in _levels.AsEnumerable().Reverse())   // сверху — верхние уровни, как в Revit
-                    list.Items.Add($"{l.Name}   ({U.ToMm(l.ProjectElevation):0} мм)", _levelSel.Contains(l.Name));
-                var all = new Button { Text = "Все", Left = 8, Top = 388, Width = 70, Height = 28 };
-                var none = new Button { Text = "Снять", Left = 84, Top = 388, Width = 70, Height = 28 };
-                var ok = new Button { Text = "ОК", Left = 238, Top = 388, Width = 84, Height = 28, DialogResult = DialogResult.OK };
-                var cancel = new Button { Text = "Отмена", Left = 328, Top = 388, Width = 84, Height = 28, DialogResult = DialogResult.Cancel };
-                all.Click += (o, e) => { for (int i = 0; i < list.Items.Count; i++) list.SetItemChecked(i, true); };
-                none.Click += (o, e) => { for (int i = 0; i < list.Items.Count; i++) list.SetItemChecked(i, false); };
-                f.Controls.AddRange(new Control[] { hint, list, all, none, ok, cancel });
-                f.AcceptButton = ok; f.CancelButton = cancel;
-                FluentTheme.Apply(f);
-                if (f.ShowDialog(this) != DialogResult.OK) return;
-
-                var rev = _levels.AsEnumerable().Reverse().ToList();
-                _levelSel.Clear();
-                for (int i = 0; i < list.Items.Count; i++)
-                    if (list.GetItemChecked(i)) _levelSel.Add(rev[i].Name);
-                UpdateLevelsButton();
-            }
+            var d=new FluentDialog(new WindowInteropHelper(_window).Handle,"Уровни для подъёмов и опусков",540,560,380,350);
+            var root=new DockPanel{LastChildFill=true};
+            var hint=d.Text(_cmbLevelRule.SelectedIndex==0?"Отметьте уровни этажей: вертикаль, не пересекающая их, — подъём/опуск.":"Вертикаль, целиком ниже верхнего отмеченного уровня, — подъём/опуск.",13,d.Muted);
+            DockPanel.SetDock(hint,Dock.Top);root.Children.Add(hint);
+            var list=new FluentCheckList(d);
+            foreach(var l in _levels.AsEnumerable().Reverse())list.Add(l.Name,$"{l.Name}   ({U.ToMm(l.ProjectElevation):0} мм)",_levelSel.Contains(l.Name));
+            var actions=new WrapPanel();var all=d.MakeButton("Все");var none=d.MakeButton("Снять");
+            all.Click+=(o,e)=>list.SetAll(true);none.Click+=(o,e)=>list.SetAll(false);actions.Children.Add(all);actions.Children.Add(none);
+            DockPanel.SetDock(actions,Dock.Top);root.Children.Add(actions);root.Children.Add(d.Panel(list));
+            d.SetBody(root);d.SetActions("Применить",()=>true);
+            if(d.ShowDialog()!=true)return;
+            _levelSel.Clear();foreach(var n in list.CheckedItems.Cast<string>())_levelSel.Add(n);UpdateLevelsButton();
         }
-
+        public sealed class Row
+        {
+            internal string Key;
+            public string Name=>Key.Length>0?Key:"<без системы>";
+            public bool Use{get;set;}
+            public int Count{get;set;}
+            public string Start{get;set;}
+        }
         IEnumerable<string> TextParams()
         {
             var names = new SortedSet<string>(StringComparer.CurrentCultureIgnoreCase);
@@ -221,9 +173,10 @@ namespace VKiPT.Utilities
             return names;
         }
 
+
         void FindSystems()
         {
-            Cursor = Cursors.WaitCursor;
+            _window.Cursor=Cursors.Wait;
             try
             {
                 string param = _cmbSysParam.Text.Trim();
@@ -235,91 +188,53 @@ namespace VKiPT.Utilities
                     string sys = RiserModel.SystemOf(p, param);
                     counts[sys] = counts.TryGetValue(sys, out int c) ? c + 1 : 1;
                 }
-                _grid.Rows.Clear();
+                _rows=new List<Row>();
                 foreach (var kv in counts.OrderBy(k => k.Key, NaturalComparer.Instance))
                 {
                     int start = _s.Start.TryGetValue(kv.Key, out int st) ? st : 1;
-                    int i = _grid.Rows.Add(!_s.Disabled.Contains(kv.Key), kv.Key.Length > 0 ? kv.Key : "<без системы>",
-                                           kv.Value, start.ToString());
-                    _grid.Rows[i].Tag = kv.Key;
+                    _rows.Add(new Row{Key=kv.Key,Use=!_s.Disabled.Contains(kv.Key),Count=kv.Value,Start=start.ToString()});
                 }
+                _grid.ItemsSource=_rows;
+                _foundParam=param;
                 _lblSys.Text = $"Систем: {counts.Count}, вертикальных труб: {counts.Values.Sum()}";
             }
-            finally { Cursor = Cursors.Default; }
+            finally { _window.Cursor=null; }
         }
+
 
         void SaveGrid()
         {
-            _grid.EndEdit();
-            foreach (DataGridViewRow r in _grid.Rows)
+            _grid.CommitEdit(DataGridEditingUnit.Cell,true);_grid.CommitEdit(DataGridEditingUnit.Row,true);
+            foreach(var r in _rows)
             {
-                string sys = r.Tag as string ?? "";
-                if (r.Cells[0].Value is bool on && on) _s.Disabled.Remove(sys); else _s.Disabled.Add(sys);
-                if (int.TryParse(Convert.ToString(r.Cells[3].Value), out int st) && st > 0) _s.Start[sys] = st;
+                if(r.Use)_s.Disabled.Remove(r.Key);else _s.Disabled.Add(r.Key);
+                if(int.TryParse(r.Start,out int st)&&st>0)_s.Start[r.Key]=st;
             }
         }
-
-        public HashSet<string> SelectedSystems { get; private set; } = new HashSet<string>();
-        public List<double> LevelZs { get; private set; } = new List<double>();
-
-        void OnOk(object sender, EventArgs e)
+        static bool ReadNumber(TextBox t,double min,double max,out double n)
         {
-            SaveGrid();
-            SelectedSystems = new HashSet<string>(_grid.Rows.Cast<DataGridViewRow>()
-                .Where(r => r.Cells[0].Value is bool b && b).Select(r => r.Tag as string ?? ""));
-            if (SelectedSystems.Count == 0) { Warn("Отметьте хотя бы одну систему."); return; }
-            if (string.IsNullOrWhiteSpace(_cmbNumParam.Text)) { Warn("Укажите параметр для записи номера."); return; }
-            if (!_tbFormat.Text.Contains("{n}")) { Warn("В формате номера должно быть {n}."); return; }
-            if (_cbShort.Checked && !_tbShortFormat.Text.Contains("{n}")) { Warn("В формате подъёмов/опусков должно быть {n}."); return; }
-            if (_cbLevel.Checked && _levelSel.Count == 0) { Warn("Выберите уровни для определения подъёмов и опусков (или снимите галочку)."); return; }
-
-            _s.SystemParam = _cmbSysParam.Text.Trim();
-            _s.NumberParam = _cmbNumParam.Text.Trim();
-            _s.Format = _tbFormat.Text.Trim();
-            _s.ShortFormat = _tbShortFormat.Text.Trim();
-            _s.IncludeFittings = _cbFittings.Checked;
-            _s.Mode = _rbRewrite.Checked ? 0 : _rbStart.Checked ? 1 : 2;
-            _s.Scope = (int)(_rbView.Checked ? RiserScope.ActiveView : _rbSelected.Checked ? RiserScope.Selected :
-                             _rbRiserStart.Checked ? RiserScope.RiserStart : RiserScope.Project);
-            _s.Order = _cmbOrder.SelectedIndex;
-            _s.BandMm = (double)_nBand.Value;
-            _s.MinRiserHeightMm = (double)_nMinHeight.Value;
-            _s.UseLevel = _cbLevel.Checked;
-            _s.LevelNames = _levels.Where(l => _levelSel.Contains(l.Name)).Select(l => l.Name).ToList();
-            _s.LevelRule = _cmbLevelRule.SelectedIndex;
-            _s.KeepTrunkNumber = _cbTrunk.Checked;
-            _s.NumberShort = _cbShort.Checked;
-            _s.MaxOffsetMm = (double)_nMaxOffset.Value;
-            LevelZs = _s.UseLevel
-                ? _levels.Where(l => _levelSel.Contains(l.Name)).Select(l => l.ProjectElevation).ToList()
-                : new List<double>();
-
-            DialogResult = DialogResult.OK;
-            Close();
+            string v=t.Text.Trim();
+            return (double.TryParse(v,NumberStyles.Float,CultureInfo.CurrentCulture,out n)||double.TryParse(v.Replace(',','.'),NumberStyles.Float,CultureInfo.InvariantCulture,out n))&&!double.IsNaN(n)&&!double.IsInfinity(n)&&n>=min&&n<=max;
         }
-
-        void Warn(string t) => MessageBox.Show(this, t, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-
-        GroupBox Group(string text, int x, int y, int w, int h)
+        bool Commit()
         {
-            var g = new GroupBox { Text = text, Left = x, Top = y, Width = w, Height = h };
-            Controls.Add(g);
-            return g;
+            if(!string.Equals(_foundParam,_cmbSysParam.Text.Trim(),StringComparison.Ordinal)){Warn("Имя параметра системы изменено. Нажмите «Найти системы».");return false;}
+            SaveGrid();SelectedSystems=new HashSet<string>(_rows.Where(r=>r.Use).Select(r=>r.Key));
+            if(SelectedSystems.Count==0){Warn("Отметьте хотя бы одну систему.");return false;}
+            if(string.IsNullOrWhiteSpace(_cmbNumParam.Text)){Warn("Укажите параметр для записи номера.");return false;}
+            if(!_tbFormat.Text.Contains("{n}")){Warn("В формате номера должно быть {n}.");return false;}
+            if(_cbShort.IsChecked==true&&!_tbShortFormat.Text.Contains("{n}")){Warn("В формате подъёмов/опусков должно быть {n}.");return false;}
+            if(_cbLevel.IsChecked==true&&_levelSel.Count==0){Warn("Выберите уровни для определения подъёмов и опусков (или снимите галочку).");return false;}
+            if(_mode.SelectedIndex==1&&_rows.Any(r=>r.Use&&(!int.TryParse(r.Start,out int st)||st<=0))){Warn("Начальный номер выбранной системы должен быть положительным целым числом.");return false;}
+            if(!ReadNumber(_nBand,0,20000,out var band)||!ReadNumber(_nMinHeight,100,100000,out var height)||!ReadNumber(_nMaxOffset,100,100000,out var offset)){Warn("Проверьте диапазоны размеров: допуск 0–20000, высота и смещение 100–100000 мм.");return false;}
+            _s.SystemParam=_cmbSysParam.Text.Trim();_s.NumberParam=_cmbNumParam.Text.Trim();_s.Format=_tbFormat.Text.Trim();_s.ShortFormat=_tbShortFormat.Text.Trim();
+            _s.IncludeFittings=_cbFittings.IsChecked==true;_s.Mode=_mode.SelectedIndex;_s.Scope=_scope.SelectedIndex;_s.Order=_cmbOrder.SelectedIndex;
+            _s.BandMm=band;_s.MinRiserHeightMm=height;_s.MaxOffsetMm=offset;_s.UseLevel=_cbLevel.IsChecked==true;
+            _s.LevelNames=_levels.Where(l=>_levelSel.Contains(l.Name)).Select(l=>l.Name).ToList();_s.LevelRule=_cmbLevelRule.SelectedIndex;
+            _s.KeepTrunkNumber=_cbTrunk.IsChecked==true;_s.NumberShort=_cbShort.IsChecked==true;
+            LevelZs=_s.UseLevel?_levels.Where(l=>_levelSel.Contains(l.Name)).Select(l=>l.ProjectElevation).ToList():new List<double>();
+            return true;
         }
-
-        static Label Lbl(Control parent, string text, int x, int y, int w)
-        {
-            var l = new Label { Text = text, Left = x, Top = y, Width = w, AutoEllipsis = true };
-            parent.Controls.Add(l);
-            return l;
-        }
-
-        static NumericUpDown Num(Control parent, int x, int y, double v, int min, int max, int inc)
-        {
-            var n = new NumericUpDown { Left = x, Top = y, Width = 90, Minimum = min, Maximum = max, Increment = inc,
-                                        ThousandsSeparator = true, Value = (decimal)Math.Max(min, Math.Min(max, v)) };
-            parent.Controls.Add(n);
-            return n;
-        }
+        void Warn(string t)=>MessageBox.Show(_window,t,_window.Title,MessageBoxButton.OK,MessageBoxImage.Warning);
     }
 }
