@@ -48,16 +48,19 @@ try:
     major, minor, patch = (int(part) for part in candidate_version.split("."))
 except ValueError:
     raise SystemExit("Candidate VERSION.txt must be a three-part numeric version")
-if patch < 1:
-    raise SystemExit("Candidate patch version must have a predecessor")
+fixture = json.loads(baseline)
+try:
+    base_parts = tuple(int(part) for part in fixture["version"].split("."))
+except (KeyError, ValueError):
+    raise SystemExit("Pinned full-update baseline version is invalid")
+if len(base_parts) != 3 or base_parts >= (major, minor, patch):
+    raise SystemExit("Pinned full-update baseline must be older than the candidate")
 expected_fixture = {
-    "version": f"{major}.{minor}.{patch - 1}",
     "hotBaseVersion": candidate_version,
     "hotVersion1": f"{major}.{minor}.{patch + 1}",
     "hotVersion2": f"{major}.{minor}.{patch + 2}",
     "changedLoaderVersion": f"{major}.{minor}.{patch + 3}",
 }
-fixture = json.loads(baseline)
 if f"if($v -ne '{candidate_version}'" not in build:
     raise SystemExit(f"Candidate build script does not validate VERSION {candidate_version}")
 for key, value in expected_fixture.items():
