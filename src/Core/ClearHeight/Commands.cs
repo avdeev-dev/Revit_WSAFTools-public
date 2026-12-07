@@ -35,10 +35,10 @@ namespace VKiPT.Utilities
                 // 1. Настройки
                 var sources = ModelSource.Collect(doc);
                 var settings = CheckSettings.Load();
-                SettingsForm form = new SettingsForm(settings, sources, doc);
+                SettingsForm form = new SettingsForm(settings, sources, doc, data.Application.MainWindowHandle);
                 using (form)
                 {
-                    if (form.ShowDialog(owner) != DialogResult.OK) return Result.Cancelled;
+                    if (!form.ShowDialog()) return Result.Cancelled;
                 }
                 settings.Save();
 

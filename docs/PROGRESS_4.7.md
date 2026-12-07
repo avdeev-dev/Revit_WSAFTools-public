@@ -159,3 +159,7 @@ Replaced the above-ceiling settings form with an owned WPF FluentDialog. Kept Ab
 
 ## 4.7.3 WIP: low-height settings migration
 Migrated the low-height settings form to owned WPF FluentDialog with four task-oriented pages. Kept LowHeightService, LhOptions, link/source transforms, dual-zone selection, workset/category/level semantics, INI key/value format, area PickBox flow and post-dialog analysis/draw path unchanged. Reused the WPF RGB color picker. Build and live Revit validation pending.
+
+
+## 4.7.3 WIP: clear-height settings migration
+Migrated the clear-height settings form to owned WPF FluentDialog with four pages, WPF DataGrid for room rules, typed checklists, editable discipline/source assignment rows, color picker and tile-template validation. Preserved CheckSettings and INI schema, room parameter semantics, source defaults, validation ranges, Revit-side RoomReader/PlanRegionTiles calls, and command analysis/transaction flow. Build and live Revit validation pending.
