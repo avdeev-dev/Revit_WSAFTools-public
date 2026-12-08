@@ -89,6 +89,31 @@ namespace WFAS.Update3
         public byte[] CopyFile(string path) => verified.CopyFile(path);
     }
 
+    // Assembly identities are independent of product release numbering for
+    // Loader. Exact Loader bytes are bound by the descriptor's SHA256; only
+    // the Core assembly version must equal the product release version.
+    public static class UnifiedAssemblyIdentity
+    {
+        public static bool Matches(UnifiedReleaseDescriptor release,
+            string loaderName, Version loaderVersion, string coreName, Version coreVersion)
+        {
+            if (release == null || loaderVersion == null || loaderVersion.Build < 0 ||
+                loaderVersion.Revision != 0 || loaderVersion == new Version(0,0,0,0))
+                return false;
+            string expectedLoader, expectedCore;
+            switch (release.Product)
+            {
+                case "WFAS_Tools": expectedLoader="VKiPT.Utilities"; expectedCore="VKiPT.Utilities.Core"; break;
+                case "PBCord": expectedLoader="PBCord.Loader"; expectedCore="PBCord"; break;
+                case "WFAS_Calculations": expectedLoader="WFAS.Calculations.Loader"; expectedCore="WFAS.Calculations.Core"; break;
+                default: return false;
+            }
+            var version=release.Version;
+            return loaderName==expectedLoader && coreName==expectedCore &&
+                coreVersion==new Version(version.Major,version.Minor,version.Build,0);
+        }
+    }
+
     public static class UnifiedUpdatePolicy
     {
         // The archive/layout and source evidence must already be verified.

@@ -1,9 +1,23 @@
 using System;
 using System.IO;
 using System.Text;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using WFAS.Update3;
 internal static class Program
 {
+    static (string Name, Version Version) Identity(byte[] bytes)
+    {
+        using(var stream=new MemoryStream(bytes,false))
+        using(var pe=new PEReader(stream))
+        {
+            if(!pe.HasMetadata)throw new InvalidDataException("Missing managed PE metadata.");
+            var md=pe.GetMetadataReader();
+            if(!md.IsAssembly)throw new InvalidDataException("Expected managed assembly.");
+            var definition=md.GetAssemblyDefinition();
+            return (md.GetString(definition.Name),definition.Version);
+        }
+    }
     static int Main(string[] args)
     {
         try
@@ -15,6 +29,14 @@ internal static class Program
             var layout=new PackageLayout("bootstrap/VKiPT.Utilities.Bootstrap.Update3.dll",
                 "version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","VKiPT_Utilities.addin");
             var package=descriptor.Verify(File.ReadAllBytes(args[1]),layout);
+            var loader=Identity(package.CopyFile(layout.LoaderPath));
+            var core=Identity(package.CopyFile(layout.CorePath));
+            var bootstrap=Identity(package.CopyFile(layout.BootstrapPath));
+            if(!UnifiedAssemblyIdentity.Matches(descriptor,loader.Name,loader.Version,core.Name,core.Version))
+                throw new InvalidDataException("Actual Loader/Core PE identity mismatch");
+            if(bootstrap.Name!="VKiPT.Utilities.Bootstrap.Update3"||bootstrap.Version!=new Version(3,0,0,0))
+                throw new InvalidDataException("Actual Bootstrap PE identity mismatch");
+            Console.WriteLine("PASS exact PE identities: Bootstrap "+bootstrap.Version+", Loader "+loader.Version+", Core "+core.Version);
             var github=new UnifiedUpdateSource("GitHub");
             var githubRoundTrip=UnifiedUpdateSource.Decode(github.Encode());
             if(githubRoundTrip.Mode!="GitHub"||Encoding.UTF8.GetString(github.Encode()).Contains("Alpha")||Encoding.UTF8.GetString(github.Encode()).Contains("Stable"))

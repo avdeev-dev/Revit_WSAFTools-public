@@ -115,12 +115,13 @@ namespace VKiPT.Utilities.Bootstrap.Update3
             string versionRoot = Path.GetDirectoryName(Path.GetDirectoryName(loaderPath));
             string corePath = Path.Combine(versionRoot, Layout.CorePath.Replace('/', Path.DirectorySeparatorChar));
             string storedManifest = Path.Combine(versionRoot, Layout.AddinPath.Replace('/', Path.DirectorySeparatorChar));
-            if (!Read(storedManifest, 65536).SequenceEqual(Read(manifest, 65536))) return false;
+            if (!Read(storedManifest, 65536).SequenceEqual(Read(manifest, 65536)))
+                throw new InvalidDataException("Installed manifest differs from the package.");
             var loaderName = AssemblyName.GetAssemblyName(loaderPath);
             var coreName = AssemblyName.GetAssemblyName(corePath);
-            Version expected = ProductAssemblyVersion(id.Version);
-            return loaderName.Name == "VKiPT.Utilities" && loaderName.Version == expected &&
-                coreName.Name == "VKiPT.Utilities.Core" && coreName.Version == expected;
+            if (!UnifiedAssemblyIdentity.Matches(id, loaderName.Name, loaderName.Version, coreName.Name, coreName.Version))
+                throw new InvalidDataException("Loader/Core assembly identity mismatch.");
+            return true;
         }
 
         void InitializeSeed(string bootstrapHash)
