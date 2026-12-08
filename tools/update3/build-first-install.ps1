@@ -10,6 +10,18 @@ if(Test-Path $out){throw 'Fresh Update3 installer output required'}
 New-Item -ItemType Directory -Force $out | Out-Null
 & ./tools/ci-build.ps1 -RevitVersion $RevitVersion -SimpleHotUpdate
 if($LASTEXITCODE -ne 0){throw 'WFAS_Tools product build failed'}
+# The normal legacy/simple build deliberately omits the private net48 PE
+# closure. Update3 requires it for hot compatibility in Revit 2024.
+if($RevitVersion -eq '2024'){
+    dotnet build tools/update2/Metadata48/Metadata48.csproj -c Release --no-incremental
+    if($LASTEXITCODE -ne 0){throw 'Isolated Tools metadata build failed'}
+    dotnet build src/Loader/VKiPT.Utilities.csproj -c Release "-p:RevitVersion=$RevitVersion" '-p:DeployToRevit=false' '-p:WFASUpdate2Metadata48=true' --no-incremental
+    if($LASTEXITCODE -ne 0){throw 'Update3 Tools Loader metadata closure build failed'}
+    $versionedLoader="src/Loader/bin/Release/$RevitVersion/VKiPT.Utilities.dll"
+    $loaderHash=(Get-FileHash $versionedLoader -Algorithm SHA256).Hash
+    dotnet build src/Loader/VKiPT.Utilities.csproj -c Release "-p:RevitVersion=$RevitVersion" '-p:DeployToRevit=false' '-p:WFASUpdate2Metadata48=true' '-p:PluginVersion=99.99.99' --no-incremental
+    if($LASTEXITCODE -ne 0 -or (Get-FileHash $versionedLoader -Algorithm SHA256).Hash -ne $loaderHash){throw 'Update3 Loader changed with core-only version'}
+}
 & ./tools/update3/build-bootstrap.ps1 -RevitVersion $RevitVersion
 if($LASTEXITCODE -ne 0){throw 'Update3 Bootstrap build failed'}
 $core="src/Core/bin/Release/$RevitVersion/VKiPT.Utilities.Core.dll"

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text;
+using System.Linq;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using WFAS.Update3;
@@ -18,6 +19,22 @@ internal static class Program
             return (md.GetString(definition.Name),definition.Version);
         }
     }
+    static void RequireMetadata48(byte[] bytes,string helper)
+    {
+        using(var stream=new MemoryStream(bytes,false))
+        using(var pe=new PEReader(stream))
+        {
+            var md=pe.GetMetadataReader();
+            var names=md.ManifestResources.Select(h=>md.GetManifestResource(h))
+                .Where(r=>r.Implementation.IsNil).Select(r=>md.GetString(r.Name)).ToArray();
+            var required=new[]{"System.Buffers","System.Numerics.Vectors","System.Runtime.CompilerServices.Unsafe",
+                "System.Memory","System.Collections.Immutable","System.Reflection.Metadata",helper};
+            foreach(var name in required)
+                if(names.Count(n=>n=="WFAS.Metadata48."+name+".dll")!=1)
+                    throw new InvalidDataException("Missing/duplicate embedded hot-metadata dependency: "+name);
+            Console.WriteLine("PASS embedded net48 hot metadata closure: "+required.Length+" resources");
+        }
+    }
     static int Main(string[] args)
     {
         try
@@ -30,6 +47,8 @@ internal static class Program
                 "version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","VKiPT_Utilities.addin");
             var package=descriptor.Verify(File.ReadAllBytes(args[1]),layout);
             var loader=Identity(package.CopyFile(layout.LoaderPath));
+            if(descriptor.RevitYear==2024)
+                RequireMetadata48(package.CopyFile(layout.LoaderPath),"WFAS.Tools.Metadata48");
             var core=Identity(package.CopyFile(layout.CorePath));
             var bootstrap=Identity(package.CopyFile(layout.BootstrapPath));
             if(!UnifiedAssemblyIdentity.Matches(descriptor,loader.Name,loader.Version,core.Name,core.Version))
