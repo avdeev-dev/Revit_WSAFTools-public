@@ -5,12 +5,15 @@ if (!(Test-Path $installer)) { throw 'Full-install BAT missing' }
 $testRoot = Join-Path $env:RUNNER_TEMP ('WFAS_FullInstallSmoke_' + [guid]::NewGuid().ToString('N'))
 $oldAppData = $env:APPDATA
 $oldProgramData = $env:PROGRAMDATA
+$oldLocalAppData = $env:LOCALAPPDATA
 try {
     $profile = Join-Path $testRoot 'profile'
     $programData = Join-Path $testRoot 'programdata'
-    New-Item -ItemType Directory -Force $profile, $programData | Out-Null
+    $localAppData = Join-Path $testRoot 'localappdata'
+    New-Item -ItemType Directory -Force $profile, $programData, $localAppData | Out-Null
     $env:APPDATA = $profile
     $env:PROGRAMDATA = $programData
+    $env:LOCALAPPDATA = $localAppData
     $command = '"' + $installer + '" nopause'
     & $env:ComSpec /d /c $command
     if ($LASTEXITCODE -ne 0) { throw "Clean install failed: $LASTEXITCODE" }
@@ -31,13 +34,22 @@ try {
     if ($LASTEXITCODE -eq 0) { throw 'Second install unexpectedly overwrote an existing install' }
     if ((Get-FileHash $seed -Algorithm SHA256).Hash -ne $before) { throw 'Repeat install changed installed files' }
 
+    $env:APPDATA = Join-Path $testRoot 'stored-profile'
+    $store = Join-Path $env:LOCALAPPDATA 'WFAS\Update21\WFAS_Tools\2024'
+    New-Item -ItemType Directory -Force $store | Out-Null
+    & $env:ComSpec /d /c $command
+    if ($LASTEXITCODE -eq 0) { throw 'Existing Update2 store was unexpectedly overwritten' }
+    $storedDest = Join-Path $env:APPDATA 'Autodesk\Revit\Addins\2024'
+    if (Test-Path $storedDest) { throw 'Existing Update2 store conflict touched Addins' }
+
     $tampered = Join-Path $testRoot 'tampered-package'
     New-Item -ItemType Directory -Force $tampered | Out-Null
     Copy-Item (Join-Path $source '*') $tampered -Recurse -Force
     $tamperedSeed = Join-Path $tampered 'MIGRATION_ALPHA_OPT_IN\VKiPT_Utilities\seed.zip'
     [IO.File]::AppendAllText($tamperedSeed, 'tamper')
     $env:APPDATA = Join-Path $testRoot 'tampered-profile'
-    New-Item -ItemType Directory -Force $env:APPDATA | Out-Null
+    $env:LOCALAPPDATA = Join-Path $testRoot 'tampered-localappdata'
+    New-Item -ItemType Directory -Force $env:APPDATA, $env:LOCALAPPDATA | Out-Null
     $tamperedInstaller = Join-Path $tampered 'INSTALL.bat'
     $tamperedCommand = '"' + $tamperedInstaller + '" nopause'
     & $env:ComSpec /d /c $tamperedCommand
@@ -46,10 +58,13 @@ try {
     if (Test-Path $tamperedDest) { throw 'Tampered package touched the target Addins folder' }
     Write-Host 'PASS: clean-profile full installation'
     Write-Host 'PASS: repeat installation is refused without overwriting'
+    Write-Host 'PASS: existing Update 2 store is refused without touching Addins'
     Write-Host 'PASS: tampered seed is rejected before touching Addins'
 }
 finally {
     $env:APPDATA = $oldAppData
     $env:PROGRAMDATA = $oldProgramData
+    $env:LOCALAPPDATA = $oldLocalAppData
     if (Test-Path $testRoot) { Remove-Item $testRoot -Recurse -Force }
 }
+exit 0

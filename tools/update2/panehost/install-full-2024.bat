@@ -9,10 +9,12 @@ if not exist "%ROOT%revit_version.txt" goto invalid
 set /p RV=<"%ROOT%revit_version.txt"
 if not "%RV%"=="2024" goto invalid
 if not defined APPDATA goto invalid
+if not defined LOCALAPPDATA goto invalid
 set "PAYLOAD=%ROOT%MIGRATION_ALPHA_OPT_IN"
 set "SOURCE_PLUGIN=%PAYLOAD%\VKiPT_Utilities"
 set "DEST=%APPDATA%\Autodesk\Revit\Addins\%RV%"
 set "GLOBAL=%PROGRAMDATA%\Autodesk\Revit\Addins\%RV%"
+set "STORE=%LOCALAPPDATA%\WFAS\Update21\WFAS_Tools\%RV%"
 set "LOCK=%DEST%\.WFAS_Tools_2024_install.lock"
 set "STAGE="
 if not exist "%PAYLOAD%\VKiPT_Utilities.addin" goto invalid
@@ -27,6 +29,7 @@ popd
 call :check_revit
 if errorlevel 2 goto process_error
 if errorlevel 1 goto revit_open
+if exist "%STORE%" goto conflict
 if exist "%DEST%\VKiPT_Utilities.addin" goto conflict
 if exist "%DEST%\VKiPT_Utilities_B.addin" goto conflict
 if exist "%DEST%\VKiPT_Utilities\" goto conflict
