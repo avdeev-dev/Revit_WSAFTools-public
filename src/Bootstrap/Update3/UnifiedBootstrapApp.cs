@@ -35,6 +35,7 @@ namespace VKiPT.Utilities.Bootstrap.Update3
             "version/VKiPT.Utilities.Core.dll",
             "VKiPT_Utilities.addin");
         static readonly List<IDisposable> hotPins = new List<IDisposable>();
+        const long StorageSoftLimitBytes = 50L * 1024 * 1024;
 
         readonly CancellationTokenSource stop = new CancellationTokenSource();
         readonly object gate = new object();
@@ -43,7 +44,7 @@ namespace VKiPT.Utilities.Bootstrap.Update3
         IExternalApplication loader;
         bool loaderStarted, busy, canRollback;
         string localRoot, installRoot, seedDescriptor, seedArchive, manifest, activeLoaderPath;
-        string sourcePath, themePath, updateStatus = "Проверка обновлений ещё не выполнялась.";
+        string sourcePath, themePath, loaderVersion = "—", updateStatus = "Проверка обновлений ещё не выполнялась.";
         string storageStatus = "Хранилище: измерение ещё не выполнено.";
         string lastChecked = "Последняя попытка: —";
         string idleNotice = "", previousVersion = "—";
@@ -206,7 +207,7 @@ namespace VKiPT.Utilities.Bootstrap.Update3
                     !busy && offered != null && Volatile.Read(ref rollbackRequested) == 0,
                     !busy && canRollback && Volatile.Read(ref rollbackRequested) == 0,
                     source?.Mode ?? "GitHub", source?.Folder ?? "",
-                    "Bootstrap 3.0.0 · Loader " + (activeLoaderPath == null ? "—" : AssemblyName.GetAssemblyName(activeLoaderPath).Version.ToString(3)) +
+                    "Bootstrap 3.0.0 · Loader " + loaderVersion +
                     " · Core " + (runtimeIdentity?.Version.ToString(3) ?? "—"));
             }
         }
@@ -324,8 +325,11 @@ namespace VKiPT.Utilities.Bootstrap.Update3
             try { tx.Cleanup(); }
             catch (Exception ex) { Trace.WriteLine("WFAS Update3 cleanup: " + ex.Message); }
             var usage = tx.MeasureStorage();
-            string measured = (usage.MeasuredBytes / 1048576.0).ToString("F2", CultureInfo.InvariantCulture) + " МиБ";
-            string result = !usage.Complete ? "Хранилище: измерено не полностью (" + measured + ")." : "Хранилище: " + measured + ".";
+            string measured = (usage.MeasuredBytes / 1048576.0).ToString("F2", CultureInfo.InvariantCulture);
+            string result = !usage.Complete
+                ? "Хранилище: измерено не менее " + measured + " / 50 МиБ; размер полностью не подтверждён."
+                : "Хранилище: " + measured + " / 50 МиБ" +
+                    (usage.MeasuredBytes > StorageSoftLimitBytes ? "; мягкий лимит превышен, защищённые версии сохранены." : ".");
             var state = tx.ReadState();
             lock (gate)
             {
@@ -521,6 +525,7 @@ namespace VKiPT.Utilities.Bootstrap.Update3
                 host.Start((loaderPath, descriptor) =>
                 {
                     activeLoaderPath = loaderPath;
+                    loaderVersion = AssemblyName.GetAssemblyName(loaderPath).Version.ToString(3);
                     AppDomain.CurrentDomain.SetData(ExpectedCoreKey, descriptor.CoreHash);
                     if (Hash(Read(loaderPath, PackageVerifier.MaxEntryBytes)) != descriptor.LoaderHash)
                         throw new InvalidDataException("Selected Loader changed after package verification");
