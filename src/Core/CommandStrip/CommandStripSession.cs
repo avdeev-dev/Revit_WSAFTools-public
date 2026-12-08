@@ -5,7 +5,6 @@ using System.Diagnostics;
 using System.Collections.Generic;
 using System.Windows.Interop;
 using Autodesk.Revit.UI;
-using Autodesk.Revit.UI.Events;
 using VKiPT.Utilities.Shared;
 
 namespace VKiPT.Utilities
@@ -49,6 +48,7 @@ namespace VKiPT.Utilities
     internal sealed class CommandStripSession : IDisposable
     {
         internal const string Key="VKiPT.CommandStrip.Session";
+        private static bool restoreAttempted;
         internal static bool Enabled=>AppDomain.CurrentDomain.GetData("VKiPT.CommandStrip.Enabled") is bool value&&value;
         private readonly UIApplication ui;
         private readonly TkApp tasks;
@@ -60,7 +60,7 @@ namespace VKiPT.Utilities
         private bool dirty, rebuilding, dark;
         private readonly Stopwatch clock=Stopwatch.StartNew();
         private long next;
-        private bool disposed,subscribed;
+        private bool disposed;
         private CommandStripSession(UIApplication app,bool tasksSection,bool visibilitySection)
         {
             ui=app;
@@ -87,8 +87,30 @@ namespace VKiPT.Utilities
             if(AppDomain.CurrentDomain.GetData(Key) is IDisposable old)old.Dispose();
             OpenSession(app,saved.Tasks,saved.Visibility,false);
         }
+        // Called by the Loader's existing Idling handler. Never subscribe to Idling from inside Idling.
+        internal static void OnIdling(UIApplication app)
+        {
+            if(!Enabled||app==null)return;
+            if(app.ActiveUIDocument==null)
+            {
+                restoreAttempted=false;
+                if(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession open&&!open.disposed)
+                    open.Dispose();
+                return;
+            }
+            if(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession current&&!current.disposed)
+            {
+                restoreAttempted=true;
+                current.Tick(app);
+                return;
+            }
+            if(restoreAttempted)return;
+            restoreAttempted=true;
+            Restore(app);
+        }
         private static void OpenSession(UIApplication app,bool tasksSection,bool visibilitySection,bool persist)
         {
+            restoreAttempted=true;
             CommandStripSession session=null;
             try
             {
@@ -151,8 +173,6 @@ namespace VKiPT.Utilities
         {
             StripLocal.Log("START command strip independent positions; Revit="+ui.Application.VersionNumber+" "+ui.Application.VersionBuild);
             Rebuild(ui);
-            ui.Idling+=Idle;
-            subscribed=true;
         }
         private void CloseHosts()
         {
@@ -194,18 +214,18 @@ namespace VKiPT.Utilities
             }
             finally{rebuilding=false;}
         }
-        private void Idle(object sender,IdlingEventArgs e)
+        private void Tick(UIApplication app)
         {
-            if(disposed||!(sender is UIApplication app)||clock.ElapsedMilliseconds<next)return;
+            if(disposed||app==null||clock.ElapsedMilliseconds<next)return;
             next=clock.ElapsedMilliseconds+250;
             try
             {
+                if(app.ActiveUIDocument==null){restoreAttempted=false;Dispose();return;}
                 if(!showTasks&&!showVisibility){Dispose();return;}
                 if(showVisibility)visibility?.PrepareStrip(app);
                 if(embedded!=null&&!embedded.Check(app)){Dispose();return;}
                 if(dirty||dark!=FluentTheme.RevitDark())
                 {
-                    if(app.ActiveUIDocument==null){Dispose();return;}
                     if(StripNative.IsIconic(app.MainWindowHandle))return;
                     Rebuild(app);
                     return;
@@ -248,7 +268,6 @@ namespace VKiPT.Utilities
         {
             if(disposed)return;
             disposed=true;
-            if(subscribed){try{ui.Idling-=Idle;}catch(Exception ex){StripLocal.Log("Unsubscribe: "+ex.GetType().Name);}subscribed=false;}
             CloseHosts();
             visibility?.InvalidateStrip();
             if(ReferenceEquals(AppDomain.CurrentDomain.GetData(Key),this))AppDomain.CurrentDomain.SetData(Key,null);

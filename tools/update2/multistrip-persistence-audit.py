@@ -1,4 +1,4 @@
-"""Static acceptance checks for multi-ribbon state persistence and startup restoration."""
+"""Static acceptance checks for multi-ribbon persistence and the single Idling pump."""
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
@@ -11,6 +11,7 @@ loader = read("src/Loader/App.cs")
 host = read("src/Core/Tasks/TasksHost.cs")
 state = read("src/Shared/CommandStripState.cs")
 tests = read("tools/network-tests/CommandStripStateTests.cs")
+program = read("tools/network-tests/Program.cs")
 
 required = (
     "command-strip-state.txt",
@@ -24,25 +25,35 @@ for item in required:
         raise SystemExit("Multi-ribbon persistence contract missing: " + item)
     print("PASS: multi-ribbon state contract:", item)
 
-if "public static void RestoreCommandStrip(UIApplication app)" not in host or "CommandStripSession.Restore(app)" not in host:
-    raise SystemExit("TasksHost does not expose the restore bridge")
-print("PASS: Core exposes a startup restoration bridge")
+normalized_session = "".join(session.split())
+if "internalstaticvoidOnIdling(UIApplicationapp)" not in normalized_session or "current.Tick(app);" not in session:
+    raise SystemExit("Core does not expose the shared Idling pump")
+if "ui.Idling+=Idle" in normalized_session or "ui.Idling-=Idle" in normalized_session or "IdlingEventArgs" in session:
+    raise SystemExit("CommandStripSession must not subscribe to the Idling event it is running inside")
+print("PASS: Core session is ticked by the existing Loader callback; no nested Idling subscription")
 
-start = loader.find("static void StartTasksOnce")
+if "public static void RestoreCommandStrip(UIApplication app)" not in host or "CommandStripSession.OnIdling(app)" not in host:
+    raise SystemExit("TasksHost does not expose the shared Idling pump")
+print("PASS: Core exposes the shared restoration and session-pump bridge")
+
+start = loader.find("static void StartTasksAndCommandStripPump")
 end = loader.find("#if !REVIT2024", start)
 if start < 0 or end < 0:
-    raise SystemExit("Loader first-idle startup hook not found")
-startup = loader[start:end]
-if "if (uiapp.ActiveUIDocument == null) return;" not in startup:
-    raise SystemExit("Startup does not wait for an active model")
-if "RestoreCommandStrip" not in startup or "_tasksApp.Idling -= StartTasksOnce" not in startup:
-    raise SystemExit("Startup does not restore and then release its Idling hook")
-if startup.find("RestoreCommandStrip") > startup.find("_tasksApp.Idling -= StartTasksOnce"):
-    raise SystemExit("Idling hook is removed before restoration")
-print("PASS: startup waits for first active model, restores saved strips, then unsubscribes")
+    raise SystemExit("Loader command-strip Idling pump not found")
+pump = loader[start:end]
+if "RestoreCommandStrip" not in pump:
+    raise SystemExit("Loader does not invoke the Core pump")
+if "app.Idling -= StartTasksAndCommandStripPump;" in pump:
+    raise SystemExit("Loader removes the shared Idling pump before Revit shutdown")
+if "app.Idling += StartTasksAndCommandStripPump;" not in loader:
+    raise SystemExit("Loader does not register the shared Idling pump")
+shutdown = loader[loader.find("public Result OnShutdown"):]
+if "app.Idling -= StartTasksAndCommandStripPump;" not in shutdown:
+    raise SystemExit("Loader does not release the shared Idling pump on shutdown")
+print("PASS: Loader retains one Idling hook for strip restoration/ticking and releases it on shutdown")
 
 if "internal static CommandStripState Parse(string value)" not in state or "v1|" not in state:
     raise SystemExit("Versioned command-strip state codec missing")
-if "CommandStripStateTests.Run(Check);" not in read("tools/network-tests/Program.cs") or "unknown state version fails closed" not in tests:
+if "CommandStripStateTests.Run(Check);" not in program or "unknown state version fails closed" not in tests:
     raise SystemExit("Command-strip persistence regression tests are not wired")
 print("PASS: versioned state codec and regression tests are wired")

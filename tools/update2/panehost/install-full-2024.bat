@@ -64,7 +64,7 @@ if errorlevel 1 goto fail_locked
 rmdir /s /q "%STAGE%" 2>nul
 rmdir "%LOCK%" 2>nul
 echo.
-echo WFAS_Tools 4.7.8 Alpha установлен для Revit 2024.
+echo WFAS_Tools 4.7.9 Alpha установлен для Revit 2024.
 echo Теперь запустите Revit 2024. При первом запуске Bootstrap проверит пакет и развернёт ядро автоматически.
 echo Пакет установлен в профиль текущего пользователя; права администратора не требуются.
 set "EXITCODE=0"

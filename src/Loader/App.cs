@@ -296,8 +296,7 @@ namespace VKiPT.Utilities.Loader
                 stripMenu.AddPushButton(Button("VKiPT_MultiStripSettings","Настройки мультиленты",asm,typeof(MultiStripSettingsCommand),"settings","Размер, положение, режим списков и видимые кнопки обеих лент."));
             }
             AppDomain.CurrentDomain.SetData("VKiPT.CommandStrip.Enabled",commandStrip);
-            _tasksApp = app;
-            app.Idling += StartTasksOnce;
+            app.Idling += StartTasksAndCommandStripPump;
             if(!Update2Boundary.Active) app.Idling += HotUpdateQueue.OnIdle;
             else { Update2Boundary.Register(); app.Idling += Update2Boundary.OnIdle; }
             app.Idling += PipeGapPreview.OnIdle;
@@ -336,9 +335,8 @@ namespace VKiPT.Utilities.Loader
             AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.Refresh", null);
             AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.ExperimentalReady", false);
             AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.TestMode", false);
-            app.Idling -= StartTasksOnce;
+            app.Idling -= StartTasksAndCommandStripPump;
             _tasksStarted = false;
-            _tasksApp = null;
             app.Idling -= HotUpdateQueue.OnIdle;
             app.Idling -= Update2Boundary.OnIdle;
             Update2Boundary.Unregister();
@@ -434,11 +432,13 @@ namespace VKiPT.Utilities.Loader
             AppDomain.CurrentDomain.SetData("VKiPT.RibbonLong", longs);
         }
 
-        static UIControlledApplication _tasksApp;
         static bool _tasksStarted;
 
-        /// <summary>В первый момент простоя после запуска Revit: запуск напоминаний о задачах (по настройке).</summary>
-        static void StartTasksOnce(object sender, Autodesk.Revit.UI.Events.IdlingEventArgs e)
+        /// <summary>
+        /// Запускает фоновые службы один раз и обслуживает мультиленту из единственного Loader Idling hook.
+        /// Hook остаётся активным до завершения Revit; Core не подписывается на Idling повторно.
+        /// </summary>
+        static void StartTasksAndCommandStripPump(object sender, Autodesk.Revit.UI.Events.IdlingEventArgs e)
         {
             if (!(sender is UIApplication uiapp)) return;
             if (!_tasksStarted)
@@ -456,8 +456,8 @@ namespace VKiPT.Utilities.Loader
                 }
                 catch { /* программа задач запустится по кнопке «Задачи» */ }
             }
-            // Keep the Idling hook until a model is active; Revit can start at the Home screen.
-            if (uiapp.ActiveUIDocument == null) return;
+            // This existing Loader callback is the sole Command Strip pump.
+            // Core must never subscribe to UIApplication.Idling from inside this event.
             try
             {
                 var core = CoreLoader.Get();
@@ -465,7 +465,6 @@ namespace VKiPT.Utilities.Loader
                 t?.GetMethod("RestoreCommandStrip")?.Invoke(null, new object[] { uiapp });
             }
             catch (Exception ex) { System.Diagnostics.Trace.WriteLine("WFAS command strip restore: " + ex); }
-            try { if (_tasksApp != null) _tasksApp.Idling -= StartTasksOnce; } catch { }
         }
 
 #if !REVIT2024
