@@ -10,7 +10,10 @@ def main(path):
         files={}
         for name in names:
             p=PurePosixPath(name)
-            if p.is_absolute() or ".." in p.parts or name.endswith("/"):raise ValueError("Unsafe outer path")
+            if p.is_absolute() or ".." in p.parts:raise ValueError("Unsafe outer path")
+            if name.endswith("/"):
+                if z.getinfo(name).file_size!=0:raise ValueError("Nonempty directory entry")
+                continue
             if p.suffix.lower() in {".exe",".msi",".ps1",".vbs",".js",".scr",".com"}:raise ValueError("Unexpected executable/script: "+name)
             files[name]=z.read(name)
         required={"INSTALL.bat","README-RU.txt","BUILD_INFO.txt","revit_version.txt","SHA256SUMS.txt",
@@ -20,7 +23,7 @@ def main(path):
         rows=files["SHA256SUMS.txt"].decode("ascii").splitlines();seen=set()
         for row in rows:
             digest,relative=row.split("|",1);relative=relative.replace("\\","/")
-            if relative in seen or relative not in files or sha(files[relative])!=digest:raise ValueError("Outer checksum mismatch: "+relative)
+            if relative in seen or relative not in files or sha(files[relative])!=digest.lower():raise ValueError("Outer checksum mismatch: "+relative)
             seen.add(relative)
         if seen!=set(files)-{"SHA256SUMS.txt"}:raise ValueError("Checksum inventory incomplete")
         descriptor=files["PAYLOAD/VKiPT_Utilities/seed-release.txt"]

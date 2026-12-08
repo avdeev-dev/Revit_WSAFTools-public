@@ -5,6 +5,7 @@ set "ROOT=%~dp0"
 set "RV="
 set "EXITCODE=1"
 set "MOVED_PLUGIN=0"
+set "STAGE_CREATED=0"
 if not defined APPDATA goto invalid
 if not defined LOCALAPPDATA goto invalid
 if not defined PROGRAMDATA goto invalid
@@ -50,6 +51,7 @@ set "STAGE=%DEST%\.WFAS_Tools_Update3_Install_%RANDOM%_%RANDOM%"
 if exist "%STAGE%\" goto fail_locked
 mkdir "%STAGE%" 2>nul
 if errorlevel 1 goto fail_locked
+set "STAGE_CREATED=1"
 robocopy "%SOURCE_PLUGIN%" "%STAGE%\VKiPT_Utilities" /E /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 goto fail_locked
 copy /y "%PAYLOAD%\VKiPT_Utilities.addin" "%STAGE%\VKiPT_Utilities.addin" >nul
@@ -117,7 +119,7 @@ echo Another WFAS installation is in progress. Try again later.
 goto finish
 :fail_locked
 if "%MOVED_PLUGIN%"=="1" if exist "%DEST%\VKiPT_Utilities\" rmdir /s /q "%DEST%\VKiPT_Utilities"
-if defined STAGE if exist "%STAGE%\" rmdir /s /q "%STAGE%"
+if "%STAGE_CREATED%"=="1" if defined STAGE if exist "%STAGE%\" rmdir /s /q "%STAGE%"
 if exist "%LOCK%\" rmdir "%LOCK%" 2>nul
 :install_failed
 echo Installation did not complete. The Revit manifest was not activated.
