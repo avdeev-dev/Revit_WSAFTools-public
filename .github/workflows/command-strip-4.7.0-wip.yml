@@ -48,6 +48,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./tools/update2/panehost/build.ps1 -Year '${{ matrix.year }}'
+      - name: Test clean-profile full installer (Revit 2024)
+        if: matrix.year == '2024'
+        shell: pwsh
+        run: ./tools/update2/panehost/install-smoke.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Tools-4.7.8-WIP-Revit${{ matrix.year }}
