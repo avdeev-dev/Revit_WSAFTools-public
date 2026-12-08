@@ -1,0 +1,15 @@
+<Project>
+  <Import Project="../../../Directory.Build.props" />
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <UseWindowsForms>false</UseWindowsForms>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Remove="RevitAPI" /><Reference Remove="RevitAPIUI" />
+    <Reference Remove="System.Windows.Forms" /><Reference Remove="System.Drawing" />
+    <Reference Remove="System.IO.Compression" /><Reference Remove="System.Net.Http" />
+    <PackageReference Remove="Microsoft.NETFramework.ReferenceAssemblies" />
+    <PackageReference Remove="Nice3point.Revit.Api.RevitAPI" />
+    <PackageReference Remove="Nice3point.Revit.Api.RevitAPIUI" />
+  </ItemGroup>
+</Project>
