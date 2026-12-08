@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text;
 using WFAS.Update3;
 internal static class Program
 {
