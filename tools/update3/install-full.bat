@@ -52,10 +52,16 @@ if exist "%STAGE%\" goto fail_locked
 mkdir "%STAGE%" 2>nul
 if errorlevel 1 goto fail_locked
 set "STAGE_CREATED=1"
-robocopy "%SOURCE_PLUGIN%" "%STAGE%\VKiPT_Utilities" /E /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP >nul
-if errorlevel 8 goto fail_locked
+mkdir "%STAGE%\VKiPT_Utilities" 2>nul
+if errorlevel 1 goto fail_locked
+for %%F in ("VKiPT.Utilities.Bootstrap.Update3.dll" "seed.zip" "seed-release.txt") do (
+  copy /b /y "%SOURCE_PLUGIN%\%%~F" "%STAGE%\VKiPT_Utilities\%%~F" >nul
+  if errorlevel 1 goto fail_locked
+  call :verify "PAYLOAD\VKiPT_Utilities\%%~F" "%STAGE%\VKiPT_Utilities\%%~F" || goto fail_locked
+)
 copy /y "%PAYLOAD%\VKiPT_Utilities.addin" "%STAGE%\VKiPT_Utilities.addin" >nul
 if errorlevel 1 goto fail_locked
+call :verify "PAYLOAD\VKiPT_Utilities.addin" "%STAGE%\VKiPT_Utilities.addin" || goto fail_locked
 call :check_revit
 if errorlevel 2 goto fail_locked
 if not errorlevel 1 goto fail_locked
@@ -76,12 +82,14 @@ echo This pilot is not approved for employee rollout.
 set "EXITCODE=0"
 goto finish
 :verify
-if not exist "%ROOT%%~1" exit /b 1
+set "VERIFY_PATH=%ROOT%%~1"
+if not "%~2"=="" set "VERIFY_PATH=%~2"
+if not exist "%VERIFY_PATH%" exit /b 1
 set "EXPECTED="
 for /f "usebackq tokens=1,* delims=|" %%H in ("%ROOT%SHA256SUMS.txt") do if /i "%%I"=="%~1" set "EXPECTED=%%H"
 if not defined EXPECTED exit /b 1
 set "HASH="
-for /f "skip=1 delims=" %%H in ('certutil -hashfile "%ROOT%%~1" SHA256 2^>nul') do if not defined HASH set "HASH=%%H"
+for /f "skip=1 delims=" %%H in ('certutil -hashfile "%VERIFY_PATH%" SHA256 2^>nul') do if not defined HASH set "HASH=%%H"
 if not defined HASH exit /b 1
 set "HASH=%HASH: =%"
 if "%HASH:~63,1%"=="" exit /b 1
