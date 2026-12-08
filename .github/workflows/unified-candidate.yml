@@ -29,7 +29,7 @@ jobs:
           if-no-files-found: error
   compile:
     runs-on: windows-2022
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -43,11 +43,6 @@ jobs:
           dotnet-version: |
             8.0.x
             10.0.x
-      - name: Build pinned local full-update integration candidate
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: ./tools/update2/panehost/build.ps1 -Year '${{ matrix.year }}'
       - name: Build channel-free Update3 first-install package (pilot only)
         shell: pwsh
         run: ./tools/update3/build-first-install.ps1 -RevitVersion '${{ matrix.year }}'
@@ -55,11 +50,5 @@ jobs:
         with:
           name: Tools-Update3-FirstInstall-Revit${{ matrix.year }}
           path: tasks-output/UPDATE3_FULL_INSTALL/Revit${{ matrix.year }}/
-          if-no-files-found: error
-          retention-days: 30
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: Tools-4.7.9-WIP-Revit${{ matrix.year }}
-          path: tasks-output/
           if-no-files-found: error
           retention-days: 30
