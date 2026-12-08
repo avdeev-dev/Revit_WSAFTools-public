@@ -41,7 +41,7 @@ namespace WFAS.Update3.Wpf
         readonly Func<bool> readDark;
         readonly Action<bool> saveDark;
         readonly DispatcherTimer refresh;
-        readonly StackPanel sourceSection,versionSection,statusSection;
+        readonly StackPanel sourceSection,versionSection,statusSection,hotHelp;
         readonly TextBlock title,product,installed,available,status,storage,lastChecked,previous,versions;
         readonly ComboBox source;
         readonly TextBox folder;
@@ -82,7 +82,13 @@ namespace WFAS.Update3.Wpf
             status=Label("",13);storage=Label("",12);lastChecked=Label("",12);previous=Label("",12);
             statusSection.Children.Add(status);statusSection.Children.Add(lastChecked);statusSection.Children.Add(storage);statusSection.Children.Add(previous);root.Children.Add(Card(statusSection));
             rollbackButton=MakeButton("Вернуться к предыдущей версии");root.Children.Add(rollbackButton);
-            root.Children.Add(Label("Горячая активация выполняется в безопасный момент после закрытия окна; несовместимые обновления применяются при следующем запуске Revit.",12));
+            hotHelp=new StackPanel();
+            hotHelp.Children.Add(Label("Что такое горячее обновление?",14,true));
+            hotHelp.Children.Add(Label("Это переключение инженерных команд на новую совместимую версию ядра без перезапуска Revit. Уже запущенные фоновые службы могут оставаться на прежней версии до перезапуска.",12));
+            hotHelp.Children.Add(Label("Когда запускается: нажмите «Проверить», затем «Установить обновление». После загрузки и проверки пакета закройте это окно. Плагин дождётся безопасного момента простоя Revit, когда его команды не выполняются и нет открытых мешающих окон или активной транзакции.",12));
+            hotHelp.Children.Add(Label("Когда нужен перезапуск: если изменились загрузчик, зависимости или контракт ядра, либо проверка совместимости не пройдена, версия подготавливается к следующему запуску Revit. При изменении Bootstrap потребуется полный установочный пакет.",12));
+            hotHelp.Children.Add(Label("Автоматическая проверка только ищет новые версии. Установка требует подтверждения пользователя. Закрытие окна обновлений не означает, что обновление уже применено: смотрите состояние и установленную версию.",12));
+            root.Children.Add(Card(hotHelp));
             var close=MakeButton("Закрыть");close.HorizontalAlignment=HorizontalAlignment.Right;root.Children.Add(close);
             Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
             source.SelectionChanged+=(s,e)=>{if(!rendering)sourceDirty=true;folder.Visibility=(source.SelectedItem as string)=="Папка"?Visibility.Visible:Visibility.Collapsed;};
@@ -101,8 +107,10 @@ namespace WFAS.Update3.Wpf
             palette=FluentPaletteSource.Make(dark);Background=Brush(palette.Bg);
             foreach(var text in new[]{title,product,installed,available,status,storage,lastChecked,previous,versions})text.Foreground=Brush(palette.Text);
             foreach(var text in new[]{product,storage,lastChecked,previous,versions})text.Foreground=Brush(palette.Text2);
-            foreach(var border in new[]{(Border)sourceSection.Parent,(Border)versionSection.Parent,(Border)statusSection.Parent}){border.Background=Brush(palette.Card);border.BorderBrush=Brush(palette.Border);}
+            foreach(var border in new[]{(Border)sourceSection.Parent,(Border)versionSection.Parent,(Border)statusSection.Parent,(Border)hotHelp.Parent}){border.Background=Brush(palette.Card);border.BorderBrush=Brush(palette.Border);}
             foreach(var button in new[]{saveSource,checkButton,installButton,rollbackButton,themeButton}){bool primary=button==installButton;button.Background=Brush(primary?palette.Accent:palette.Ctl);button.Foreground=Brush(primary?palette.OnAccent:palette.Text);button.BorderBrush=Brush(primary?palette.Accent:palette.CtlBorder);}
+            foreach(var section in new[]{sourceSection,versionSection,statusSection,hotHelp})
+                foreach(var child in section.Children)if(child is TextBlock label)label.Foreground=Brush(palette.Text);
             source.Background=folder.Background=Brush(palette.Ctl);source.Foreground=folder.Foreground=Brush(palette.Text);source.BorderBrush=folder.BorderBrush=Brush(palette.CtlBorder);
             themeButton.Content=dark?"Светлая тема":"Тёмная тема";
         }
