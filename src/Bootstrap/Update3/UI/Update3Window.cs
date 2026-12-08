@@ -82,7 +82,7 @@ namespace WFAS.Update3.Wpf
             status=Label("",13);storage=Label("",12);lastChecked=Label("",12);previous=Label("",12);
             statusSection.Children.Add(status);statusSection.Children.Add(lastChecked);statusSection.Children.Add(storage);statusSection.Children.Add(previous);root.Children.Add(Card(statusSection));
             rollbackButton=MakeButton("Вернуться к предыдущей версии");root.Children.Add(rollbackButton);
-            root.Children.Add(Label("Обновления применяются в безопасный момент или при следующем запуске Revit.",12));
+            root.Children.Add(Label("Горячая активация выполняется в безопасный момент после закрытия окна; несовместимые обновления применяются при следующем запуске Revit.",12));
             var close=MakeButton("Закрыть");close.HorizontalAlignment=HorizontalAlignment.Right;root.Children.Add(close);
             Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
             source.SelectionChanged+=(s,e)=>{if(!rendering)sourceDirty=true;folder.Visibility=(source.SelectedItem as string)=="Папка"?Visibility.Visible:Visibility.Collapsed;};

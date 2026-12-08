@@ -419,19 +419,29 @@ namespace VKiPT.Utilities.Bootstrap.Update3
                     catch (InvalidDataException)
                     {
                         if (!rollback) tx.RejectPending(target);
-                        lock (gate) idleNotice = "Проверка пакета не пройдена. Текущая версия сохранена.";
+                        string storage = CleanupAndStatus(tx);
+                        lock (gate) idleNotice = "Проверка пакета не пройдена. Текущая версия сохранена. " + storage;
                         return;
                     }
                     catch (BadImageFormatException)
                     {
                         if (!rollback) tx.RejectPending(target);
-                        lock (gate) idleNotice = "Повреждена сборка обновления. Текущая версия сохранена.";
+                        string storage = CleanupAndStatus(tx);
+                        lock (gate) idleNotice = "Повреждена сборка обновления. Текущая версия сохранена. " + storage;
                         return;
                     }
                     catch (FileNotFoundException)
                     {
                         if (!rollback) tx.RejectPending(target);
-                        lock (gate) idleNotice = "Файл обновления отсутствует. Текущая версия сохранена.";
+                        string storage = CleanupAndStatus(tx);
+                        lock (gate) idleNotice = "Файл обновления отсутствует. Текущая версия сохранена. " + storage;
+                        return;
+                    }
+                    catch (DirectoryNotFoundException)
+                    {
+                        if (!rollback) tx.RejectPending(target);
+                        string storage = CleanupAndStatus(tx);
+                        lock (gate) idleNotice = "Каталог обновления отсутствует. Текущая версия сохранена. " + storage;
                         return;
                     }
                     if (!CanHot(state.Active, target, bytes, rollback))
@@ -439,12 +449,14 @@ namespace VKiPT.Utilities.Bootstrap.Update3
                         if (rollback)
                         {
                             tx.Rollback(target, true, true, false);
-                            lock (gate) idleNotice = "Откат подготовлен и будет применён при следующем запуске Revit.";
+                            string storage = CleanupAndStatus(tx);
+                            lock (gate) idleNotice = "Откат подготовлен и будет применён при следующем запуске Revit. " + storage;
                         }
                         else
                         {
                             tx.DeferHot(target);
-                            lock (gate) idleNotice = "Горячая проверка не пройдена. Версия подготовлена к следующему запуску.";
+                            string storage = CleanupAndStatus(tx);
+                            lock (gate) idleNotice = "Горячая проверка не пройдена. Версия подготовлена к следующему запуску. " + storage;
                         }
                         return;
                     }
@@ -457,13 +469,15 @@ namespace VKiPT.Utilities.Bootstrap.Update3
                     });
                     if (!ok)
                     {
-                        lock (gate) idleNotice = "Горячая активация не завершена. Текущая сборка сохранена; требуется перезапуск Revit.";
+                        string storage = CleanupAndStatus(tx);
+                        lock (gate) idleNotice = "Горячая активация не завершена. Текущая сборка сохранена; требуется перезапуск Revit. " + storage;
                         return;
                     }
                     runtimeIdentity = target;
+                    string storageAfterActivation = CleanupAndStatus(tx);
                     lock (gate)
                         idleNotice = (rollback ? "Выполнен горячий откат: " : "Горячее обновление: ") +
-                            target.Version + ". Инженерные команды обновлены; фоновые службы сохранены. " + CleanupAndStatus(tx);
+                            target.Version + ". Инженерные команды обновлены; фоновые службы сохранены. " + storageAfterActivation;
                 }
             }
             catch (Exception ex)
