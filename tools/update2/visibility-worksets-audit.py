@@ -52,6 +52,6 @@ assert "OfClass(typeof(RevitLinkInstance))" not in app
 assert "v.GetWorksetVisibility(ws)" in app and "WorksetDefaultVisibilitySettings.GetWorksetDefaultVisibilitySettings(doc)" in app
 assert "VisApp.ToggleLink(app,id,!it.On)" in pane and "_actionPending" in pane
 assert "TextWrapping=compact?TextWrapping.Wrap" in pane and "if(compact)b.MinHeight=24" in pane
-assert "PostableCommand.VisibilityOrGraphics" in app and "CanPostCommand" in app
-assert "NativeGraphicsOpened+=CloseMenu" in strip
-print("PASS: link type, explicit workset settings, pending guard, wrapped names, native VG fallback")
+assert "OpenLinkGraphics" not in app and "LinkRow(" not in pane
+assert "NativeGraphicsOpened" not in pane and "NativeGraphicsOpened" not in strip
+print("PASS: link type, explicit workset settings, pending guard, wrapped names; no redundant VG shortcuts")

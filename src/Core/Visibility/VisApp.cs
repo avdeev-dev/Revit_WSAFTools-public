@@ -367,20 +367,6 @@ namespace VKiPT.Utilities
                     throw new InvalidOperationException("Revit не изменил видимость рабочего набора. Проверьте шаблон вида.");
             });
 
-        // Public Revit API exposes the native VG command, not the individual link row,
-        // halftone/underlay checkboxes or its nested display settings dialog.
-        public static string OpenLinkGraphics(UIApplication app, long id)
-        {
-            var doc = app.ActiveUIDocument?.Document;
-            var v = ActiveView(app);
-            if (doc == null || !Supported(v) || !(doc.GetElement(new ElementId(id)) is RevitLinkType))
-                return "Связанный файл или вид больше недоступен.";
-            var command = RevitCommandId.LookupPostableCommandId(PostableCommand.VisibilityOrGraphics);
-            if (!app.CanPostCommand(command)) return "Revit сейчас не может открыть окно видимости/графики.";
-            app.PostCommand(command);
-            return null;
-        }
-
         // ------------------------------------------------------------ полупрозрачность (временный вид)
 
         static readonly Guid TempSchemaGuid = new Guid("E2B7A95C-41D6-4C8E-9F3A-6D0B2C8E7A14");

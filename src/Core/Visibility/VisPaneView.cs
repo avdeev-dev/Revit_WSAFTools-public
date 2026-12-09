@@ -35,7 +35,6 @@ namespace VKiPT.Utilities
         int _linkMode;        // 0 — рабочие наборы основной модели, 1 — связанные файлы
         int _section;         // 0 — элементы, 1 — аннотации, 2 — фильтры
         bool _detached, _actionPending;
-        internal event Action NativeGraphicsOpened;
         string _message;
 
         void Safe(Action a, string where)
@@ -267,9 +266,8 @@ namespace VKiPT.Utilities
                         string label=labels[it.Name];
                         string details=it.Name+(string.IsNullOrEmpty(it.WsName)?"":"\n"+it.WsName);
                         long id=it.Id;
-                        _items.Children.Add(LinkRow(label,details,it.On,
-                            ()=>RunAction(expected,app=>VisApp.ToggleLink(app,id,!it.On)),
-                            ()=>RunAction(expected,app=>VisApp.OpenLinkGraphics(app,id),true)));
+                        _items.Children.Add(Item(label,"",it.On,true,
+                            ()=>RunAction(expected,app=>VisApp.ToggleLink(app,id,!it.On)),details,true));
                     }
                     if(_snap.Links.Count==0)_items.Children.Add(Note("Связанных файлов в модели нет."));
                 }
@@ -297,38 +295,13 @@ namespace VKiPT.Utilities
             }
         }
 
-        void RunAction(VisSnapshot expected, Func<Autodesk.Revit.UI.UIApplication,string> action, bool native=false)
+        void RunAction(VisSnapshot expected, Func<Autodesk.Revit.UI.UIApplication,string> action)
         {
             if (_detached || _actionPending) return;
             _actionPending=true;_message=null;_items.IsEnabled=false;
             _svc.Do(expected,action,message=>Post(()=>{
                 _actionPending=false;_message=message;Render();
-                if(native && message==null) NativeGraphicsOpened?.Invoke();
             }));
-        }
-
-        UIElement LinkRow(string label,string details,bool on,Action toggle,Action graphics)
-        {
-            var row=new Grid();
-            row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
-            row.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
-            row.Children.Add(Item(label,"",on,true,toggle,details,true));
-            var buttons=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
-            void Add(string glyph,string name)
-            {
-                var button=new Button{Content=glyph,MinWidth=25,MinHeight=25,Margin=new Thickness(2,0,0,0),
-                    Padding=new Thickness(3),Foreground=_fg,Background=_bg,BorderBrush=_stripBorder??_fg2,
-                    ToolTip=name+" — "+details+"\nОткрыть штатное окно VG → Связанные файлы. Выберите строку этой связи вручную."};
-                System.Windows.Automation.AutomationProperties.SetName(button,name+": "+label);
-                button.PreviewMouseLeftButtonDown+=(sender,args)=>{args.Handled=true;Safe(graphics,name);};
-                button.Click+=(sender,args)=>Safe(graphics,name);
-                buttons.Children.Add(button);
-            }
-            Add("◐","Полутона (через VG)");
-            Add("▱","Подложка (через VG)");
-            Add("⚙","Настройки видимости связи (через VG)");
-            Grid.SetColumn(buttons,1);row.Children.Add(buttons);
-            return row;
         }
 
         UIElement Note(string text) => new TextBlock { Text = text, Foreground = _fg2, Margin = new Thickness(6, 6, 6, 6), TextWrapping = TextWrapping.Wrap };
