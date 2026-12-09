@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 Set-Location (Join-Path $PSScriptRoot '../..')
 $version=(Get-Content VERSION.txt -Raw).Trim()
 $commit=$env:GITHUB_SHA
-if($version -ne '4.7.9' -or $commit -notmatch '^[0-9a-f]{40}$'){throw 'Unexpected product version or source commit'}
+if($version -ne '4.7.10' -or $commit -notmatch '^[0-9a-f]{40}$'){throw 'Unexpected product version or source commit'}
 $outRoot='tasks-output/UPDATE3_FULL_INSTALL'
 $out=Join-Path $outRoot "Revit$RevitVersion"
 if(Test-Path $out){throw 'Fresh Update3 installer output required'}

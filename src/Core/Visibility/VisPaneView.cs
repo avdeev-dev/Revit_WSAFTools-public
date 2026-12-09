@@ -163,7 +163,7 @@ namespace VKiPT.Utilities
             if (_detached) return;
             _snap = snap ?? new VisSnapshot();
             if (message != null || !_snap.ViewOk) _message = message;
-            else if (!_actionPending && !string.IsNullOrEmpty(_message) && _snap.Problem==null) _message=null;
+            // Preserve a rejected action's message across the next idle refresh; clear on the next explicit action.
             Render();
         }
 
@@ -320,6 +320,7 @@ namespace VKiPT.Utilities
                     Padding=new Thickness(3),Foreground=_fg,Background=_bg,BorderBrush=_stripBorder??_fg2,
                     ToolTip=name+" — "+details+"\nОткрыть штатное окно VG → Связанные файлы. Выберите строку этой связи вручную."};
                 System.Windows.Automation.AutomationProperties.SetName(button,name+": "+label);
+                button.PreviewMouseLeftButtonDown+=(sender,args)=>{args.Handled=true;Safe(graphics,name);};
                 button.Click+=(sender,args)=>Safe(graphics,name);
                 buttons.Children.Add(button);
             }

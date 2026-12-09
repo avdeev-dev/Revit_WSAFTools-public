@@ -5,8 +5,8 @@
   "run": 47873575539,
   "artifact": "Tools-4.7.7-WIP-Revit",
   "version": "4.7.7",
-  "hotBaseVersion": "4.7.9",
-  "hotVersion1": "4.7.10",
-  "hotVersion2": "4.7.11",
-  "changedLoaderVersion": "4.7.12"
+  "hotBaseVersion": "4.7.10",
+  "hotVersion1": "4.7.11",
+  "hotVersion2": "4.7.12",
+  "changedLoaderVersion": "4.7.13"
 }
