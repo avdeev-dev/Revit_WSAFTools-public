@@ -34,7 +34,8 @@ namespace VKiPT.Utilities
         int _tab;             // 0 — связи, 1 — модель
         int _linkMode;        // 0 — рабочие наборы основной модели, 1 — связанные файлы
         int _section;         // 0 — элементы, 1 — аннотации, 2 — фильтры
-        bool _detached;
+        bool _detached, _actionPending;
+        internal event Action NativeGraphicsOpened;
         string _message;
 
         void Safe(Action a, string where)
@@ -119,6 +120,7 @@ namespace VKiPT.Utilities
         {
             if(group>=0&&group<=2){_tab=1;_section=group;}
             else {_tab=0;_linkMode=group==4?0:1;}
+            if(_strip && _tab==0) Width=Math.Min(_maxWidth,600);
             Render();
         }
         internal void SeedStrip(VisSnapshot snap){_snap=snap??new VisSnapshot{Problem="Обновление вида…"};Render();}
@@ -159,9 +161,9 @@ namespace VKiPT.Utilities
         public void Apply(VisSnapshot snap, string message)
         {
             if (_detached) return;
-            if (!IsLoaded || !IsVisible) return;
             _snap = snap ?? new VisSnapshot();
-            _message = message;
+            if (message != null || !_snap.ViewOk) _message = message;
+            else if (!_actionPending && !string.IsNullOrEmpty(_message) && _snap.Problem==null) _message=null;
             Render();
         }
 
@@ -179,7 +181,7 @@ namespace VKiPT.Utilities
                 _sub.Children.Add(SubButton("Рабочие наборы", _linkMode == 0, () => { _linkMode = 0; Render(); },
                     "Все пользовательские рабочие наборы основной модели; щелчок — включить/выключить набор на текущем виде"));
                 _sub.Children.Add(SubButton("Связанные файлы", _linkMode == 1, () => { _linkMode = 1; Render(); },
-                    "Связанные файлы модели; щелчок — показать/скрыть экземпляр на текущем виде"));
+                    "Связанные файлы модели; щелчок — показать/скрыть тип связи на текущем виде"));
             }
             else if(!_strip)
             {
@@ -196,6 +198,7 @@ namespace VKiPT.Utilities
             if (!string.IsNullOrEmpty(_snap.Problem)) lines.Add(_snap.Problem);
             if (_tab == 0 && _linkMode == 0 && _snap.ViewOk && !_snap.Workshared) lines.Add("Модель без рабочих наборов.");
             if (!string.IsNullOrEmpty(_message)) lines.Add(_message);
+            if (_actionPending) lines.Add("Применение настройки…");
             _banner.Text = string.Join("\n", lines);
             _banner.Visibility=lines.Count==0?Visibility.Collapsed:Visibility.Visible;
             _banner.Foreground = !string.IsNullOrEmpty(_message) || !string.IsNullOrEmpty(_snap.Problem) ? _red : _fg2;
@@ -232,6 +235,7 @@ namespace VKiPT.Utilities
         void RenderList()
         {
             _items.Children.Clear();
+            _items.IsEnabled=!_actionPending;
             if(_items is Grid empty){empty.RowDefinitions.Clear();empty.ColumnDefinitions.Clear();}
             if (!_snap.ViewOk || _detached) return;
             var expected = _snap;
@@ -246,8 +250,8 @@ namespace VKiPT.Utilities
                     {
                         long id=ws.Id;
                         _items.Children.Add(Item(ws.Name,"",ws.On,_snap.Workshared,
-                            ()=>_svc.Do(expected,app=>VisApp.ToggleWorkset(app,id)),
-                            "Рабочий набор основной модели",true));
+                            ()=>RunAction(expected,app=>VisApp.ToggleWorkset(app,id,!ws.On)),
+                            "Рабочий набор основной модели"+(ws.Closed?" — закрыт; настройка вида не открывает набор.":""),true));
                     }
                     if(_snap.Worksets.Count==0)
                         _items.Children.Add(Note(_snap.Workshared?"В основной модели нет пользовательских рабочих наборов.":"Модель не является совместно используемой."));
@@ -261,10 +265,11 @@ namespace VKiPT.Utilities
                         .ThenBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(x=>x.Id))
                     {
                         string label=labels[it.Name];
-                        string details=it.Name+(string.IsNullOrEmpty(it.WsName)?"":"\nРабочий набор основной модели: "+it.WsName);
+                        string details=it.Name+(string.IsNullOrEmpty(it.WsName)?"":"\n"+it.WsName);
                         long id=it.Id;
-                        _items.Children.Add(Item(label,"",it.On,true,
-                            ()=>_svc.Do(expected,app=>VisApp.ToggleLink(app,id)),details,true));
+                        _items.Children.Add(LinkRow(label,details,it.On,
+                            ()=>RunAction(expected,app=>VisApp.ToggleLink(app,id,!it.On)),
+                            ()=>RunAction(expected,app=>VisApp.OpenLinkGraphics(app,id),true)));
                     }
                     if(_snap.Links.Count==0)_items.Children.Add(Note("Связанных файлов в модели нет."));
                 }
@@ -285,10 +290,44 @@ namespace VKiPT.Utilities
             if(_strip&&_full&&_items is Grid grid)
             {
                 int rows=Math.Max(1,(int)((_maxHeight-112)/26));
-                int cols=Math.Max(1,Math.Min(5,Math.Min((int)(_maxWidth/230),(int)Math.Ceiling(_items.Children.Count/(double)rows))));
+                int cellWidth=_tab==0?560:230;
+                int cols=Math.Max(1,Math.Min(5,Math.Min((int)(_maxWidth/cellWidth),(int)Math.Ceiling(_items.Children.Count/(double)rows))));
                 ColumnMajorLayout.Apply(grid,cols);
-                Width=Math.Min(_maxWidth,Math.Max(300,cols*230));
+                Width=Math.Min(_maxWidth,Math.Max(300,cols*cellWidth));
             }
+        }
+
+        void RunAction(VisSnapshot expected, Func<Autodesk.Revit.UI.UIApplication,string> action, bool native=false)
+        {
+            if (_detached || _actionPending) return;
+            _actionPending=true;_message=null;_items.IsEnabled=false;
+            _svc.Do(expected,action,message=>Post(()=>{
+                _actionPending=false;_message=message;Render();
+                if(native && message==null) NativeGraphicsOpened?.Invoke();
+            }));
+        }
+
+        UIElement LinkRow(string label,string details,bool on,Action toggle,Action graphics)
+        {
+            var row=new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+            row.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+            row.Children.Add(Item(label,"",on,true,toggle,details,true));
+            var buttons=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+            void Add(string glyph,string name)
+            {
+                var button=new Button{Content=glyph,MinWidth=25,MinHeight=25,Margin=new Thickness(2,0,0,0),
+                    Padding=new Thickness(3),Foreground=_fg,Background=_bg,BorderBrush=_stripBorder??_fg2,
+                    ToolTip=name+" — "+details+"\nОткрыть штатное окно VG → Связанные файлы. Выберите строку этой связи вручную."};
+                System.Windows.Automation.AutomationProperties.SetName(button,name+": "+label);
+                button.Click+=(sender,args)=>Safe(graphics,name);
+                buttons.Children.Add(button);
+            }
+            Add("◐","Полутона (через VG)");
+            Add("▱","Подложка (через VG)");
+            Add("⚙","Настройки видимости связи (через VG)");
+            Grid.SetColumn(buttons,1);row.Children.Add(buttons);
+            return row;
         }
 
         UIElement Note(string text) => new TextBlock { Text = text, Foreground = _fg2, Margin = new Thickness(6, 6, 6, 6), TextWrapping = TextWrapping.Wrap };
@@ -308,11 +347,13 @@ namespace VKiPT.Utilities
             };
             if(_strip)
             {
-                b.Height=24;b.Padding=new Thickness(6,2,6,2);b.Margin=new Thickness(1);
+                if(compact)b.MinHeight=24;else b.Height=24;
+                b.Padding=new Thickness(6,2,6,2);b.Margin=new Thickness(1);
                 b.BorderBrush=_stripBorder;b.BorderThickness=new Thickness(1);b.CornerRadius=StripFluentStyle.ControlRadius;
                 sp.Children.Clear();
                 sp.Children.Add(new TextBlock{Text=(on?"✓  ":"○  ")+name,Foreground=enabled?_fg:_fg2,
-                    TextTrimming=TextTrimming.CharacterEllipsis,TextWrapping=TextWrapping.NoWrap,VerticalAlignment=VerticalAlignment.Center});
+                    TextTrimming=compact?TextTrimming.None:TextTrimming.CharacterEllipsis,
+                    TextWrapping=compact?TextWrapping.Wrap:TextWrapping.NoWrap,VerticalAlignment=VerticalAlignment.Center});
             }
             if (enabled)
                 b.PreviewMouseLeftButtonDown += (s, e) =>      // по нажатию: в откреплённой панели отпускание мыши перехватывает Revit

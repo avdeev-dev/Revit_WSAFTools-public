@@ -18,7 +18,7 @@ if "public List<VisItem> Links = new List<VisItem>(), Worksets = new List<VisIte
     raise SystemExit("Visibility snapshot does not contain host worksets")
 if "new FilteredWorksetCollector(doc).OfKind(WorksetKind.UserWorkset)" not in app or "s.Worksets.Add(item)" not in app:
     raise SystemExit("Visibility snapshot does not collect every user workset in the host model")
-if "foreach(var ws in _snap.Worksets" not in pane or "VisApp.ToggleWorkset(app,id)" not in pane:
+if "foreach(var ws in _snap.Worksets" not in pane or "VisApp.ToggleWorkset(app,id,!ws.On)" not in pane:
     raise SystemExit("Рабочие наборы view does not list and toggle host worksets")
 if 'SubButton("Рабочие наборы"' not in pane or 'SubButton("Связанные файлы"' not in pane:
     raise SystemExit("Visibility panel labels are not renamed")
@@ -45,3 +45,13 @@ if "full link names are default" not in tests or "manual short names" not in tes
 print("PASS: full link names are default; manual short names are opt-in")
 print("PASS: all host user worksets are listed and toggled on the active view")
 print("PASS: multi-ribbon labels use Связанные файлы and Рабочие наборы")
+
+# 4.7.10 regression guards; runtime behavior requires an actual Revit host.
+assert "OfClass(typeof(RevitLinkType))" in app and "as RevitLinkType" in app
+assert "OfClass(typeof(RevitLinkInstance))" not in app
+assert "v.GetWorksetVisibility(ws)" in app and "WorksetDefaultVisibilitySettings.GetWorksetDefaultVisibilitySettings(doc)" in app
+assert "VisApp.ToggleLink(app,id,!it.On)" in pane and "_actionPending" in pane
+assert "TextWrapping=compact?TextWrapping.Wrap" in pane and "if(compact)b.MinHeight=24" in pane
+assert "PostableCommand.VisibilityOrGraphics" in app and "CanPostCommand" in app
+assert "NativeGraphicsOpened+=CloseMenu" in strip
+print("PASS: link type, explicit workset settings, pending guard, wrapped names, native VG fallback")

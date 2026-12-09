@@ -446,9 +446,11 @@ namespace VKiPT.Utilities
             // only scrolls when the list cannot physically fit.
             var screen=System.Windows.Forms.Screen.FromHandle(owner).WorkingArea;
             uint dpi=StripNative.GetDpiForWindow(owner);if(dpi==0)dpi=96;
-            double width=fullLists?Math.Min(1500,screen.Width*96.0/dpi-40):350;
+            bool wide=groups[key]>=3;
+            double width=Math.Min(fullLists?1500:wide?650:350,screen.Width*96.0/dpi-40);
             double height=fullLists?Math.Min(850,screen.Height*96.0/dpi-180):320;
             visView=visService.CreateStripView(groups[key],fullLists,Math.Max(280,width),Math.Max(200,height),PopupSurface,Ink,Muted,Accent,BlueBg,BorderBrushSoft);
+            visView.NativeGraphicsOpened+=CloseMenu;
             stack.Children.Add(visView);
             return stack;
         }

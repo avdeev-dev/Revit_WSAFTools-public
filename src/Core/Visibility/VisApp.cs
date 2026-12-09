@@ -13,7 +13,8 @@ namespace VKiPT.Utilities
     {
         public long Id;
         public string Name = "";
-        public bool On;                 // для связей — видимость экземпляра
+        public bool On;                 // настройка видимости типа связи или рабочего набора на виде
+        public bool Closed;             // рабочий набор закрыт; не меняем состояние открытия
         public long WsId;
         public string WsName = "";
         public bool WsOn;               // для связей — рабочий набор включён на виде
@@ -205,7 +206,7 @@ namespace VKiPT.Utilities
             // Drop stale rows; a fresh snapshot is required before another model action.
             _stripDirty=true;
             var view = _view;
-            view?.Post(() => { if (!_disposed) view.Apply(new VisSnapshot { Problem = reason }, null); });
+            view?.Post(() => { if (!_disposed) view.Apply(new VisSnapshot { Problem = reason }, reason); });
         }
 
         // ------------------------------------------------------------ чтение состояния
@@ -245,24 +246,18 @@ namespace VKiPT.Utilities
                 ReadTemporaryState(doc,v,out s.TemporaryPropertiesActive,out s.CanChangeTemporaryProperties);
                 if (v.ViewTemplateId != ElementId.InvalidElementId) s.Template = doc.GetElement(v.ViewTemplateId)?.Name ?? "";
 
-                // связи
+                // связи: состояние верхней строки VG, а не дочернего экземпляра.
                 bool linksCatHidden = false;
                 try { linksCatHidden = v.GetCategoryHidden(new ElementId(BuiltInCategory.OST_RvtLinks)); } catch { }
-                var wt = doc.IsWorkshared ? doc.GetWorksetTable() : null;
-                var insts = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToList();
                 var counts = new Dictionary<string, int>();
-                foreach (var inst in insts.OrderBy(i => doc.GetElement(i.GetTypeId())?.Name ?? i.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(i=>i.Id.Value))
+                foreach (var link in new FilteredElementCollector(doc).OfClass(typeof(RevitLinkType)).Cast<RevitLinkType>()
+                    .Where(x => !x.IsNestedLink).OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(x => x.Id.Value))
                 {
-                    string name = doc.GetElement(inst.GetTypeId())?.Name ?? inst.Name;
+                    string name = link.Name;
                     counts[name] = counts.TryGetValue(name, out int c) ? c + 1 : 1;
-                    var it = new VisItem { Id = inst.Id.Value, Name = counts[name] > 1 ? $"{name} (#{counts[name]})" : name };
-                    try { it.On = !linksCatHidden && !inst.IsHidden(v); } catch { it.On = !linksCatHidden; }
-                    if (wt != null)
-                    {
-                        it.WsId = inst.WorksetId.IntegerValue;
-                        try { it.WsName = wt.GetWorkset(inst.WorksetId)?.Name ?? ""; } catch { }
-                        try { it.WsOn = v.IsWorksetVisible(inst.WorksetId); } catch { }
-                    }
+                    var it = new VisItem { Id = link.Id.Value, Name = counts[name] > 1 ? $"{name} (#{counts[name]})" : name };
+                    it.On = !link.IsHidden(v);
+                    if (linksCatHidden) it.WsName = "Категория связанных файлов скрыта на виде.";
                     s.Links.Add(it);
                 }
 
@@ -271,8 +266,8 @@ namespace VKiPT.Utilities
                 {
                     foreach(Workset workset in new FilteredWorksetCollector(doc).OfKind(WorksetKind.UserWorkset))
                     {
-                        var item=new VisItem{Id=workset.Id.IntegerValue,Name=workset.Name};
-                        try{item.On=v.IsWorksetVisible(workset.Id);}catch{item.On=false;}
+                        var item=new VisItem{Id=workset.Id.IntegerValue,Name=workset.Name,Closed=!workset.IsOpen};
+                        item.On=WorksetOn(doc,v,workset.Id);
                         s.Worksets.Add(item);
                     }
                     s.Worksets=s.Worksets.OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
@@ -312,6 +307,7 @@ namespace VKiPT.Utilities
             var doc = app.ActiveUIDocument?.Document;
             var v = ActiveView(app);
             if (doc == null || !Supported(v)) return "Откройте план, разрез, фасад или 3D-вид.";
+            if (doc.IsReadOnly) return "Модель доступна только для чтения.";
             using (var t = new Transaction(doc, name))
             {
                 try
@@ -336,30 +332,54 @@ namespace VKiPT.Utilities
         public static string ToggleFilter(UIApplication app, long id) =>
             InView(app, "Видимость фильтра", (doc, v) => { var fid = new ElementId(id); v.SetFilterVisibility(fid, !v.GetFilterVisibility(fid)); });
 
-        public static string ToggleLink(UIApplication app, long id) =>
-            InView(app, "Видимость связи", (doc, v) =>
+        public static string ToggleLink(UIApplication app, long id, bool visible) =>
+            InView(app, "Видимость связанного файла", (doc, v) =>
             {
                 var lid = new ElementId(id);
-                var inst = doc.GetElement(lid);
-                if (inst == null) return;
-                var cat = new ElementId(BuiltInCategory.OST_RvtLinks);
-                bool catHidden = v.GetCategoryHidden(cat);
-                bool visible = !catHidden && !inst.IsHidden(v);
-                if (visible) v.HideElements(new List<ElementId> { lid });
-                else
+                var link = doc.GetElement(lid) as RevitLinkType;
+                if (link == null || link.IsNestedLink) throw new InvalidOperationException("Связанный файл больше недоступен.");
+                if (link.IsHidden(v) == visible)
                 {
-                    if (catHidden) v.SetCategoryHidden(cat, false);
-                    if (inst.IsHidden(v)) v.UnhideElements(new List<ElementId> { lid });
+                    if (visible) v.UnhideElements(new List<ElementId> { lid });
+                    else v.HideElements(new List<ElementId> { lid });
                 }
+                if (link.IsHidden(v) == visible)
+                    throw new InvalidOperationException("Revit не изменил видимость типа связи. Проверьте шаблон вида.");
             });
 
-        public static string ToggleWorkset(UIApplication app, long wsId) =>
+        static bool WorksetOn(Document doc, View v, WorksetId id)
+        {
+            var state = v.GetWorksetVisibility(id);
+            if (state == WorksetVisibility.Visible) return true;
+            if (state == WorksetVisibility.Hidden) return false;
+            return WorksetDefaultVisibilitySettings.GetWorksetDefaultVisibilitySettings(doc).IsWorksetVisible(id);
+        }
+
+        public static string ToggleWorkset(UIApplication app, long wsId, bool visible) =>
             InView(app, "Рабочий набор на виде", (doc, v) =>
             {
-                if (!doc.IsWorkshared) return;
-                var ws = new WorksetId((int)wsId);
-                v.SetWorksetVisibility(ws, v.IsWorksetVisible(ws) ? WorksetVisibility.Hidden : WorksetVisibility.Visible);
+                if (!doc.IsWorkshared) throw new InvalidOperationException("Модель не является совместно используемой.");
+                var ws = new WorksetId(checked((int)wsId));
+                if (doc.GetWorksetTable().GetWorkset(ws) == null) throw new InvalidOperationException("Рабочий набор больше недоступен.");
+                var desired = visible ? WorksetVisibility.Visible : WorksetVisibility.Hidden;
+                if (v.GetWorksetVisibility(ws) != desired) v.SetWorksetVisibility(ws, desired);
+                if (v.GetWorksetVisibility(ws) != desired)
+                    throw new InvalidOperationException("Revit не изменил видимость рабочего набора. Проверьте шаблон вида.");
             });
+
+        // Public Revit API exposes the native VG command, not the individual link row,
+        // halftone/underlay checkboxes or its nested display settings dialog.
+        public static string OpenLinkGraphics(UIApplication app, long id)
+        {
+            var doc = app.ActiveUIDocument?.Document;
+            var v = ActiveView(app);
+            if (doc == null || !Supported(v) || !(doc.GetElement(new ElementId(id)) is RevitLinkType))
+                return "Связанный файл или вид больше недоступен.";
+            var command = RevitCommandId.LookupPostableCommandId(PostableCommand.VisibilityOrGraphics);
+            if (!app.CanPostCommand(command)) return "Revit сейчас не может открыть окно видимости/графики.";
+            app.PostCommand(command);
+            return null;
+        }
 
         // ------------------------------------------------------------ полупрозрачность (временный вид)
 
