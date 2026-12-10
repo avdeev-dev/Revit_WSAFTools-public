@@ -15,7 +15,7 @@ static class Program
     if(string.IsNullOrEmpty(value))return "<missing>";
     using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-","");
  }
- static readonly PackageLayout Layout=new PackageLayout("bootstrap/VKiPT.Utilities.Bootstrap.dll","version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","VKiPT_Utilities.addin");
+ static readonly PackageLayout Layout=new PackageLayout("bootstrap/VKiPT.Utilities.Bootstrap.dll","version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","WFAS_Tools.addin");
  static VerifiedPackage Read(string folder,int year,Version v,Channel channel=Channel.Alpha)
  {
     string stem=ReleaseDescriptor.AssetStem("WFAS_Tools",year,v);
