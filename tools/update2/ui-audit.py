@@ -23,7 +23,7 @@ for category in ("OST_PipeCurves", "OST_PipeFitting", "OST_PipeAccessory"):
 # The installation directory was renamed; CLR assembly/namespace identities stay pinned.
 for manifest in ("WFAS_Tools.addin", "WFAS_Tools_B.addin", "tools/update3/WFAS_Tools.addin"):
     source = (root / manifest).read_text(encoding="utf-8-sig")
-    if "WFAS_Tools\\\\" not in source or "VKiPT_Utilities" in source:
+    if "WFAS_Tools\\" not in source or "VKiPT_Utilities" in source:
         raise SystemExit("Revit manifest does not use the WFAS_Tools install folder: " + manifest)
 for script in ("tools/ci-build.ps1", "tools/update3/build-first-install.ps1",
                "tools/update3/build-bootstrap.ps1", "tools/update3/Verify/Program.cs"):
