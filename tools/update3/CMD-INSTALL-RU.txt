@@ -44,10 +44,10 @@ type "%WFAS_SOURCE%\revit_version.txt"
 type "%WFAS_SOURCE%\BUILD_INFO.txt"
 
 Необязательная проверка SHA256 (только если корпоративная политика разрешает штатный certutil.exe). Сравни каждый результат с SHA256SUMS.txt соответствующего комплекта:
-certutil -hashfile "%WFAS_SOURCE%\PAYLOAD\${m.manifest}" SHA256
-certutil -hashfile "%WFAS_SOURCE%\PAYLOAD\${m.folder}\${m.bootstrap}" SHA256
-certutil -hashfile "%WFAS_SOURCE%\PAYLOAD\${m.folder}\seed.zip" SHA256
-certutil -hashfile "%WFAS_SOURCE%\PAYLOAD\${m.folder}\seed-release.txt" SHA256
+certutil -hashfile "%WFAS_SOURCE%\PAYLOAD\VKiPT_Utilities.addin" SHA256
+certutil -hashfile "%WFAS_SOURCE%\PAYLOAD\VKiPT_Utilities\VKiPT.Utilities.Bootstrap.Update3.dll" SHA256
+certutil -hashfile "%WFAS_SOURCE%\PAYLOAD\VKiPT_Utilities\seed.zip" SHA256
+certutil -hashfile "%WFAS_SOURCE%\PAYLOAD\VKiPT_Utilities\seed-release.txt" SHA256
 
 REM BEGIN INSTALL
 if not exist "%WFAS_DEST%" mkdir "%WFAS_DEST%"
