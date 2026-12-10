@@ -6,7 +6,6 @@ using System.Windows;
 using System.Windows.Controls;
 using DB=Autodesk.Revit.DB;
 using PipeType=Autodesk.Revit.DB.Plumbing.PipeType;
-using PipingSystemType=Autodesk.Revit.DB.Plumbing.PipingSystemType;
 
 namespace VKiPT.Utilities
 {
@@ -16,6 +15,7 @@ namespace VKiPT.Utilities
         readonly DB.Document _doc;
         readonly List<PipeType> _pipeTypes;
         readonly ObservableCollection<AutoInsDraftRow> _rows=new ObservableCollection<AutoInsDraftRow>();
+        readonly ObservableCollection<string> _systemChoices=new ObservableCollection<string>();
         readonly ObservableCollection<string> _typeChoices=new ObservableCollection<string>();
         readonly ObservableCollection<string> _insChoices=new ObservableCollection<string>();
         readonly FluentDialog _window;
@@ -33,8 +33,12 @@ namespace VKiPT.Utilities
             var rules=AutoInsRules.Load(doc);
             _pipeTypes=new DB.FilteredElementCollector(doc).OfClass(typeof(PipeType)).Cast<PipeType>().OrderBy(t=>t.Name,NaturalComparer.Instance).ToList();
             var insTypes=InsulationData.InsulationTypes(doc).Select(t=>t.Name).OrderBy(n=>n,NaturalComparer.Instance).ToList();
-            var abbrevs=new DB.FilteredElementCollector(doc).OfClass(typeof(PipingSystemType)).Cast<PipingSystemType>()
-                .Select(s=>s.Abbreviation).Where(a=>!string.IsNullOrWhiteSpace(a)).Distinct().OrderBy(a=>a,NaturalComparer.Instance).ToList();
+            var abbrevs=ModelSystemAbbreviations(doc);
+            _systemChoices.Add("");
+            foreach(var a in abbrevs)if(!_systemChoices.Contains(a))_systemChoices.Add(a);
+            // Keep already saved values (including legacy multi-system rules) selectable.
+            foreach(var a in rules.Rules.Select(r=>(r.System??"").Trim()).Where(a=>a.Length>0).Distinct(StringComparer.CurrentCultureIgnoreCase))
+                if(!_systemChoices.Contains(a))_systemChoices.Add(a);
             _typeChoices.Add(AutoInsDraftRow.AnyType);
             foreach(var t in _pipeTypes)if(!_typeChoices.Contains(t.Name))_typeChoices.Add(t.Name);
             _insChoices.Add(AutoInsDraftRow.NoIns);
@@ -85,8 +89,8 @@ namespace VKiPT.Utilities
             _grid=FluentTable.Create(_window);
             _grid.SelectionMode=DataGridSelectionMode.Single;
             _grid.CanUserSortColumns=false;_grid.ItemsSource=_rows;
-            var sys=FluentTable.TextColumn(_window,"Система",nameof(AutoInsDraftRow.System),1.5,false,95);
-            sys.Header=new TextBlock{Text="Система",ToolTip="Сокращения через «;»; пусто — любая. В модели: "+string.Join(", ",abbrevs)};
+            var sys=FluentTable.ComboColumn(_window,"Система",nameof(AutoInsDraftRow.System),_systemChoices,1.5,110);
+            sys.Header=new TextBlock{Text="Система",ToolTip="Значения берутся из параметра Revit «Сокращение для системы» у труб, фитингов и арматуры текущей модели. Пустое значение — любая система. Для нескольких систем создайте отдельные правила."};
             _grid.Columns.Add(sys);
             _grid.Columns.Add(FluentTable.ComboColumn(_window,"Тип трубы",nameof(AutoInsDraftRow.PipeType),_typeChoices,2.4,150));
             _grid.Columns.Add(FluentTable.TextColumn(_window,"Ø от, мм",nameof(AutoInsDraftRow.Min),0.8,false,75));
@@ -100,6 +104,19 @@ namespace VKiPT.Utilities
             _counter.Text="Правил: "+_rows.Count;
             _window.SetBody(root);
         }
+
+        static List<string> ModelSystemAbbreviations(DB.Document doc)
+        {
+            var filter=new DB.ElementMulticategoryFilter(new List<DB.BuiltInCategory>{
+                DB.BuiltInCategory.OST_PipeCurves,
+                DB.BuiltInCategory.OST_PipeFitting,
+                DB.BuiltInCategory.OST_PipeAccessory
+            });
+            return new DB.FilteredElementCollector(doc).WherePasses(filter).WhereElementIsNotElementType()
+                .Select(e=>e.get_Parameter(DB.BuiltInParameter.RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM)?.AsString())
+                .Where(a=>!string.IsNullOrWhiteSpace(a)).Select(a=>a.Trim())
+                .Distinct(StringComparer.CurrentCultureIgnoreCase).OrderBy(a=>a,NaturalComparer.Instance).ToList();
+        }
         internal bool ShowDialog()=>_window.ShowDialog()==true;
         void Commit(){_grid.CommitEdit(DataGridEditingUnit.Cell,true);_grid.CommitEdit(DataGridEditingUnit.Row,true);}
         void Select(AutoInsDraftRow row)
@@ -111,10 +128,12 @@ namespace VKiPT.Utilities
         {
             string type=string.IsNullOrWhiteSpace(r.PipeType)?AutoInsDraftRow.AnyType:r.PipeType;
             string ins=r.None?AutoInsDraftRow.NoIns:r.Insulation;
+            string system=(r.System??"").Trim();
+            if(system.Length>0&&!_systemChoices.Contains(system))_systemChoices.Add(system);
             // Keep names of types missing in the current model, as the original dialog did.
             if(!_typeChoices.Contains(type))_typeChoices.Add(type);
             if(!_insChoices.Contains(ins))_insChoices.Add(ins);
-            _rows.Add(new AutoInsDraftRow{System=r.System,PipeType=type,Min=AutoInsDraftRow.Format(r.DMin),
+            _rows.Add(new AutoInsDraftRow{System=system,PipeType=type,Min=AutoInsDraftRow.Format(r.DMin),
                 Max=r.DMax>=10000?"":AutoInsDraftRow.Format(r.DMax),Insulation=ins,Thickness=r.ThickMm>0?AutoInsDraftRow.Format(r.ThickMm):""});
         }
         void MoveRow(int dir)
