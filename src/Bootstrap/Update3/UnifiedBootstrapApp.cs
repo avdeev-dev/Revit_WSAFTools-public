@@ -33,7 +33,7 @@ namespace VKiPT.Utilities.Bootstrap.Update3
             "bootstrap/VKiPT.Utilities.Bootstrap.Update3.dll",
             "version/VKiPT.Utilities.dll",
             "version/VKiPT.Utilities.Core.dll",
-            "VKiPT_Utilities.addin");
+            "WFAS_Tools.addin");
         static readonly List<IDisposable> hotPins = new List<IDisposable>();
         const long StorageSoftLimitBytes = 50L * 1024 * 1024;
 
