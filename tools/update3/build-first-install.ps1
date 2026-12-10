@@ -4,6 +4,8 @@ Set-Location (Join-Path $PSScriptRoot '../..')
 $version=(Get-Content VERSION.txt -Raw).Trim()
 $commit=$env:GITHUB_SHA
 if($version -ne '4.7.10' -or $commit -notmatch '^[0-9a-f]{40}$'){throw 'Unexpected product version or source commit'}
+$checkedOutCommit=(& git rev-parse HEAD 2>$null)
+if($LASTEXITCODE -ne 0 -or $checkedOutCommit.Trim() -cne $commit){throw 'Checked-out source commit differs from GITHUB_SHA'}
 $outRoot='tasks-output/UPDATE3_FULL_INSTALL'
 $out=Join-Path $outRoot "Revit$RevitVersion"
 if(Test-Path $out){throw 'Fresh Update3 installer output required'}
@@ -46,7 +48,7 @@ Copy-Item $bootstrap $plugin
 Copy-Item (Join-Path $seedOut 'seed.zip') (Join-Path $plugin 'seed.zip')
 Copy-Item (Join-Path $seedOut 'seed-release.txt') (Join-Path $plugin 'seed-release.txt')
 Copy-Item 'tools/update3/VKiPT_Utilities.addin' (Join-Path $payload 'VKiPT_Utilities.addin')
-Copy-Item 'tools/update3/install-full.bat' (Join-Path $out 'INSTALL.bat')
+Copy-Item 'tools/update3/CMD-INSTALL-RU.txt' (Join-Path $out 'CMD-INSTALL-RU.txt')
 Copy-Item 'tools/update3/README-RU.txt' (Join-Path $out 'README-RU.txt')
 Set-Content (Join-Path $out 'revit_version.txt') $RevitVersion -Encoding ascii
 dotnet run --project tools/update3/Verify/Verify.csproj -c Release -- (Join-Path $plugin 'seed-release.txt') (Join-Path $plugin 'seed.zip') 'WFAS_Tools' $RevitVersion $commit
@@ -59,19 +61,19 @@ $descriptorHash=(Get-FileHash (Join-Path $plugin 'seed-release.txt') -Algorithm 
 @("Product=WFAS_Tools","Version=$version","Revit=$RevitVersion","Commit=$commit","BootstrapVersion=3.0.0",
   "BootstrapSHA256=$bootstrapHash","LoaderSHA256=$loaderHash","CoreSHA256=$coreHash",
   "SeedSHA256=$seedHash","DescriptorSHA256=$descriptorHash",
-  "InstallMode=Update3 first-install pilot","EmployeeRollout=false",
+  "InstallMode=Update3 first-install via manual CMD commands","EmployeeRollout=false","EmployeeScripts=none",
   "No PowerShell/SDK/EXE dependency on employee workstation") | Set-Content (Join-Path $out 'BUILD_INFO.txt') -Encoding ascii
 $rows=Get-ChildItem $out -File -Recurse | Sort-Object FullName | ForEach-Object {
   $relative=[IO.Path]::GetRelativePath($out,$_.FullName).Replace('/','\')
   "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash)|$relative"
 }
 $rows | Set-Content (Join-Path $out 'SHA256SUMS.txt') -Encoding ascii
-$zipTemp=Join-Path $outRoot "WFAS_Tools_${version}_Update3_FirstInstall_Revit${RevitVersion}_PILOT.zip"
+$zipTemp=Join-Path $outRoot "WFAS_Tools_${version}_Update3_CMD_InitialInstall_Revit${RevitVersion}_PILOT.zip"
 Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zipTemp -Force
 python tools/update3/verify_outer.py $zipTemp
 if($LASTEXITCODE -ne 0){throw 'Outer first-install package verification failed'}
-python tools/update3/test_installer.py $zipTemp 'WFAS_Tools' 'VKiPT_Utilities' 'VKiPT.Utilities.Bootstrap.Update3.dll' $RevitVersion
-if($LASTEXITCODE -ne 0){throw 'Windows first-install BAT acceptance failed'}
+python tools/update3/test_cmd_install.py $zipTemp 'WFAS_Tools' 'VKiPT_Utilities' 'VKiPT.Utilities.Bootstrap.Update3.dll' $RevitVersion $version
+if($LASTEXITCODE -ne 0){throw 'Windows CMD first-install acceptance failed'}
 $zip=Join-Path $out (Split-Path $zipTemp -Leaf)
 Copy-Item $zipTemp $zip
 Remove-Item $zipTemp -Force
