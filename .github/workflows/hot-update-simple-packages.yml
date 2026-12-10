@@ -66,8 +66,8 @@ jobs:
             if ($actual -ne $parts[0].ToUpperInvariant()) { throw "Package file SHA256 mismatch: $($parts[1])" }
           }
           if (Get-ChildItem $verify -Recurse -File | Where-Object { $_.Name -like 'MetadataWorker*' }) { throw 'MetadataWorker found in package' }
-          if (!(Test-Path (Join-Path $verify 'VKiPT_Utilities/VKiPT.Utilities.Core.dll'))) { throw 'Core DLL missing' }
-          if (!(Test-Path (Join-Path $verify 'VKiPT_Utilities/VKiPT.Utilities.dll'))) { throw 'Loader DLL missing' }
+          if (!(Test-Path (Join-Path $verify 'WFAS_Tools/VKiPT.Utilities.Core.dll'))) { throw 'Core DLL missing' }
+          if (!(Test-Path (Join-Path $verify 'WFAS_Tools/VKiPT.Utilities.dll'))) { throw 'Loader DLL missing' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: WFAS-Tools-Simple-Revit${{ matrix.revit }}
