@@ -51,7 +51,9 @@ Copy-Item 'tools/update3/VKiPT_Utilities.addin' (Join-Path $payload 'VKiPT_Utili
 $cmdGuide=(Get-Content 'tools/update3/CMD-INSTALL-RU.txt' -Raw).Replace('__REVIT_YEAR__',$RevitVersion)
 if($cmdGuide.Contains('__REVIT_YEAR__')){throw 'CMD guide Revit year token was not replaced'}
 Set-Content (Join-Path $out 'CMD-INSTALL-RU.txt') $cmdGuide -Encoding utf8
-Copy-Item 'tools/update3/README-RU.txt' (Join-Path $out 'README-RU.txt')
+$readme=(Get-Content 'tools/update3/README-RU.txt' -Raw).Replace('__REVIT_YEAR__',$RevitVersion)
+if($readme.Contains('__REVIT_YEAR__')){throw 'README Revit year token was not replaced'}
+Set-Content (Join-Path $out 'README-RU.txt') $readme -Encoding utf8
 Set-Content (Join-Path $out 'revit_version.txt') $RevitVersion -Encoding ascii
 dotnet run --project tools/update3/Verify/Verify.csproj -c Release -- (Join-Path $plugin 'seed-release.txt') (Join-Path $plugin 'seed.zip') 'WFAS_Tools' $RevitVersion $commit
 if($LASTEXITCODE -ne 0){throw 'C# Update3 package verification failed'}
