@@ -23,7 +23,7 @@ shutil.copyfile(desc,base/"seed-release.txt")
 _,_,_,_,d,_=verify(old,desc)
 x=descriptor(d)
 require(x[:4]==["WFAS_Tools",str(a.year),p["version"],"Alpha"] and d.decode("ascii").splitlines()[2]==p["commit"] and x[9]=="1","Baseline identity")
-bp,lp,cp,addin="bootstrap/VKiPT.Utilities.Bootstrap.dll","version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","VKiPT_Utilities.addin"
+bp,lp,cp,addin="bootstrap/VKiPT.Utilities.Bootstrap.dll","version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","WFAS_Tools.addin"
 stage=Path("tasks-stage")
 stage.mkdir()
 with zipfile.ZipFile(old) as z:
@@ -52,7 +52,7 @@ if a.year == 2024:
     if full.exists():
         raise FileExistsError("Fresh full-install output required")
     migration = full / "MIGRATION_ALPHA_OPT_IN"
-    plugin = migration / "VKiPT_Utilities"
+    plugin = migration / "WFAS_Tools"
     plugin.mkdir(parents=True)
     shutil.copyfile(stage / addin, migration / addin)
     shutil.copyfile(stage / bp, plugin / "VKiPT.Utilities.Bootstrap.dll")
@@ -119,7 +119,7 @@ if a.year == 2024:
             archive.writestr(info, file.read_bytes())
     with zipfile.ZipFile(full_zip) as archive:
         require(archive.testzip() is None, "Full-install ZIP CRC check")
-        require("INSTALL.bat" in archive.namelist() and "MIGRATION_ALPHA_OPT_IN/VKiPT_Utilities/seed.zip" in archive.namelist(),
+        require("INSTALL.bat" in archive.namelist() and "MIGRATION_ALPHA_OPT_IN/WFAS_Tools/seed.zip" in archive.namelist(),
                 "Full-install ZIP is incomplete")
     (out / "FULL_INSTALL_SHA256.txt").write_text(
         f"{sha(full_zip.read_bytes())}  {full_zip.name}\n", encoding="ascii")
