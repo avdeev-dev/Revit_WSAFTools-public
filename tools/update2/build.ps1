@@ -39,14 +39,14 @@ function Pack([string]$Version,[string]$LoaderVersion,[string]$Destination,[stri
     if([Reflection.AssemblyName]::GetAssemblyName((Resolve-Path $a.Path).Path).Version.ToString() -ne $a.Version){throw "Unexpected DLL version: $($a.Path)"}
     Copy-Item $a.Path "$stage/$($a.Target)/"
   }
-  Copy-Item tools/update2/VKiPT_Utilities.addin "$stage/VKiPT_Utilities.addin"
-  python tools/update2/update2_package.py --stage $stage --out $Destination --product WFAS_Tools --year $RevitVersion --version $Version --channel $Channel --commit $env:GITHUB_SHA --contract 1 --bootstrap bootstrap/VKiPT.Utilities.Bootstrap.dll --loader version/VKiPT.Utilities.dll --core version/VKiPT.Utilities.Core.dll --addin VKiPT_Utilities.addin
+  Copy-Item tools/update2/WFAS_Tools.addin "$stage/WFAS_Tools.addin"
+  python tools/update2/update2_package.py --stage $stage --out $Destination --product WFAS_Tools --year $RevitVersion --version $Version --channel $Channel --commit $env:GITHUB_SHA --contract 1 --bootstrap bootstrap/VKiPT.Utilities.Bootstrap.dll --loader version/VKiPT.Utilities.dll --core version/VKiPT.Utilities.Core.dll --addin WFAS_Tools.addin
   if($LASTEXITCODE -ne 0){throw 'Package creation failed'}
 }
 Pack $v $lv $out 'initial'
 # Promote the exact same bytes in this fixture, not a second compilation.
 $stableStage=Join-Path $root "initial-$RevitVersion"
-python tools/update2/update2_package.py --stage $stableStage --out "$out/STABLE_CANDIDATE" --product WFAS_Tools --year $RevitVersion --version $v --channel Stable --commit $env:GITHUB_SHA --contract 1 --bootstrap bootstrap/VKiPT.Utilities.Bootstrap.dll --loader version/VKiPT.Utilities.dll --core version/VKiPT.Utilities.Core.dll --addin VKiPT_Utilities.addin
+python tools/update2/update2_package.py --stage $stableStage --out "$out/STABLE_CANDIDATE" --product WFAS_Tools --year $RevitVersion --version $v --channel Stable --commit $env:GITHUB_SHA --contract 1 --bootstrap bootstrap/VKiPT.Utilities.Bootstrap.dll --loader version/VKiPT.Utilities.dll --core version/VKiPT.Utilities.Core.dll --addin WFAS_Tools.addin
 if($LASTEXITCODE -ne 0){throw 'Stable fixture creation failed'}
 Build-Project $bootProject $next $next
 if((Get-FileHash $bootDll -Algorithm SHA256).Hash -ne $bootHash){throw 'Bootstrap changed for product-version-only build'}
@@ -71,12 +71,12 @@ if($LASTEXITCODE -ne 0){throw 'WPF smoke failed'}
 $stem="WFAS_Tools-v$v-Revit$RevitVersion"
 function Migration([string]$Channel,[string]$PackageDir,[string]$StageName,[string]$Destination) {
   $stage=Join-Path $root "$StageName-$RevitVersion"
-  New-Item -ItemType Directory -Force "$Destination/VKiPT_Utilities" | Out-Null
-  Copy-Item "$stage/VKiPT_Utilities.addin" $Destination
-  Copy-Item "$stage/bootstrap/VKiPT.Utilities.Bootstrap.dll" "$Destination/VKiPT_Utilities/"
-  Copy-Item "$PackageDir/$stem.zip" "$Destination/VKiPT_Utilities/seed.zip"
-  Copy-Item "$PackageDir/$stem-release.txt" "$Destination/VKiPT_Utilities/seed-release.txt"
-  if($Channel -eq 'Alpha'){"Alpha" | Set-Content "$Destination/VKiPT_Utilities/seed-alpha.opt-in" -Encoding ascii}
+  New-Item -ItemType Directory -Force "$Destination/WFAS_Tools" | Out-Null
+  Copy-Item "$stage/WFAS_Tools.addin" $Destination
+  Copy-Item "$stage/bootstrap/VKiPT.Utilities.Bootstrap.dll" "$Destination/WFAS_Tools/"
+  Copy-Item "$PackageDir/$stem.zip" "$Destination/WFAS_Tools/seed.zip"
+  Copy-Item "$PackageDir/$stem-release.txt" "$Destination/WFAS_Tools/seed-release.txt"
+  if($Channel -eq 'Alpha'){"Alpha" | Set-Content "$Destination/WFAS_Tools/seed-alpha.opt-in" -Encoding ascii}
 }
 Migration 'Stable' "$out/STABLE_CANDIDATE" 'initial' "$out/MIGRATION_STABLE_DEFAULT"
 Migration 'Alpha' $out 'initial' "$out/MIGRATION_ALPHA_OPT_IN"
