@@ -399,12 +399,12 @@ namespace VKiPT.Utilities.Loader
                 string loaderYear = typeof(CoreLoader).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                     .FirstOrDefault(a => a.Key == "RevitVersion")?.Value;
                 if (year != loaderYear) return null;
-                string src = Path.Combine(staged, "VKiPT_Utilities");
+                string src = Path.Combine(staged, "WFAS_Tools");
                 string pd = Path.GetDirectoryName(CorePath);
-                string addin = Path.Combine(Path.GetDirectoryName(pd), "VKiPT_Utilities.addin");
+                string addin = Path.Combine(Path.GetDirectoryName(pd), "WFAS_Tools.addin");
                 // Legacy configs are no longer read or distributed. Never modify them here.
                 // Contract equality below still rejects incompatible loader/core changes.
-                if (!SameFile(Path.Combine(staged, "VKiPT_Utilities.addin"), addin) ||
+                if (!SameFile(Path.Combine(staged, "WFAS_Tools.addin"), addin) ||
                     !SameFile(Path.Combine(src, "VKiPT.Utilities.dll"), typeof(CoreLoader).Assembly.Location)) return null;
                 byte[] bytes = ReadWithRetry(Path.Combine(src, CoreFileName));
                 string hash = Hash(bytes);
@@ -416,7 +416,7 @@ namespace VKiPT.Utilities.Loader
                     if(string.IsNullOrEmpty(channel)||string.IsNullOrEmpty(packageHash)||string.IsNullOrEmpty(versionText)||
                         !Version.TryParse(versionText+".0",out requested)||requested.ToString(3)!=versionText||_sessionBytes==null)
                         throw new InvalidDataException("Simple request context is incomplete.");
-                    string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VKiPT_Utilities","HotUpdate",year);
+                    string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WFAS_Tools","HotUpdate",year);
                     var approval=SimpleApprovalStore.Read(root,requestId);
                     byte[] loaderBytes=ReadWithRetry(typeof(CoreLoader).Assembly.Location);
                     approval.Require("WFAS_Tools",year,channel,requestId,packageHash,"upgrade",
