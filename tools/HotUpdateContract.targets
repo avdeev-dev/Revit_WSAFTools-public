@@ -157,7 +157,7 @@
         $(VKiPTContractRoot)src\Core\ViewFilters\VfForm.cs;
         $(VKiPTContractRoot)src\Core\ViewFilters\VfModel.cs" />
       <_VKiPTShared Include="$(VKiPTContractRoot)src\Shared\**\*" />
-      <_VKiPTRoot Include="$(VKiPTContractRoot)Directory.Build.props;$(VKiPTContractRoot)BUILD_Revit*.bat;$(VKiPTContractRoot)VKiPT_Utilities*.addin" />
+      <_VKiPTRoot Include="$(VKiPTContractRoot)Directory.Build.props;$(VKiPTContractRoot)BUILD_Revit*.bat;$(VKiPTContractRoot)WFAS_Tools*.addin" />
       <_VKiPTTools Include="$(VKiPTContractRoot)tools\HotUpdateContract.targets;$(VKiPTContractRoot)tools\WFAS.HotContract.props;$(VKiPTContractRoot)tools\install.bat;$(VKiPTContractRoot)tools\rollback.bat;$(VKiPTContractRoot)tools\uninstall.bat;$(VKiPTContractRoot)tools\make_hashes.bat" />
     </ItemGroup>
     <VKiPTWriteHotContract RepositoryRoot="$(VKiPTContractRoot)"
