@@ -21,6 +21,7 @@ if not exist "%WFAS_SOURCE%\PAYLOAD\VKiPT_Utilities.addin" echo ERROR: addin man
 if not exist "%WFAS_SOURCE%\PAYLOAD\VKiPT_Utilities\VKiPT.Utilities.Bootstrap.Update3.dll" echo ERROR: Bootstrap DLL missing
 if not exist "%WFAS_SOURCE%\PAYLOAD\VKiPT_Utilities\seed.zip" echo ERROR: seed archive missing
 if not exist "%WFAS_SOURCE%\PAYLOAD\VKiPT_Utilities\seed-release.txt" echo ERROR: seed descriptor missing
+if exist "%LOCALAPPDATA%\WFAS\Update2\WFAS_Tools\%WFAS_YEAR%" echo STOP: legacy Update2 store
 if exist "%LOCALAPPDATA%\WFAS\Update3\WFAS_Tools\%WFAS_YEAR%" echo STOP: existing Update3 store
 if exist "%LOCALAPPDATA%\WFAS\Update21\WFAS_Tools\%WFAS_YEAR%" echo STOP: legacy Update21 store
 if exist "%WFAS_DEST%\VKiPT_Utilities.addin" echo STOP: user addin manifest already exists
