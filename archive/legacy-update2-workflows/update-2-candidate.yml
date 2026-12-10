@@ -1,0 +1,34 @@
+name: WFAS Tools Update 2.1 Alpha integration
+on:
+  push:
+    branches: ['dev/update-2.1']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        revit: ['2024','2025','2026','2027']
+    name: Update2 candidate / Revit ${{ matrix.revit }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Build actual DLLs and verify EXE-free candidate pair
+        shell: pwsh
+        run: ./tools/update2/build.ps1 -RevitVersion '${{ matrix.revit }}'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: WFAS-Tools-Update2-Alpha-Candidate-Revit${{ matrix.revit }}
+          path: update2-output/Revit${{ matrix.revit }}/
+          if-no-files-found: error
+          retention-days: 30
