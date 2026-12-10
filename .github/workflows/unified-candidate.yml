@@ -49,6 +49,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Tools-Update3-CMD-FirstInstall-Revit${{ matrix.year }}
-          path: tasks-output/UPDATE3_FULL_INSTALL/Revit${{ matrix.year }}/
+          path: tasks-output/UPDATE3_CMD_INITIAL_INSTALL/Revit${{ matrix.year }}/
           if-no-files-found: error
           retention-days: 30
