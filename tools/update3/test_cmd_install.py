@@ -63,7 +63,7 @@ def main(archive,product,folder,bootstrap,year,version):
         require("EmployeeScripts=none" in build,"no employee scripts marker")
         require((package/"revit_version.txt").read_text(encoding="ascii").strip()==year,"target Revit year file")
         readme=(package/"README-RU.txt").read_text(encoding="utf-8-sig")
-        require(f"Revit{year}\\VKiPT_Utilities" in readme,"README has exact target year")
+        require(f"Revit{year}\\WFAS_Tools" in readme,"README has exact target year")
         require("__REVIT_YEAR__" not in readme,"README has no unresolved year token")
         sums={}
         for row in (package/"SHA256SUMS.txt").read_text(encoding="ascii").splitlines():
