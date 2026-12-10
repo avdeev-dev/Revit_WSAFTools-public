@@ -96,28 +96,36 @@ namespace VKiPT.Utilities.Loader
             lock (Gate)
             {
                 if (_session != null) return _session;
-                if (_initialLoadFailed || !MatchesUnified(typeof(CoreLoader).Assembly))
+                bool versioned = Update2Boundary.Active;
+                if (_initialLoadFailed || (!versioned && !MatchesUnified(typeof(CoreLoader).Assembly)))
                     throw new InvalidOperationException("Несовместимый контракт загрузчика. Требуется полная установка.");
                 var bytes = ReadWithRetry(CorePath);
-                if(Update2Boundary.Active){
-                    var expected=AppDomain.CurrentDomain.GetData("VKiPT.Update2.ExpectedCoreHash") as string;
-                    if(string.IsNullOrEmpty(expected)||!string.Equals(Hash(bytes),expected,StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException("Update 2.0: ядро изменилось после проверки пакета.");
+                if (versioned)
+                {
+                    var expected = AppDomain.CurrentDomain.GetData("VKiPT.Update2.ExpectedCoreHash") as string;
+                    if (string.IsNullOrEmpty(expected) || !string.Equals(Hash(bytes), expected, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Update 3.0: ядро изменилось после проверки пакета.");
                 }
                 Assembly initial;
                 try
                 {
-#if !REVIT2024
-                    var inspected = HotContractPeGate.InspectCore(bytes,"WFAS_Tools",LoaderYear,Contract(typeof(CoreLoader).Assembly),null,null);
-#endif
                     initial = Assembly.Load(bytes);
-                    string contract = Contract(typeof(CoreLoader).Assembly);
-                    if (initial.GetName().Name != "VKiPT.Utilities.Core" || !MatchesUnified(initial) ||
-                        string.IsNullOrEmpty(contract) || Contract(initial) != contract)
-                        throw new InvalidDataException("Несовместимый контракт установленного ядра.");
+                    if (initial.GetName().Name != "VKiPT.Utilities.Core")
+                        throw new InvalidDataException("Неверная идентичность сборки ядра.");
+                    if (versioned)
+                    {
+                        if (!VersionedCompatible(initial))
+                            throw new InvalidDataException("Набор команд ядра несовместим с загрузчиком.");
+                    }
+                    else
+                    {
+                        string contract = Contract(typeof(CoreLoader).Assembly);
+                        if (!MatchesUnified(initial) || string.IsNullOrEmpty(contract) || Contract(initial) != contract)
+                            throw new InvalidDataException("Несовместимый контракт установленного ядра.");
 #if !REVIT2024
-                    _sessionPe = inspected;
+                        _sessionPe = HotContractPeGate.InspectCore(bytes, "WFAS_Tools", LoaderYear, contract, null, null);
 #endif
+                    }
                 }
                 catch { _initialLoadFailed = true; throw; }
                 _session = _latest = initial;
@@ -177,18 +185,32 @@ namespace VKiPT.Utilities.Loader
         static bool MatchesUnified(Assembly assembly) =>
             HotContractRuntimeGate.MatchesAssembly(assembly,"WFAS_Tools",LoaderYear);
         static bool SessionCompatible() =>
-            MatchesUnified(typeof(CoreLoader).Assembly) && MatchesUnified(_session) && MatchesUnified(_latest);
+            Update2Boundary.Active
+                ? _session != null && _latest != null && _sessionBytes != null
+                : MatchesUnified(typeof(CoreLoader).Assembly) && MatchesUnified(_session) && MatchesUnified(_latest);
+
+        static bool VersionedCompatible(Assembly candidate)
+        {
+            if (candidate == null || candidate.GetName().Name != "VKiPT.Utilities.Core") return false;
+            foreach (string name in HotCommands)
+            {
+                var t = candidate.GetType(name, false);
+                if (t == null || t.IsAbstract || !typeof(IExternalCommand).IsAssignableFrom(t) || t.GetConstructor(Type.EmptyTypes) == null)
+                    return false;
+            }
+            return true;
+        }
 
         static bool Compatible(Assembly candidate)
         {
+            if (Update2Boundary.Active) return VersionedCompatible(candidate);
             if (!SessionCompatible() || !MatchesUnified(candidate) ||
-                !HotContractRuntimeGate.SameDirectReferences(_session,candidate)) return false;
+                !HotContractRuntimeGate.SameDirectReferences(_session, candidate)) return false;
             string contract = Contract(typeof(CoreLoader).Assembly);
             if (string.IsNullOrEmpty(contract) || Contract(_session) != contract || Contract(candidate) != contract) return false;
             if (candidate.GetName().Name != "VKiPT.Utilities.Core") return false;
-            string year=typeof(CoreLoader).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a=>a.Key=="RevitVersion")?.Value;
-            if(string.IsNullOrEmpty(year)||candidate.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a=>a.Key=="RevitVersion")?.Value!=year)return false;
-            // Verify that all the allowed proxies can still be constructed as Revit commands.
+            string year = typeof(CoreLoader).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "RevitVersion")?.Value;
+            if (string.IsNullOrEmpty(year) || candidate.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "RevitVersion")?.Value != year) return false;
             foreach (string name in HotCommands)
             {
                 var t = candidate.GetType(name, false);
@@ -289,31 +311,35 @@ namespace VKiPT.Utilities.Loader
 
         // Versioned route never replaces the session's core file. Metadata
         // inspection is safe off the Revit thread; actual activation is idle-only.
-        internal static bool VersionedCanHot(byte[] bytes,string activeHash,string targetVersion,bool rollback)
+        // Update3 Bootstrap verifies package hashes, product/year and assembly identity.
+        // This gate deliberately avoids PE metadata readers and external worker processes.
+        internal static bool VersionedCanHot(byte[] bytes, string activeHash, string targetVersion, bool rollback)
         {
-            lock(Gate){
-                if(!Update2Boundary.Active||_latest==null||_sessionBytes==null||
-                    !string.Equals(_hash,activeHash,StringComparison.OrdinalIgnoreCase)||!SessionCompatible())
+            lock (Gate)
+            {
+                if (!Update2Boundary.Active || _latest == null || _sessionBytes == null ||
+                    !string.Equals(_hash, activeHash, StringComparison.OrdinalIgnoreCase))
                     return false;
-                try{
-                    string hash=Hash(bytes);
-                    if(RejectedHashes.Contains(hash)||(!CompatibleByHash.ContainsKey(hash)&&_candidateAttempts>=MaxCandidateLoads))
+                try
+                {
+                    if (bytes == null || bytes.Length <= 0 || bytes.Length > 64 * 1024 * 1024) return false;
+                    string hash = Hash(bytes);
+                    if (hash == _hash || RejectedHashes.Contains(hash) ||
+                        (!CompatibleByHash.ContainsKey(hash) && _candidateAttempts >= MaxCandidateLoads))
                         return false;
-                    var v=Version.Parse(targetVersion+".0");
-                    if(rollback?v>=_latest.GetName().Version:v<=_latest.GetName().Version)return false;
-#if REVIT2024
-                    return VersionedMetadata48.Verify(_sessionBytes,bytes,Contract(typeof(CoreLoader).Assembly),_hash,
-                        _latest.GetName().Version.ToString(),v.ToString(),rollback);
-#else
-                    var baseline=HotContractPeGate.InspectCore(_sessionBytes,"WFAS_Tools",LoaderYear,Contract(typeof(CoreLoader).Assembly),null,null);
-                    if(baseline.Version!=_latest.GetName().Version||
-                        !string.Equals(baseline.Digest,_hash,StringComparison.OrdinalIgnoreCase))return false;
-                    var candidate=HotContractPeGate.InspectCore(bytes,"WFAS_Tools",LoaderYear,Contract(typeof(CoreLoader).Assembly),baseline,rollback?null:baseline.Version);
-                    return candidate.Version==v;
-#endif
-                }catch(Exception ex){_notice="Update 2.0: "+ex.Message;return false;}
+                    var version = Version.Parse(targetVersion + ".0");
+                    var current = _latest.GetName().Version;
+                    if (rollback ? version >= current : version <= current) return false;
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    _notice = "Update 3.0: " + ex.Message;
+                    return false;
+                }
             }
         }
+
         // Persist acceptance before publishing the prepared command assembly.
         // If candidate construction or persistence fails, _latest is unchanged.
         // The caller keeps its version pin even when construction fails.
