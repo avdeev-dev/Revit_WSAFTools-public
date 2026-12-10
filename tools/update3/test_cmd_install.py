@@ -10,9 +10,15 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 
 FORBIDDEN={".bat",".cmd",".ps1",".exe",".msi",".vbs",".js",".scr",".com"}
+IDENTITIES={
+ "WFAS_Tools":("VKiPT.Utilities.dll","VKiPT.Utilities.Core.dll"),
+ "PBCord":("PBCord.Loader.dll","PBCord.dll"),
+ "WFAS_Calculations":("WFAS.Calculations.Loader.dll","WFAS.Calculations.Core.dll"),
+}
 
 def require(ok,label):
     if not ok: raise AssertionError(label)
@@ -23,6 +29,7 @@ def section(lines,start,end):
     return lines[a+1:b]
 
 def run_cmd(tmp,commands,env):
+    # This file is ephemeral CI test machinery, never copied into the package.
     script=tmp/"ci-only-command-test.cmd"
     script.write_text("@echo off\r\n"+"\r\n".join(commands)+"\r\necho CMD_TEST_END\r\n",encoding="utf-8")
     result=subprocess.run(["cmd.exe","/d","/c",str(script)],env=env,capture_output=True,timeout=60)
@@ -32,6 +39,7 @@ def run_cmd(tmp,commands,env):
 
 def main(archive,product,folder,bootstrap,year,version):
     if os.name!="nt": raise RuntimeError("CMD install test requires Windows")
+    loader,core=IDENTITIES[product]
     with tempfile.TemporaryDirectory(prefix="WFAS CMD Install Test ") as raw:
         tmp=Path(raw);package=tmp/"package";package.mkdir()
         with zipfile.ZipFile(archive) as z:
@@ -53,19 +61,31 @@ def main(archive,product,folder,bootstrap,year,version):
         require(f"Product={product}" in build and f"Version={version}" in build,"product/version identity")
         require(f"Revit={year}" in build and "EmployeeRollout=false" in build,"year and candidate gate")
         require("EmployeeScripts=none" in build,"no employee scripts marker")
+        require((package/"revit_version.txt").read_text(encoding="ascii").strip()==year,"target Revit year file")
         sums={}
         for row in (package/"SHA256SUMS.txt").read_text(encoding="ascii").splitlines():
             digest,rel=row.split("|",1);rel=rel.replace("\\","/")
+            require(len(digest)==64 and all(c in "0123456789abcdefABCDEF" for c in digest),"SHA format "+rel)
             require(rel not in sums,"unique SHA row "+rel);sums[rel]=digest.lower()
         actual={p.relative_to(package).as_posix():p for p in package.rglob("*") if p.is_file() and p.name!="SHA256SUMS.txt"}
         require(set(actual)==set(sums),"complete SHA inventory")
         for rel,path in actual.items(): require(hashlib.sha256(path.read_bytes()).hexdigest()==sums[rel],"SHA256 "+rel)
-        with zipfile.ZipFile(package/"PAYLOAD"/folder/"seed.zip") as seed:
+        manifest=ET.fromstring((package/"PAYLOAD"/(folder+".addin")).read_bytes())
+        assembly=next((x.text for x in manifest.iter() if x.tag.lower()=="assembly"),"")
+        require((assembly or "").replace("/","\\")==folder+"\\"+bootstrap,"addin points to staged Bootstrap")
+        seed_path=package/"PAYLOAD"/folder/"seed.zip"
+        with zipfile.ZipFile(seed_path) as seed:
             require(seed.testzip() is None,"seed ZIP CRC")
             inner=seed.namelist()
-            require(len(inner)==len(set(inner)),"unique seed entries")
-            require(all(PurePosixPath(x).suffix.lower() in {".dll",".addin",".txt"} for x in inner),"seed contains only DLL/data/manifest")
-            require(not any(PurePosixPath(x).suffix.lower() in FORBIDDEN for x in inner),"seed has no scripts/executables")
+            expected={f"bootstrap/{bootstrap}",f"version/{loader}",f"version/{core}",folder+".addin","SHA256SUMS.txt"}
+            require(set(inner)==expected and len(inner)==len(expected),"seed exact allowlist")
+            inner_sums={}
+            for row in seed.read("SHA256SUMS.txt").decode("ascii").splitlines():
+                digest,rel=row.split("|",1)
+                require(rel not in inner_sums,"unique inner SHA row "+rel)
+                inner_sums[rel]=digest.lower()
+            require(set(inner_sums)==expected-{"SHA256SUMS.txt"},"complete inner SHA inventory")
+            for rel,digest in inner_sums.items(): require(hashlib.sha256(seed.read(rel)).hexdigest()==digest,"inner SHA256 "+rel)
         guide=(package/"CMD-INSTALL-RU.txt").read_text(encoding="utf-8-sig")
         lines=guide.splitlines()
         base=section(lines,"REM BEGIN CMD","REM BEGIN PREFLIGHT")
@@ -82,7 +102,7 @@ def main(archive,product,folder,bootstrap,year,version):
         shared=programdata/"Autodesk"/"Revit"/"Addins"/year;shared.mkdir(parents=True)
         sibling=dest/"OtherPlugin.addin";sibling.write_text("other product",encoding="ascii")
         env=dict(os.environ,APPDATA=str(appdata),LOCALAPPDATA=str(local),PROGRAMDATA=str(programdata),TEMP=str(temp))
-                server_literal=r"\\SERVER\WFAS\InitialInstall"
+        server_literal=r"\\SERVER\WFAS\InitialInstall"
         replacement=str(share)
         commands=[x.replace(server_literal,replacement) for x in base+preflight]
         legacy=local/"WFAS"/"Update21"/product/year;legacy.mkdir(parents=True)
@@ -90,21 +110,30 @@ def main(archive,product,folder,bootstrap,year,version):
         require("STOP: legacy Update21 store" in output,"legacy store blocks before copy")
         require(not (dest/(folder+".addin")).exists(),"legacy conflict causes no activation")
         shutil.rmtree(legacy)
+        current=local/"WFAS"/"Update3"/product/year;current.mkdir(parents=True)
+        output=run_cmd(tmp,commands,env)
+        require("STOP: existing Update3 store" in output,"existing Update3 store blocks")
+        shutil.rmtree(current)
         global_manifest=shared/(folder+".addin");global_manifest.write_text("global install",encoding="ascii")
         output=run_cmd(tmp,commands,env)
         require("STOP: global addin manifest exists" in output,"global install blocks")
         require(global_manifest.read_text(encoding="ascii")=="global install","global file untouched")
         global_manifest.unlink()
+        if product=="WFAS_Tools":
+            command_strip=shared/"WFAS.CommandStrip.dll";command_strip.write_bytes(b"prototype")
+            output=run_cmd(tmp,commands,env)
+            require("STOP: global Command Strip DLL exists" in output,"Command Strip prototype blocks Tools install")
+            command_strip.unlink()
         all_commands=[x.replace(server_literal,replacement) for x in base+preflight+install+activate]
         output=run_cmd(tmp,all_commands,env)
         require("1 file(s) copied" in output.lower(),"CMD copied payload")
         install_dir=dest/folder;addin=dest/(folder+".addin")
         require(addin.read_bytes()==(product_root/"PAYLOAD"/(folder+".addin")).read_bytes(),"manifest exact")
-        expected={bootstrap,"seed.zip","seed-release.txt"}
-        require({x.name for x in install_dir.iterdir()}==expected,"only allowlisted bootstrap payload")
-        for name in expected: require((install_dir/name).read_bytes()==(product_root/"PAYLOAD"/folder/name).read_bytes(),"payload exact "+name)
+        expected_files={bootstrap,"seed.zip","seed-release.txt"}
+        require({x.name for x in install_dir.iterdir()}==expected_files,"only allowlisted bootstrap payload")
+        for name in expected_files: require((install_dir/name).read_bytes()==(product_root/"PAYLOAD"/folder/name).read_bytes(),"payload exact "+name)
         require(sibling.read_text(encoding="ascii")=="other product","other add-in untouched")
-        require(not (dest/".WFAS_Update3_CMD_"+product+"_"+year).exists(),"no stale stage folder")
+        require(not any(p.name.startswith(".WFAS_Update3_CMD_") for p in dest.iterdir()),"no stale staging folder")
         output=run_cmd(tmp,commands,env)
         require("STOP: user addin manifest already exists" in output,"repeat install blocked")
         require(addin.exists(),"repeat install did not remove manifest")
