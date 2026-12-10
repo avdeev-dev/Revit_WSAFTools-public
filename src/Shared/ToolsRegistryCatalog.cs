@@ -5,7 +5,7 @@ using WFAS.ToolsRegistry;
 
 namespace VKiPT.Utilities.Shared
 {
-    /// <summary>WFAS_Tools catalog adapter. Product-owned entries map existing ribbon features to lifecycle statuses.</summary>
+    /// <summary>WFAS_Tools catalog adapter; IDs remain product-local and stable.</summary>
     internal static class ToolsRegistryCatalog
     {
         private static readonly HashSet<string> Experimental = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -21,29 +21,27 @@ namespace VKiPT.Utilities.Shared
             "ClearHeight", "ClearMarks", "LowHeight", "AbCeiling"
         };
 
-        internal static ToolsRegistry Create(IEnumerable<string> registeredTargets)
+        internal static ToolRegistry Create(IEnumerable<string> registeredTargets)
         {
             var ids = new HashSet<string>(FeatureKeys.Labels.Keys, StringComparer.OrdinalIgnoreCase);
             foreach (var id in FeatureKeys.Service) ids.Add(FeatureKeys.Normalize(id));
+            foreach (var id in Experimental) ids.Add(id);
+            foreach (var id in Retired) ids.Add(id);
             if (registeredTargets != null)
                 foreach (var id in registeredTargets)
                     if (!string.IsNullOrWhiteSpace(id)) ids.Add(FeatureKeys.Normalize(id));
 
-            var descriptors = ids.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).Select(id =>
-            {
-                string displayName;
-                if (!FeatureKeys.Labels.TryGetValue(id, out displayName)) displayName = id;
-                return new ToolDescriptor(id, displayName, ResolveStatus(id));
-            });
-            return new ToolsRegistry(descriptors);
+            var definitions = ids.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+                .Select(id => new ToolDefinition(id, ResolveKind(id)));
+            return new ToolRegistry(definitions);
         }
 
-        private static ToolStatus ResolveStatus(string id)
+        private static ToolKind ResolveKind(string id)
         {
-            if (Retired.Contains(id)) return ToolStatus.Retired;
-            if (FeatureKeys.Service.Contains(id)) return ToolStatus.Service;
-            if (Experimental.Contains(id)) return ToolStatus.Experimental;
-            return ToolStatus.Stable;
+            if (Retired.Contains(id)) return ToolKind.Retired;
+            if (FeatureKeys.Service.Contains(id)) return ToolKind.Service;
+            if (Experimental.Contains(id)) return ToolKind.Experimental;
+            return ToolKind.Stable;
         }
     }
 }

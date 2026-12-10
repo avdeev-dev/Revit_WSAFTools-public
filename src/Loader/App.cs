@@ -489,24 +489,30 @@ namespace VKiPT.Utilities.Loader
         static bool _stopExperimental;
         static readonly HashSet<string> TestPanels = new HashSet<string>(StringComparer.Ordinal)
         { "Связанные файлы", "Сети — тест", "Расстановка отверстий", "Оформление", "Рыба для схем" };
-        static WFAS.ToolsRegistry.ToolsRegistry _toolsRegistry;
+        static ToolRegistry _toolsRegistry;
 
         static void InitializeToolsRegistry()
         {
             _toolsRegistry = ToolsRegistryCatalog.Create(ButtonTargets.Values);
         }
 
-        internal static bool IsTestFeature(string target) =>
-            _toolsRegistry != null && _toolsRegistry.GetStatus(FeatureKeys.Normalize(target)) == ToolStatus.Experimental;
+        internal static bool IsTestFeature(string target)
+        {
+            ToolKind kind;
+            return _toolsRegistry != null && _toolsRegistry.TryGetKind(FeatureKeys.Normalize(target), out kind) && kind == ToolKind.Experimental;
+        }
 
-        internal static bool IsRetiredFeature(string target) =>
-            _toolsRegistry != null && _toolsRegistry.GetStatus(FeatureKeys.Normalize(target)) == ToolStatus.Retired;
+        internal static bool IsRetiredFeature(string target)
+        {
+            ToolKind kind;
+            return _toolsRegistry != null && (!_toolsRegistry.TryGetKind(FeatureKeys.Normalize(target), out kind) || kind == ToolKind.Retired);
+        }
 
         internal static bool ModeAllows(string id)
         {
             if (_toolsRegistry == null) return true;
             if (!ButtonTargets.TryGetValue(id, out var target)) return false;
-            return _toolsRegistry.IsAvailable(FeatureKeys.Normalize(target), TestMode);
+            return _toolsRegistry.IsVisible(FeatureKeys.Normalize(target), TestMode ? ToolMode.Test : ToolMode.Work);
         }
 
         static void StopExperimentalOnIdle(object sender, Autodesk.Revit.UI.Events.IdlingEventArgs e)
@@ -594,7 +600,7 @@ namespace VKiPT.Utilities.Loader
             ButtonTargets[id] = FeatureKeys.Normalize(target);
         }
 
-        internal static bool CanUse(string target) => _toolsRegistry == null || _toolsRegistry.IsAvailable(FeatureKeys.Normalize(target), TestMode);
+        internal static bool CanUse(string target) => _toolsRegistry == null || _toolsRegistry.CanExecute(FeatureKeys.Normalize(target), TestMode ? ToolMode.Test : ToolMode.Work, ExperimentalReady);
         internal static bool ButtonAllowed(string id) => id!=null&&!id.StartsWith("VKiPT_Highlight",StringComparison.OrdinalIgnoreCase)&&id!="VKiPT_RibbonMode"&&id!="VKiPT_Check"&&id!="VKiPT_Clear"&&id!="VKiPT_CheckSplit"&&id!="VKiPT_LowHeight"&&id!="VKiPT_AboveCeiling"&&(!Update2Boundary.Active||(id!="VKiPT_About"&&id!="VKiPT_Rollback"));
 
         // ------------------------------------------------------------ значки под тему Revit (светлая / тёмная)
