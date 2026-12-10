@@ -1,28 +1,32 @@
-WFAS_Tools 4.7.9 — Update 3 first-install integration pilot
-Revit 2024–2027 | engineering validation package, NOT an employee release
+WFAS_Tools 4.7.10 — WFAS Update 3 CMD first-install candidate
+Revit 2024–2027
 
-PURPOSE
-This package validates the channel-free Update 3 first-install and update path. It is not approved for general employee rollout and must be tested only on a clean Windows profile / test workstation.
+Назначение
+Первоначальная установка WFAS_Tools через штатную командную строку Windows. В комплекте нет запускаемого установочного сценария, отдельного EXE, PowerShell, Git или .NET SDK.
 
-INSTALL
-1. Close every Revit process.
-2. Extract the complete ZIP to a normal local folder. Do not run INSTALL.bat from inside an archive viewer.
-3. Run INSTALL.bat by double-clicking. No administrator rights, PowerShell, Git, .NET SDK or separately distributed EXE are required.
-4. The BAT verifies the listed SHA256 values and refuses to overwrite an existing WFAS install, legacy Update2 store, global install or Command Strip prototype.
-5. Start the matching Revit year. Bootstrap verifies the seed descriptor/archive and its own exact DLL hash, then places the verified Loader/Core version in %LOCALAPPDATA%\WFAS\Update3\WFAS_Tools\YEAR.
-6. Open «Обновить» to use the Update 3 window. It supports a single latest GitHub release or an administrator-published network folder, verifies the descriptor/archive, stages a compatible update, and offers rollback to the previous accepted version.
-7. Hot activation is attempted only through the existing Loader metadata gate at a safe Revit idle point after the update window is closed. Incompatible Loader/dependency changes are deferred to the next Revit start.
+Размещение на сервере
+Распакуйте содержимое этого комплекта целиком в:
+  \\SERVER\WFAS\InitialInstall\Revit2024\WFAS_Tools\
+Для других лет используйте Revit2025, Revit2026 или Revit2027. Не объединяйте PAYLOAD разных продуктов.
 
-INSTALLED FILES
-- %APPDATA%\Autodesk\Revit\Addins\YEAR\VKiPT_Utilities.addin
-- %APPDATA%\Autodesk\Revit\Addins\YEAR\VKiPT_Utilities\VKiPT.Utilities.Bootstrap.Update3.dll
-- Temporary seed.zip and seed-release.txt are removed by Bootstrap only after successful activation and exact descriptor match.
-- Loader/Core versions and Update 3 settings are stored under %LOCALAPPDATA%\WFAS\Update3\WFAS_Tools\YEAR.
+Установка сотрудником
+1. Закройте все процессы Revit.
+2. Откройте CMD без повышения прав.
+3. Откройте CMD-INSTALL-RU.txt и укажите фактический сетевой корень и год Revit.
+4. Вводите команды по одной строке; после каждой команды проверяйте результат. При STOP, ERROR или ошибке копирования остановитесь.
+5. Инструкция проверяет наличие существующего WFAS_Tools, его Update3/Update21 store, глобальной установки и известного Command Strip prototype. Она ничего не удаляет и не перезаписывает.
+6. Файлы сначала копируются в staging внутри пользовательского Addins. VKiPT_Utilities.addin перемещается последним.
+7. Запустите Revit нужного года. Bootstrap проверит seed descriptor/archive и создаст локальное хранилище Update3.
 
-LIMITATIONS
-- This is a first-install integration pilot, not an update/repair tool for an existing installation.
-- It does not publish to GitHub or a network share; administrators publish separately.
-- The package SHA256 list provides integrity checking, not independent publisher authentication.
-- CI builds all four target frameworks and verifies the package with the same C# verifier source as Bootstrap. CI does not start Revit.
-- Live Revit startup, ribbon behavior, update/download, hot activation, next-start update, rollback, shutdown and clean-profile acceptance are still required.
-- The primary employee .addin manifest remains unchanged. Do not distribute this pilot to employees.
+Состав
+- PAYLOAD/VKiPT_Utilities.addin
+- PAYLOAD/VKiPT_Utilities/VKiPT.Utilities.Bootstrap.Update3.dll
+- PAYLOAD/VKiPT_Utilities/seed.zip
+- PAYLOAD/VKiPT_Utilities/seed-release.txt
+- SHA256SUMS.txt, BUILD_INFO.txt и инструкции.
+
+Контроль целостности
+SHA256SUMS.txt содержит хэши каждого файла комплекта, кроме самого файла контрольных сумм. Если корпоративная политика разрешает certutil.exe (штатный компонент Windows), используйте команды из CMD-INSTALL-RU.txt и сравните результаты с SHA256SUMS.txt. Если запуск certutil запрещён, не обходите это ограничение: проверку выполняет администратор на доверенном сервере.
+
+Статус
+Это Update 3 first-install candidate. EmployeeRollout=false сохраняется до завершения корпоративной и межверсионной приёмки. CI и хэши не заменяют практическую проверку Revit. Первая практическая проверка Revit 2024 пользователем пройдена для WFAS_Tools 4.7.10; Revit 2025–2027 требуют отдельной проверки.
