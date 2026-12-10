@@ -5,10 +5,10 @@ set "ROOT=%~dp0"
 set "RV="
 if exist "%ROOT%revit_version.txt" set /p RV=<"%ROOT%revit_version.txt"
 if not "%RV%"=="2024" if not "%RV%"=="2025" if not "%RV%"=="2026" if not "%RV%"=="2027" goto invalid
-set "SRC=%ROOT%VKiPT_Utilities"
+set "SRC=%ROOT%WFAS_Tools"
 set "DEST=%APPDATA%\Autodesk\Revit\Addins\%RV%"
-set "PD=%DEST%\VKiPT_Utilities"
-set "STATE=%APPDATA%\VKiPT_Utilities"
+set "PD=%DEST%\WFAS_Tools"
+set "STATE=%APPDATA%\WFAS_Tools"
 set "BACK=%STATE%\backups\Revit%RV%"
 set "LOCK=%BACK%\install.lock"
 set "SNAP=%BACK%\snapshot_%RANDOM%_%RANDOM%"
@@ -19,18 +19,18 @@ if exist "%SRC%\MetadataWorker" goto invalid
 if exist "%PD%\MetadataWorker" goto invalid
 if not exist "%ROOT%SHA256SUMS.txt" goto invalid
 pushd "%ROOT%" || goto invalid
-for %%F in ("VKiPT_Utilities\VKiPT.Utilities.Core.dll" "VKiPT_Utilities\VKiPT.Utilities.dll" "VKiPT_Utilities.addin" "VKiPT_Utilities_B.addin" "INSTALL.bat" "UNINSTALL.bat" "ROLLBACK.bat" "revit_version.txt") do (
+for %%F in ("WFAS_Tools\VKiPT.Utilities.Core.dll" "WFAS_Tools\VKiPT.Utilities.dll" "WFAS_Tools.addin" "WFAS_Tools_B.addin" "INSTALL.bat" "UNINSTALL.bat" "ROLLBACK.bat" "revit_version.txt") do (
     call :verify "%%~F"
     if errorlevel 1 goto bad_hash
 )
-if exist "VKiPT_Utilities\VKiPT.Utilities.Core.pdb" (
-    call :verify "VKiPT_Utilities\VKiPT.Utilities.Core.pdb"
+if exist "WFAS_Tools\VKiPT.Utilities.Core.pdb" (
+    call :verify "WFAS_Tools\VKiPT.Utilities.Core.pdb"
     if errorlevel 1 goto bad_hash
 )
 rem Public packages must not contain retired credentials/access configurations.
-if exist "VKiPT_Utilities\github.ini" goto bad_hash
-if exist "VKiPT_Utilities\permissions.json" goto bad_hash
-findstr /i /l /c:"|VKiPT_Utilities\github.ini" /c:"|VKiPT_Utilities\permissions.json" /c:"|VKiPT_Utilities/github.ini" /c:"|VKiPT_Utilities/permissions.json" "SHA256SUMS.txt" >nul
+if exist "WFAS_Tools\github.ini" goto bad_hash
+if exist "WFAS_Tools\permissions.json" goto bad_hash
+findstr /i /l /c:"|WFAS_Tools\github.ini" /c:"|WFAS_Tools\permissions.json" /c:"|WFAS_Tools/github.ini" /c:"|WFAS_Tools/permissions.json" "SHA256SUMS.txt" >nul
 if not errorlevel 1 goto bad_hash
 if errorlevel 2 goto bad_hash
 popd
@@ -56,10 +56,10 @@ if exist "%PD%\" (
     robocopy "%PD%" "%SNAP%\plugin" /E /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP >nul
     if errorlevel 8 goto fail_locked
 )
-if exist "%DEST%\VKiPT_Utilities.addin" (
-    copy /y "%DEST%\VKiPT_Utilities.addin" "%SNAP%\VKiPT_Utilities.addin" >nul || goto fail_locked
+if exist "%DEST%\WFAS_Tools.addin" (
+    copy /y "%DEST%\WFAS_Tools.addin" "%SNAP%\WFAS_Tools.addin" >nul || goto fail_locked
 )
-if not exist "%SNAP%\plugin\" if not exist "%SNAP%\VKiPT_Utilities.addin" >"%SNAP%\first_install.txt" echo 1
+if not exist "%SNAP%\plugin\" if not exist "%SNAP%\WFAS_Tools.addin" >"%SNAP%\first_install.txt" echo 1
 >"%SNAP%\complete.txt" echo %RV%
 copy /y "%ROOT%ROLLBACK.bat" "%BACK%\ROLLBACK.bat" >nul || goto fail_locked
 copy /y "%ROOT%revit_version.txt" "%BACK%\revit_version.txt" >nul || goto fail_locked
@@ -79,7 +79,7 @@ if exist "%SRC%\VKiPT.Utilities.Core.pdb" (
 )
 rem Existing local legacy configs are deliberately left untouched.
 copy /y "%ROOT%revit_version.txt" "%PD%\" >nul || goto fail_restore
-copy /y "%ROOT%VKiPT_Utilities.addin" "%DEST%\VKiPT_Utilities.addin" >nul || goto fail_restore
+copy /y "%ROOT%WFAS_Tools.addin" "%DEST%\WFAS_Tools.addin" >nul || goto fail_restore
 rem Leave the old alternate loader untouched; the active manifest now points to the main loader.
 if exist "%SNAP%\first_install.txt" goto no_previous
 >"%BACK%\previous.txt.new" echo "%SNAP%"
