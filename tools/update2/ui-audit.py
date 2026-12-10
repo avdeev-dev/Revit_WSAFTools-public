@@ -19,6 +19,17 @@ if "RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM" not in insulation_source:
 for category in ("OST_PipeCurves", "OST_PipeFitting", "OST_PipeAccessory"):
     if category not in insulation_source:
         raise SystemExit("Auto-insulation system list is missing model category: " + category)
+
+# The installation directory was renamed; CLR assembly/namespace identities stay pinned.
+for manifest in ("WFAS_Tools.addin", "WFAS_Tools_B.addin", "tools/update3/WFAS_Tools.addin"):
+    source = (root / manifest).read_text(encoding="utf-8-sig")
+    if "WFAS_Tools\\\\" not in source or "VKiPT_Utilities" in source:
+        raise SystemExit("Revit manifest does not use the WFAS_Tools install folder: " + manifest)
+for script in ("tools/ci-build.ps1", "tools/update3/build-first-install.ps1",
+               "tools/update3/build-bootstrap.ps1", "tools/update3/Verify/Program.cs"):
+    source = (root / script).read_text(encoding="utf-8-sig")
+    if re.search(r"VKiPT_Utilities[\\/]|VKiPT_Utilities\\.addin", source):
+        raise SystemExit("Legacy install-folder path remains in " + script)
 rows = []
 panes = []
 counts = {"WPF FluentDialog": 0, "WPF custom window": 0, "WinForms with FluentTheme": 0, "WinForms pending redesign": 0}
