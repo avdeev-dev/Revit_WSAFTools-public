@@ -23,12 +23,12 @@ The owner has cancelled Alpha/Stable branches and update channels. Use one main 
 
 ## ToolsRegistry pilot — 2026-12-10
 
-WFAS_Core candidate source contract 1.0.0 is pinned at Core commit bc71d2d8e41731f4186138c464310ed0471ea38b. WFAS_Tools now vendors that source into its independent Loader assembly and builds a product-owned catalog from FeatureKeys and registered ribbon commands.
+WFAS_Core public candidate source contract ToolRegistry.cs is pinned at Core commit a005a36d02d9182dd7ec948b287088785da3b0ed. WFAS_Tools vendors that exact source into its independent Loader assembly and builds a product-owned catalog from FeatureKeys and registered ribbon commands.
 
 - Stable and Service tools are available by default.
 - Experimental tools are available only in the existing explicit Test mode.
 - Retired and unknown IDs are unavailable.
-- The registry does not replace permissions.
+- The registry does not replace permissions. Its shared API uses ToolKind and ToolMode.
 - The initial product mapping preserves the former TestFeatures set as Experimental, moves already migrated height/ceiling commands to Retired, and classifies existing service actions as Service.
 
 This is an implementation candidate only. Revit 2024–2027 CI must pass after this commit, then runtime ribbon/QAT behavior must be accepted in Revit. Calculations and PBCord adapters are not yet integrated.
