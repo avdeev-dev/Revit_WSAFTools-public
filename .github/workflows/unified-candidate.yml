@@ -43,12 +43,12 @@ jobs:
           dotnet-version: |
             8.0.x
             10.0.x
-      - name: Build channel-free Update3 first-install package (pilot only)
+      - name: Build script-free CMD Update3 first-install package (acceptance candidate)
         shell: pwsh
         run: ./tools/update3/build-first-install.ps1 -RevitVersion '${{ matrix.year }}'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Tools-Update3-FirstInstall-Revit${{ matrix.year }}
+          name: Tools-Update3-CMD-FirstInstall-Revit${{ matrix.year }}
           path: tasks-output/UPDATE3_FULL_INSTALL/Revit${{ matrix.year }}/
           if-no-files-found: error
           retention-days: 30
