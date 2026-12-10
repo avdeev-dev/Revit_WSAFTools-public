@@ -15,14 +15,14 @@ Revit 2024–2027
 3. Откройте CMD-INSTALL-RU.txt и укажите фактический сетевой корень. Год Revit уже задан в комплекте — проверьте его по revit_version.txt и BUILD_INFO.txt.
 4. Вводите команды по одной строке; после каждой команды проверяйте результат. При STOP, ERROR или ошибке копирования остановитесь.
 5. Инструкция проверяет наличие существующего WFAS_Tools, его Update2/Update21/Update3 store, глобальной установки и известного Command Strip prototype. Она ничего не удаляет и не перезаписывает.
-6. Файлы сначала копируются в staging внутри пользовательского Addins. VKiPT_Utilities.addin перемещается последним.
+6. Файлы сначала копируются в staging внутри пользовательского Addins. WFAS_Tools.addin перемещается последним.
 7. Запустите Revit нужного года. Bootstrap проверит seed descriptor/archive и создаст локальное хранилище Update3.
 
 Состав
-- PAYLOAD/VKiPT_Utilities.addin
-- PAYLOAD/VKiPT_Utilities/VKiPT.Utilities.Bootstrap.Update3.dll
-- PAYLOAD/VKiPT_Utilities/seed.zip
-- PAYLOAD/VKiPT_Utilities/seed-release.txt
+- PAYLOAD/WFAS_Tools.addin
+- PAYLOAD/WFAS_Tools/VKiPT.Utilities.Bootstrap.Update3.dll
+- PAYLOAD/WFAS_Tools/seed.zip
+- PAYLOAD/WFAS_Tools/seed-release.txt
 - SHA256SUMS.txt, BUILD_INFO.txt и инструкции.
 
 Контроль целостности
