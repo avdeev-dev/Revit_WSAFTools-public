@@ -12,7 +12,7 @@ import unittest
 
 EXE = "WFAS.MetadataWorker.exe"
 REQUIRED = {EXE, EXE + ".config"}
-PRODUCTS = {"WFAS_Tools": "VKiPT_Utilities", "PBCord": "PBCord"}
+PRODUCTS = {"WFAS_Tools": "WFAS_Tools", "PBCord": "PBCord"}
 MAX_FILES = 32
 MAX_FILE = 64 * 1024 * 1024
 MAX_TOTAL = 128 * 1024 * 1024
@@ -230,8 +230,8 @@ class Fixtures(unittest.TestCase):
         return stage(self.source, self.pins, self.output, product, year)
 
     def test_exact_tools(self):
-        self.assertEqual(self.run_stage(), self.output / "VKiPT_Utilities" / "MetadataWorker")
-        self.assertEqual(scan(self.output / "VKiPT_Utilities" / "MetadataWorker"),
+        self.assertEqual(self.run_stage(), self.output / "WFAS_Tools" / "MetadataWorker")
+        self.assertEqual(scan(self.output / "WFAS_Tools" / "MetadataWorker"),
                          approved_pins(self.pins))
 
     def test_exact_pbcord(self):
