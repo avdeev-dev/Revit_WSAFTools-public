@@ -48,7 +48,7 @@ namespace WFAS.HotUpdate
                 (product!=PublicProduct.Tools&&product!=PublicProduct.PBCord))
                 throw new InvalidDataException("Public hot route identity mismatch.");
             bool tools=product==PublicProduct.Tools;
-            string id=tools?"WFAS_Tools":"PBCord",folder=tools?"VKiPT_Utilities":"PBCord";
+            string id=tools?"WFAS_Tools":"PBCord",folder=tools?"WFAS_Tools":"PBCord";
             string loader=tools?"VKiPT.Utilities.dll":"PBCord.Loader.dll",core=tools?"VKiPT.Utilities.Core.dll":"PBCord.dll";
             string dir=Path.GetDirectoryName(Path.GetFullPath(loaderLocation)),root=Path.GetDirectoryName(dir);
             if(Path.GetFileName(dir)!=folder||Path.GetFileName(loaderLocation)!=loader)
@@ -61,7 +61,7 @@ namespace WFAS.HotUpdate
                 throw new InvalidDataException("Unexpected installed dependency.");
             var required=new HashSet<string>(new[]{folder+"/"+loader,folder+"/"+core,folder+".addin"},StringComparer.Ordinal);
             string pdb=folder+"/VKiPT.Utilities.Core.pdb";
-            if(tools)required.UnionWith(new[]{"VKiPT_Utilities_B.addin","INSTALL.bat","UNINSTALL.bat","ROLLBACK.bat","revit_version.txt"});
+            if(tools)required.UnionWith(new[]{"WFAS_Tools_B.addin","INSTALL.bat","UNINSTALL.bat","ROLLBACK.bat","revit_version.txt"});
             using(var stream=package.OpenRead())
             using(var zip=new ZipArchive(stream,ZipArchiveMode.Read))
             {
@@ -114,7 +114,7 @@ namespace WFAS.HotUpdate
                     if(name==folder+".addin"&&!Same(data,Path.Combine(root,folder+".addin")))throw new InvalidDataException("Add-in changed.");
                     if(tools&&name=="revit_version.txt"&&Encoding.ASCII.GetString(data).Trim()!=year)throw new InvalidDataException("Year marker mismatch.");
                 }
-                if(tools&&File.Exists(Path.Combine(root,"VKiPT_Utilities_B.addin")))
+                if(tools&&File.Exists(Path.Combine(root,"WFAS_Tools_B.addin")))
                     throw new InvalidDataException("Alternative add-in requires full review.");
                 if(candidate==null)throw new InvalidDataException("Core missing.");
                 return candidate;
