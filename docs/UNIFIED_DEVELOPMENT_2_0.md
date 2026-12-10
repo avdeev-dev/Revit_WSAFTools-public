@@ -1,11 +1,11 @@
 # Unified development 2.0 — product source baseline
 
-Integration candidate only. Historical source baseline: 008ccd0f60bf87462ac16208b1da05877d03448d (4.7.8); current candidate version is 4.7.10. Current branch: dev/unified-development-2.0, HEAD 66f8bef112bbb5c6687a78c4abf964b2166d3bdf. Core source pin is 0d89fa9b6e1b19473e7bea6800287feb15ca1864. The multiribbon, visibility/worksets, AutoGap, pipe spacing and elevation inheritance implementation remain product-owned. WIP engineering behavior requires live Revit acceptance. Owner decision 2026-12-07/08 supersedes all previous Alpha/Stable references: one main branch, no update channels, one release stream. ToolsRegistry statuses are Stable, Experimental, Service and Retired; Stable is only a tool status.
+Integration candidate only. Historical source baseline: 008ccd0f60bf87462ac16208b1da05877d03448d (4.7.8); current candidate version is 4.7.10. Current branch: dev/unified-development-2.0, Core source pin for Update 2.1 and Update 3.0 snapshots is public WFAS_Core commit d3bb31870f36d90076599ba5640df67ca7033c76. The multiribbon, visibility/worksets, AutoGap, pipe spacing and elevation inheritance implementation remain product-owned. WIP engineering behavior requires live Revit acceptance. Owner decision 2026-12-07/08 supersedes all previous Alpha/Stable references: one main branch, no update channels, one release stream. ToolsRegistry statuses are Stable, Experimental, Service and Retired; Stable is only a tool status.
 
 
 ## Update3 Bootstrap pilot source integration
 
-Added a separate `VKiPT.Utilities.Bootstrap.Update3` project, not the legacy BootstrapApp. Its Revit `IExternalApplication` entry seeds the channel-free Update3 store from a verified initial descriptor/archive, checks exact Loader/Core assembly identities, activates only the selected version, acknowledges only after Loader startup returns success, and holds the store pin until Loader shutdown completes. Partial startup failures do not trigger same-process fallback or release the pin. The Core WFAS.Update3 source snapshot is pinned by `WFAS_CORE_SOURCE.txt` to Core candidate 0d89fa9b6e1b19473e7bea6800287feb15ca1864; this isolates the legacy Update2 Bootstrap types. A separate pilot .addin manifest and CI build step compile the Bootstrap for Revit 2024–2027. This pilot does not replace the root employee manifest, package a seed, provide the new update UI, or authorize employee use. The old Update2 build job remains temporarily for comparison and is not the new distribution path.
+Added a separate `VKiPT.Utilities.Bootstrap.Update3` project, not the legacy BootstrapApp. Its Revit `IExternalApplication` entry seeds the channel-free Update3 store from a verified initial descriptor/archive, checks exact Loader/Core assembly identities, activates only the selected version, acknowledges only after Loader startup returns success, and holds the store pin until Loader shutdown completes. Partial startup failures do not trigger same-process fallback or release the pin. The Core WFAS.Update3 source snapshot is pinned by `WFAS_CORE_SOURCE.txt` to public Core commit d3bb31870f36d90076599ba5640df67ca7033c76; this isolates the legacy Update2 Bootstrap types. A separate pilot .addin manifest and CI build step compile the Bootstrap for Revit 2024–2027. This pilot does not replace the root employee manifest, package a seed, provide the new update UI, or authorize employee use. The old Update2 build job remains temporarily for comparison and is not the new distribution path.
 
 
 ## Update3 first-install package pilot
@@ -23,7 +23,7 @@ The owner has cancelled Alpha/Stable branches and update channels. Use one main 
 
 ## ToolsRegistry pilot — 2026-12-10
 
-WFAS_Core public candidate source contract ToolRegistry.cs is pinned at Core commit a005a36d02d9182dd7ec948b287088785da3b0ed. WFAS_Tools vendors that exact source into its independent Loader assembly and builds a product-owned catalog from FeatureKeys and registered ribbon commands.
+WFAS_Core public candidate source contract ToolRegistry.cs is pinned at Core commit d3bb31870f36d90076599ba5640df67ca7033c76. WFAS_Tools vendors that exact source into its independent Loader assembly and builds a product-owned catalog from FeatureKeys and registered ribbon commands.
 
 - Stable and Service tools are available by default.
 - Experimental tools are available only in the existing explicit Test mode.
@@ -32,3 +32,8 @@ WFAS_Core public candidate source contract ToolRegistry.cs is pinned at Core com
 - The initial product mapping preserves the former TestFeatures set as Experimental, moves already migrated height/ceiling commands to Retired, and classifies existing service actions as Service.
 
 This is an implementation candidate only. Revit 2024–2027 CI must pass after this commit, then runtime ribbon/QAT behavior must be accepted in Revit. Calculations and PBCord adapters are not yet integrated.
+
+
+## Simple hot update — 2026-12-10
+
+The Update3 versioned path no longer calls MetadataWorker, Metadata48 or PEReader compatibility gates. Bootstrap verifies package SHA256 and built-in AssemblyName/Version identity; the Loader validates required command types after loading. The old Update2 metadata/signature path is legacy and is not used by the clean Update3 first-install route.
