@@ -35,19 +35,19 @@ New-Item -ItemType Directory -Force "$stage/bootstrap","$stage/version" | Out-Nu
 Copy-Item $bootstrap "$stage/bootstrap/VKiPT.Utilities.Bootstrap.Update3.dll"
 Copy-Item $loader "$stage/version/VKiPT.Utilities.dll"
 Copy-Item $core "$stage/version/VKiPT.Utilities.Core.dll"
-Copy-Item 'tools/update3/VKiPT_Utilities.addin' "$stage/VKiPT_Utilities.addin"
+Copy-Item 'tools/update3/WFAS_Tools.addin' "$stage/WFAS_Tools.addin"
 python tools/update3/test_pack.py
 if($LASTEXITCODE -ne 0){throw 'Update3 packer regression failed'}
 $seedOut=Join-Path $env:RUNNER_TEMP ("WFAS_Update3_Seed_"+[guid]::NewGuid().ToString('N'))
 python tools/update3/pack.py --stage $stage --out $seedOut --year ([int]$RevitVersion) --version $version --commit $commit --contract 1
 if($LASTEXITCODE -ne 0){throw 'Update3 seed producer failed'}
 $payload=Join-Path $out 'PAYLOAD'
-$plugin=Join-Path $payload 'VKiPT_Utilities'
+$plugin=Join-Path $payload 'WFAS_Tools'
 New-Item -ItemType Directory -Force $plugin | Out-Null
 Copy-Item $bootstrap $plugin
 Copy-Item (Join-Path $seedOut 'seed.zip') (Join-Path $plugin 'seed.zip')
 Copy-Item (Join-Path $seedOut 'seed-release.txt') (Join-Path $plugin 'seed-release.txt')
-Copy-Item 'tools/update3/VKiPT_Utilities.addin' (Join-Path $payload 'VKiPT_Utilities.addin')
+Copy-Item 'tools/update3/WFAS_Tools.addin' (Join-Path $payload 'WFAS_Tools.addin')
 $cmdGuide=(Get-Content 'tools/update3/CMD-INSTALL-RU.txt' -Raw).Replace('__REVIT_YEAR__',$RevitVersion)
 if($cmdGuide.Contains('__REVIT_YEAR__')){throw 'CMD guide Revit year token was not replaced'}
 Set-Content (Join-Path $out 'CMD-INSTALL-RU.txt') $cmdGuide -Encoding utf8
@@ -76,7 +76,7 @@ $zipTemp=Join-Path $outRoot "WFAS_Tools_${version}_Update3_CMD_InitialInstall_Re
 Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zipTemp -Force
 python tools/update3/verify_outer.py $zipTemp
 if($LASTEXITCODE -ne 0){throw 'Outer first-install package verification failed'}
-python tools/update3/test_cmd_install.py $zipTemp 'WFAS_Tools' 'VKiPT_Utilities' 'VKiPT.Utilities.Bootstrap.Update3.dll' $RevitVersion $version
+python tools/update3/test_cmd_install.py $zipTemp 'WFAS_Tools' 'WFAS_Tools' 'VKiPT.Utilities.Bootstrap.Update3.dll' $RevitVersion $version
 if($LASTEXITCODE -ne 0){throw 'Windows CMD first-install acceptance failed'}
 $zip=Join-Path $out (Split-Path $zipTemp -Leaf)
 Copy-Item $zipTemp $zip
