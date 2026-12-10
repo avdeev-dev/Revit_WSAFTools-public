@@ -11,31 +11,31 @@ if not "%RV%"=="2024" goto invalid
 if not defined APPDATA goto invalid
 if not defined LOCALAPPDATA goto invalid
 set "PAYLOAD=%ROOT%MIGRATION_ALPHA_OPT_IN"
-set "SOURCE_PLUGIN=%PAYLOAD%\VKiPT_Utilities"
+set "SOURCE_PLUGIN=%PAYLOAD%\WFAS_Tools"
 set "DEST=%APPDATA%\Autodesk\Revit\Addins\%RV%"
 set "GLOBAL=%PROGRAMDATA%\Autodesk\Revit\Addins\%RV%"
 set "STORE=%LOCALAPPDATA%\WFAS\Update21\WFAS_Tools\%RV%"
 set "LOCK=%DEST%\.WFAS_Tools_2024_install.lock"
 set "STAGE="
-if not exist "%PAYLOAD%\VKiPT_Utilities.addin" goto invalid
+if not exist "%PAYLOAD%\WFAS_Tools.addin" goto invalid
 if not exist "%SOURCE_PLUGIN%\VKiPT.Utilities.Bootstrap.dll" goto invalid
 if not exist "%SOURCE_PLUGIN%\seed.zip" goto invalid
 if not exist "%SOURCE_PLUGIN%\seed-release.txt" goto invalid
 if not exist "%SOURCE_PLUGIN%\seed-alpha.opt-in" goto invalid
 if not exist "%ROOT%SHA256SUMS.txt" goto invalid
 pushd "%ROOT%" || goto invalid
-for %%F in ("INSTALL.bat" "README-RU.txt" "BUILD_INFO.txt" "revit_version.txt" "MIGRATION_ALPHA_OPT_IN\VKiPT_Utilities.addin" "MIGRATION_ALPHA_OPT_IN\VKiPT_Utilities\VKiPT.Utilities.Bootstrap.dll" "MIGRATION_ALPHA_OPT_IN\VKiPT_Utilities\seed.zip" "MIGRATION_ALPHA_OPT_IN\VKiPT_Utilities\seed-release.txt" "MIGRATION_ALPHA_OPT_IN\VKiPT_Utilities\seed-alpha.opt-in") do call :verify "%%~F" || goto bad_hash
+for %%F in ("INSTALL.bat" "README-RU.txt" "BUILD_INFO.txt" "revit_version.txt" "MIGRATION_ALPHA_OPT_IN\WFAS_Tools.addin" "MIGRATION_ALPHA_OPT_IN\WFAS_Tools\VKiPT.Utilities.Bootstrap.dll" "MIGRATION_ALPHA_OPT_IN\WFAS_Tools\seed.zip" "MIGRATION_ALPHA_OPT_IN\WFAS_Tools\seed-release.txt" "MIGRATION_ALPHA_OPT_IN\WFAS_Tools\seed-alpha.opt-in") do call :verify "%%~F" || goto bad_hash
 popd
 call :check_revit
 if errorlevel 2 goto process_error
 if errorlevel 1 goto revit_open
 if exist "%STORE%" goto conflict
-if exist "%DEST%\VKiPT_Utilities.addin" goto conflict
-if exist "%DEST%\VKiPT_Utilities_B.addin" goto conflict
-if exist "%DEST%\VKiPT_Utilities\" goto conflict
-if exist "%GLOBAL%\VKiPT_Utilities.addin" goto conflict
-if exist "%GLOBAL%\VKiPT_Utilities_B.addin" goto conflict
-if exist "%GLOBAL%\VKiPT_Utilities\" goto conflict
+if exist "%DEST%\WFAS_Tools.addin" goto conflict
+if exist "%DEST%\WFAS_Tools_B.addin" goto conflict
+if exist "%DEST%\WFAS_Tools\" goto conflict
+if exist "%GLOBAL%\WFAS_Tools.addin" goto conflict
+if exist "%GLOBAL%\WFAS_Tools_B.addin" goto conflict
+if exist "%GLOBAL%\WFAS_Tools\" goto conflict
 if exist "%DEST%\WFAS.CommandStrip.addin" goto conflict
 if exist "%DEST%\WFAS.CommandStrip.dll" goto conflict
 if exist "%GLOBAL%\WFAS.CommandStrip.addin" goto conflict
@@ -47,19 +47,19 @@ if errorlevel 1 goto busy
 set "STAGE=%DEST%\.WFAS_Tools_Install_%RANDOM%_%RANDOM%"
 mkdir "%STAGE%" 2>nul
 if errorlevel 1 goto fail_locked
-robocopy "%SOURCE_PLUGIN%" "%STAGE%\VKiPT_Utilities" /E /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP >nul
+robocopy "%SOURCE_PLUGIN%" "%STAGE%\WFAS_Tools" /E /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 goto fail_locked
-copy /y "%PAYLOAD%\VKiPT_Utilities.addin" "%STAGE%\VKiPT_Utilities.addin" >nul
+copy /y "%PAYLOAD%\WFAS_Tools.addin" "%STAGE%\WFAS_Tools.addin" >nul
 if errorlevel 1 goto fail_locked
 call :check_revit
 if errorlevel 2 goto fail_locked
 if errorlevel 1 goto fail_locked
-if exist "%DEST%\VKiPT_Utilities.addin" goto fail_locked
-if exist "%DEST%\VKiPT_Utilities\" goto fail_locked
-move "%STAGE%\VKiPT_Utilities" "%DEST%\VKiPT_Utilities" >nul
+if exist "%DEST%\WFAS_Tools.addin" goto fail_locked
+if exist "%DEST%\WFAS_Tools\" goto fail_locked
+move "%STAGE%\WFAS_Tools" "%DEST%\WFAS_Tools" >nul
 if errorlevel 1 goto fail_locked
 set "MOVED_PLUGIN=1"
-move "%STAGE%\VKiPT_Utilities.addin" "%DEST%\VKiPT_Utilities.addin" >nul
+move "%STAGE%\WFAS_Tools.addin" "%DEST%\WFAS_Tools.addin" >nul
 if errorlevel 1 goto fail_locked
 rmdir /s /q "%STAGE%" 2>nul
 rmdir "%LOCK%" 2>nul
@@ -113,7 +113,7 @@ goto finish
 echo Уже выполняется установка WFAS_Tools. Повторите позже.
 goto finish
 :fail_locked
-if "%MOVED_PLUGIN%"=="1" if exist "%DEST%\VKiPT_Utilities\" rmdir /s /q "%DEST%\VKiPT_Utilities"
+if "%MOVED_PLUGIN%"=="1" if exist "%DEST%\WFAS_Tools\" rmdir /s /q "%DEST%\WFAS_Tools"
 if defined STAGE if exist "%STAGE%\" rmdir /s /q "%STAGE%"
 if exist "%LOCK%\" rmdir "%LOCK%" 2>nul
 :install_failed
