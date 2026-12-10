@@ -15,7 +15,7 @@ if ($loaderVersion -notmatch '^\d+\.\d+\.\d+$' -or [version]$loaderVersion -lt [
 $root = (Get-Location).Path
 $out = Join-Path $root "ci-output\Revit$RevitVersion"
 $stage = Join-Path $out ('package-' + [Guid]::NewGuid().ToString('N'))
-$plugin = Join-Path $stage 'VKiPT_Utilities'
+$plugin = Join-Path $stage 'WFAS_Tools'
 New-Item -ItemType Directory -Force $plugin | Out-Null
 $report = Join-Path $out 'BUILD_REPORT.txt'
 "Version=$version; Revit=$RevitVersion; Commit=$env:GITHUB_SHA" | Set-Content $report
@@ -40,7 +40,7 @@ $loaderPath = Join-Path $root "src\Loader\bin\Release\$RevitVersion\VKiPT.Utilit
 $loaderHash = (Get-FileHash $loaderPath -Algorithm SHA256).Hash
 & dotnet build 'src/Loader/VKiPT.Utilities.csproj' -c Release "-p:RevitVersion=$RevitVersion" '-p:DeployToRevit=false' '-p:PluginVersion=99.99.99' --no-incremental 2>&1 | Tee-Object -FilePath $report -Append
 if ($LASTEXITCODE -ne 0 -or (Get-FileHash $loaderPath -Algorithm SHA256).Hash -ne $loaderHash) { throw "Pinned loader changed in core-version-only rebuild" }
-Copy-Item 'VKiPT_Utilities.addin','VKiPT_Utilities_B.addin' $stage
+Copy-Item 'WFAS_Tools.addin','WFAS_Tools_B.addin' $stage
 Copy-Item 'tools/install.bat' (Join-Path $stage 'INSTALL.bat')
 Copy-Item 'tools/uninstall.bat' (Join-Path $stage 'UNINSTALL.bat')
 Copy-Item 'tools/rollback.bat' (Join-Path $stage 'ROLLBACK.bat')
@@ -66,7 +66,7 @@ $rows = Get-ChildItem $stage -File -Recurse | Sort-Object FullName | ForEach-Obj
     "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash)|$rel"
 }
 $rows | Set-Content (Join-Path $stage 'SHA256SUMS.txt') -Encoding ascii
-$zip = Join-Path $out ('VKiPT_Utilities_v{0}_Revit{1}.zip' -f $version,$RevitVersion)
+$zip = Join-Path $out ('WFAS_Tools_v{0}_Revit{1}.zip' -f $version,$RevitVersion)
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
 Remove-Item -LiteralPath $stage -Recurse -Force
 "$((Get-FileHash $zip -Algorithm SHA256).Hash)  $(Split-Path $zip -Leaf)" | Set-Content (Join-Path $out 'SHA256.txt') -Encoding ascii
