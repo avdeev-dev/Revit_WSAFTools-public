@@ -14,9 +14,9 @@ def main(path):
             if name.endswith("/"):
                 if z.getinfo(name).file_size!=0:raise ValueError("Nonempty directory entry")
                 continue
-            if p.suffix.lower() in {".exe",".msi",".ps1",".vbs",".js",".scr",".com"}:raise ValueError("Unexpected executable/script: "+name)
+            if p.suffix.lower() in {".bat",".cmd",".exe",".msi",".ps1",".vbs",".js",".scr",".com"}:raise ValueError("Unexpected executable/script: "+name)
             files[name]=z.read(name)
-        required={"INSTALL.bat","README-RU.txt","BUILD_INFO.txt","revit_version.txt","SHA256SUMS.txt",
+        required={"CMD-INSTALL-RU.txt","README-RU.txt","BUILD_INFO.txt","revit_version.txt","SHA256SUMS.txt",
                   "PAYLOAD/VKiPT_Utilities.addin","PAYLOAD/VKiPT_Utilities/VKiPT.Utilities.Bootstrap.Update3.dll",
                   "PAYLOAD/VKiPT_Utilities/seed.zip","PAYLOAD/VKiPT_Utilities/seed-release.txt"}
         if not required.issubset(files):raise ValueError("Missing installer payload")
@@ -29,7 +29,8 @@ def main(path):
         descriptor=files["PAYLOAD/VKiPT_Utilities/seed-release.txt"]
         if b"WFAS-UPDATE-3-RELEASE-1" not in descriptor or b"Alpha" in descriptor or b"Stable" in descriptor:
             raise ValueError("Not a channel-free Update3 descriptor")
-        if b"EmployeeRollout=false" not in files["BUILD_INFO.txt"]:raise ValueError("Pilot safety marker missing")
+        if b"EmployeeRollout=false" not in files["BUILD_INFO.txt"] or b"EmployeeScripts=none" not in files["BUILD_INFO.txt"]:raise ValueError("Candidate/script-free safety markers missing")
+        if b"CMD first-install candidate" not in files["CMD-INSTALL-RU.txt"]:raise ValueError("CMD guide missing identity")
     print("PASS Update3 outer first-install package: "+path)
 if __name__=="__main__":
     if len(sys.argv)!=2:raise SystemExit("verify_outer.py installer.zip")
