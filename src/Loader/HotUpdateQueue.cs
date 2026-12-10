@@ -31,7 +31,7 @@ namespace VKiPT.Utilities.Loader
         internal static string Root(string year)
         {
             if(!HotUpdateRequest.IsYear(year))throw new ArgumentException("Неподдерживаемая версия Revit.");
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VKiPT_Utilities","HotUpdate",year);
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WFAS_Tools","HotUpdate",year);
         }
         static void Ordinary(string path)
         {
@@ -149,7 +149,7 @@ namespace VKiPT.Utilities.Loader
         {
             if(Update2Boundary.Active)throw new InvalidOperationException("Legacy queue disabled in Update 2.0.");
             string root=Root(year);
-            var match=Regex.Match(Path.GetFileName(file),@"\AVKiPT_Utilities_v(\d{1,6}\.\d{1,6}\.\d{1,6})_Revit(2024|2025|2026|2027)\.zip\z",RegexOptions.IgnoreCase);
+            var match=Regex.Match(Path.GetFileName(file),@"\AWFAS_Tools_v(\d{1,6}\.\d{1,6}\.\d{1,6})_Revit(2024|2025|2026|2027)\.zip\z",RegexOptions.IgnoreCase);
             if(!match.Success||match.Groups[2].Value!=year)throw new InvalidDataException("Выберите ZIP-пакет WFAS_Tools для текущей версии Revit.");
             Directory.CreateDirectory(root);
             Ordinary(Path.GetDirectoryName(root));Ordinary(root);
