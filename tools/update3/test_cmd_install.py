@@ -106,6 +106,13 @@ def main(archive,product,folder,bootstrap,year,version):
             require(any(target in line for line in hash_lines),"SHA256 command path "+target)
         require(not any(chr(36)+"{m." in line for line in hash_lines),"no unresolved guide template placeholders")
         require(not any("&" in line for line in base+preflight+install+activate),"one command per line; no command chaining")
+        require(not any(chr(36)+"{m." in line for line in lines),"no unresolved guide template placeholders")
+        commands_all=base+preflight+install+activate
+        require(not any(line.strip().lower().startswith(("del ","erase ","rd /s","rmdir /s")) for line in commands_all),"no recursive or file deletion commands")
+        require(not any(line.strip().lower().startswith(("copy /y","move /y")) for line in commands_all),"no forced overwrite switches")
+        folder_move=next(i for i,line in enumerate(activate) if line.strip().lower().startswith("move ") and line.lower().endswith("\\"+folder.lower()+"\""))
+        manifest_move=next(i for i,line in enumerate(activate) if line.strip().lower().startswith("move ") and line.lower().endswith("\\"+folder.lower()+".addin\""))
+        require(folder_move<manifest_move,"addin manifest activates after Bootstrap folder")
         share=tmp/"server share";product_root=share/f"Revit{year}"/product
         shutil.copytree(package,product_root)
         appdata=tmp/"Roaming";local=tmp/"Local";programdata=tmp/"ProgramData";temp=tmp/"Temp"
