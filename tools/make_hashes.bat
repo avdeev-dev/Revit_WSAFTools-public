@@ -2,14 +2,14 @@
 setlocal EnableExtensions DisableDelayedExpansion
 pushd "%~1" || exit /b 1
 if exist SHA256SUMS.txt del /q SHA256SUMS.txt
-if exist "VKiPT_Utilities\github.ini" goto fail
-if exist "VKiPT_Utilities\permissions.json" goto fail
-for %%F in ("VKiPT_Utilities\VKiPT.Utilities.Core.dll" "VKiPT_Utilities\VKiPT.Utilities.dll" "VKiPT_Utilities.addin" "VKiPT_Utilities_B.addin" "INSTALL.bat" "UNINSTALL.bat" "ROLLBACK.bat" "revit_version.txt") do (
+if exist "WFAS_Tools\github.ini" goto fail
+if exist "WFAS_Tools\permissions.json" goto fail
+for %%F in ("WFAS_Tools\VKiPT.Utilities.Core.dll" "WFAS_Tools\VKiPT.Utilities.dll" "WFAS_Tools.addin" "WFAS_Tools_B.addin" "INSTALL.bat" "UNINSTALL.bat" "ROLLBACK.bat" "revit_version.txt") do (
     call :hash "%%~F"
     if errorlevel 1 goto fail
 )
-if exist "VKiPT_Utilities\VKiPT.Utilities.Core.pdb" (
-    call :hash "VKiPT_Utilities\VKiPT.Utilities.Core.pdb"
+if exist "WFAS_Tools\VKiPT.Utilities.Core.pdb" (
+    call :hash "WFAS_Tools\VKiPT.Utilities.Core.pdb"
     if errorlevel 1 goto fail
 )
 popd
