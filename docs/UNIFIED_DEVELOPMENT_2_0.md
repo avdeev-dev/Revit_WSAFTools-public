@@ -20,3 +20,15 @@ Update3 first-install pipeline hardening: the BAT now tracks ownership of its st
 ## Decision update — 2026-12-10
 
 The owner has cancelled Alpha/Stable branches and update channels. Use one main branch and one release stream. Older references in this file to Alpha/Stable packaging are historical and superseded. The candidate contains a CMD text installation guide and a first-install package producer; this does not prove live Revit startup or employee acceptance. Do not merge to main or publish before practical acceptance.
+
+## ToolsRegistry pilot — 2026-12-10
+
+WFAS_Core candidate source contract 1.0.0 is pinned at Core commit bc71d2d8e41731f4186138c464310ed0471ea38b. WFAS_Tools now vendors that source into its independent Loader assembly and builds a product-owned catalog from FeatureKeys and registered ribbon commands.
+
+- Stable and Service tools are available by default.
+- Experimental tools are available only in the existing explicit Test mode.
+- Retired and unknown IDs are unavailable.
+- The registry does not replace permissions.
+- The initial product mapping preserves the former TestFeatures set as Experimental, moves already migrated height/ceiling commands to Retired, and classifies existing service actions as Service.
+
+This is an implementation candidate only. Revit 2024–2027 CI must pass after this commit, then runtime ribbon/QAT behavior must be accepted in Revit. Calculations and PBCord adapters are not yet integrated.
