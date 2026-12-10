@@ -11,7 +11,7 @@ from update2_package import produce
 BOOTSTRAP = "bootstrap/VKiPT.Utilities.Bootstrap.dll"
 LOADER = "version/VKiPT.Utilities.dll"
 CORE = "version/VKiPT.Utilities.Core.dll"
-ADDIN = "VKiPT_Utilities.addin"
+ADDIN = "WFAS_Tools.addin"
 REQUIRED = (BOOTSTRAP, LOADER, CORE, ADDIN)
 
 
