@@ -11,10 +11,10 @@ if /i "%~1"=="internal" (
 )
 if not defined RV if exist "%~dp0revit_version.txt" set /p RV=<"%~dp0revit_version.txt"
 if not "%RV%"=="2024" if not "%RV%"=="2025" if not "%RV%"=="2026" if not "%RV%"=="2027" goto fail
-set "STATE=%APPDATA%\VKiPT_Utilities"
+set "STATE=%APPDATA%\WFAS_Tools"
 set "BACK=%STATE%\backups\Revit%RV%"
 set "DEST=%APPDATA%\Autodesk\Revit\Addins\%RV%"
-set "PD=%DEST%\VKiPT_Utilities"
+set "PD=%DEST%\WFAS_Tools"
 set "LOCK=%BACK%\install.lock"
 if not defined SNAP if exist "%BACK%\previous.txt" set /p SNAP=<"%BACK%\previous.txt"
 if not defined SNAP goto fail
@@ -63,10 +63,10 @@ if exist "%SNAP%\plugin\" (
     rem First installation: only remove files created by our installer.
     for %%F in (VKiPT.Utilities.Core.dll VKiPT.Utilities.dll VKiPT.Utilities.Core.pdb revit_version.txt ROLLBACK.bat) do if exist "%PD%\%%F" del /q "%PD%\%%F"
 )
-if exist "%SNAP%\VKiPT_Utilities.addin" (
-    copy /y "%SNAP%\VKiPT_Utilities.addin" "%DEST%\VKiPT_Utilities.addin" >nul || goto fail
-) else if exist "%DEST%\VKiPT_Utilities.addin" (
-    del /q "%DEST%\VKiPT_Utilities.addin" || goto fail
+if exist "%SNAP%\WFAS_Tools.addin" (
+    copy /y "%SNAP%\WFAS_Tools.addin" "%DEST%\WFAS_Tools.addin" >nul || goto fail
+) else if exist "%DEST%\WFAS_Tools.addin" (
+    del /q "%DEST%\WFAS_Tools.addin" || goto fail
 )
 >>"%STATE%\update.log" echo %DATE% %TIME% ^| Revit %RV% ^| Rollback completed
 exit /b 0
