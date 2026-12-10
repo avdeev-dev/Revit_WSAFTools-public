@@ -31,6 +31,9 @@ def main(path):
             raise ValueError("Not a channel-free Update3 descriptor")
         if b"EmployeeRollout=false" not in files["BUILD_INFO.txt"] or b"EmployeeScripts=none" not in files["BUILD_INFO.txt"]:raise ValueError("Candidate/script-free safety markers missing")
         if b"CMD first-install candidate" not in files["CMD-INSTALL-RU.txt"]:raise ValueError("CMD guide missing identity")
+        if set(files)!=required:raise ValueError("Unexpected file outside exact first-install allowlist")
+        if any(name.lower().endswith(".zip") and name!="PAYLOAD/VKiPT_Utilities/seed.zip" for name in files):raise ValueError("Unexpected nested archive")
+        if b"Product=WFAS_Tools" not in files["BUILD_INFO.txt"]:raise ValueError("Wrong product identity")
     print("PASS Update3 outer first-install package: "+path)
 if __name__=="__main__":
     if len(sys.argv)!=2:raise SystemExit("verify_outer.py installer.zip")
