@@ -4,8 +4,8 @@ set "RV=2024"
 if exist "%~dp0revit_version.txt" set /p RV=<"%~dp0revit_version.txt"
 set "DEST=%APPDATA%\Autodesk\Revit\Addins\%RV%"
 taskkill /f /im VKiPT.Tasks.exe >nul 2>nul
-del /q "%DEST%\VKiPT_Utilities.addin" 2>nul
-rmdir /s /q "%DEST%\VKiPT_Utilities" 2>nul
-if exist "%DEST%\VKiPT_Utilities" echo Часть файлов занята Revit - они удалятся, если запустить UNINSTALL.bat после закрытия Revit.
-echo Плагин "ВКиПТ Утилиты" удален из Revit %RV%. Версия v1 ClearHeightChecker, если установлена, не затронута.
+del /q "%DEST%\WFAS_Tools.addin" 2>nul
+rmdir /s /q "%DEST%\WFAS_Tools" 2>nul
+if exist "%DEST%\WFAS_Tools" echo тАФ┬а├б├в├м ├д┬а┬й┬л┬о┬в ┬з┬а┬н├п├в┬а Revit - ┬о┬н┬и ├г┬д┬а┬л├п├в├б├п, ┬е├б┬л┬и ┬з┬а┬п├г├б├в┬и├в├м UNINSTALL.bat ┬п┬о├б┬л┬е ┬з┬а┬к├а├л├в┬и├п Revit.
+echo ┬П┬л┬а┬г┬и┬н "тАЪ┼а┬и┬ПтАЩ тАЬ├в┬и┬л┬и├в├л" ├г┬д┬а┬л┬е┬н ┬и┬з Revit %RV%. тАЪ┬е├а├б┬и├п v1 ClearHeightChecker, ┬е├б┬л┬и ├г├б├в┬а┬н┬о┬в┬л┬е┬н┬а, ┬н┬е ┬з┬а├в├а┬о┬н├г├в┬а.
 pause
