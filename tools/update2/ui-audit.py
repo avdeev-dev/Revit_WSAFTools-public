@@ -3,6 +3,22 @@ from pathlib import Path
 import re
 
 root = Path(__file__).resolve().parents[2]
+
+# Regression guards for the approved work-tab placement and model-backed system list.
+app_source = (root / "src/Loader/App.cs").read_text(encoding="utf-8-sig")
+insulation_source = (root / "src/Core/Insulation/AutoInsulationForm.cs").read_text(encoding="utf-8-sig")
+if 'const string TabName = "ВКиПТ Утилиты";' not in app_source:
+    raise SystemExit("WFAS Tools Revit tab label changed unexpectedly")
+if 'CreateRibbonPanel(TabName, "Условные обозначения")' not in app_source:
+    raise SystemExit("System legend panel is not registered on the VKiPT tab")
+test_panels = re.search(r'TestPanels\s*=\s*new HashSet<string>[^;]*;', app_source, re.S)
+if not test_panels or '"Условные обозначения"' in test_panels.group(0):
+    raise SystemExit("System legend panel must remain visible outside Test mode")
+if "RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM" not in insulation_source:
+    raise SystemExit("Auto-insulation systems must use Revit's system abbreviation parameter")
+for category in ("OST_PipeCurves", "OST_PipeFitting", "OST_PipeAccessory"):
+    if category not in insulation_source:
+        raise SystemExit("Auto-insulation system list is missing model category: " + category)
 rows = []
 panes = []
 counts = {"WPF FluentDialog": 0, "WPF custom window": 0, "WinForms with FluentTheme": 0, "WinForms pending redesign": 0}
