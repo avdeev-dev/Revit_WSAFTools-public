@@ -6,7 +6,7 @@ $commit=$env:GITHUB_SHA
 if($version -ne '4.7.10' -or $commit -notmatch '^[0-9a-f]{40}$'){throw 'Unexpected product version or source commit'}
 $checkedOutCommit=(& git rev-parse HEAD 2>$null)
 if($LASTEXITCODE -ne 0 -or $checkedOutCommit.Trim() -cne $commit){throw 'Checked-out source commit differs from GITHUB_SHA'}
-$outRoot='tasks-output/UPDATE3_FULL_INSTALL'
+$outRoot='tasks-output/UPDATE3_CMD_INITIAL_INSTALL'
 $out=Join-Path $outRoot "Revit$RevitVersion"
 if(Test-Path $out){throw 'Fresh Update3 installer output required'}
 New-Item -ItemType Directory -Force $out | Out-Null
