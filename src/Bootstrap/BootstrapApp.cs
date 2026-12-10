@@ -23,7 +23,7 @@ namespace VKiPT.Utilities.Bootstrap
         UpdateSource source=new UpdateSource("GitHub");
         string sourcePath,loaderVersion="—",previousVersion="—";
         static readonly PackageLayout Layout=new PackageLayout("bootstrap/VKiPT.Utilities.Bootstrap.dll",
-            "version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","VKiPT_Utilities.addin");
+            "version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","WFAS_Tools.addin");
         static BootstrapSession session; // keep pin through process exit, even after failure
         static readonly List<IDisposable> hotPins=new List<IDisposable>();
         volatile ReleaseIdentity runtimeIdentity;
