@@ -94,6 +94,17 @@ def main(archive,product,folder,bootstrap,year,version):
         activate=section(lines,"REM BEGIN ACTIVATE","REM END ACTIVATE")
         require(base and preflight and install and activate,"guide command sections")
         require(('set "WFAS_YEAR='+year+'"') in base,"guide has exact target Revit year")
+        hash_lines=[line for line in lines if line.lower().startswith("certutil -hashfile ")]
+        require(len(hash_lines)==4,"four SHA256 commands")
+        expected_hash_targets=[
+            f'"%WFAS_SOURCE%\\PAYLOAD\\{folder}.addin"',
+            f'"%WFAS_SOURCE%\\PAYLOAD\\{folder}\\{bootstrap}"',
+            f'"%WFAS_SOURCE%\\PAYLOAD\\{folder}\\seed.zip"',
+            f'"%WFAS_SOURCE%\\PAYLOAD\\{folder}\\seed-release.txt"',
+        ]
+        for target in expected_hash_targets:
+            require(any(target in line for line in hash_lines),"SHA256 command path "+target)
+        require(not any(chr(36)+"{m." in line for line in hash_lines),"no unresolved guide template placeholders")
         require(not any("&" in line for line in base+preflight+install+activate),"one command per line; no command chaining")
         share=tmp/"server share";product_root=share/f"Revit{year}"/product
         shutil.copytree(package,product_root)
