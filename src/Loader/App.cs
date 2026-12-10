@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Collections.Generic;
 using VKiPT.Utilities.Shared;
+using WFAS.ToolsRegistry;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Autodesk.Revit.Attributes;
@@ -39,13 +40,13 @@ namespace VKiPT.Utilities.Loader
             var management = st.AddStackedItems(
                 new ComboBoxData("VKiPT_RibbonMode"),
                 Button("VKiPT_UpdateCheck", "Обновить", asm, typeof(UpdateCheckCommand), "update",
-                    "Проверить опубликованную версию для установленного канала и года Revit."),
+                    "Проверить единую опубликованную версию продукта для установленного года Revit."),
                 menuData);
             var mode = (ComboBox)management[0];
             var workMode = mode.AddItem(new ComboBoxMemberData("VKiPT_WorkMode", "ВКиПТ"));
             var testMode = mode.AddItem(new ComboBoxMemberData("VKiPT_TestMode", "Тест"));
             mode.Current = workMode;
-            mode.ToolTip = "ВКиПТ — рабочие инструменты. Тест — инструменты на приёмке.";
+            mode.ToolTip = "ВКиПТ — рабочие инструменты. Тест — функции со статусом Experimental.";
             var managementMenu = (PulldownButton)management[2];
             managementMenu.AddPushButton(Button("VKiPT_RibbonSettings", "Настройка ленты", asm, typeof(RibbonSettingsCommand), "ribbon", "Выбор видимых блоков и функций."));
             managementMenu.AddPushButton(Button("VKiPT_QatSettings", "Панель быстрого доступа", asm, typeof(QatSettingsCommand), "qat", "Выбор функций для панели быстрого доступа."));
@@ -317,6 +318,7 @@ namespace VKiPT.Utilities.Loader
             };
             AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.Refresh", (Action)(() => ApplyHiddenPanels(app)));
             app.Idling += StopExperimentalOnIdle;
+            InitializeToolsRegistry();
             ApplyHiddenPanels(app);
             AppDomain.CurrentDomain.SetData("VKiPT.ButtonAllowed", (Func<string, bool>)ButtonAllowed);
             RecordTips(app);
@@ -487,15 +489,26 @@ namespace VKiPT.Utilities.Loader
         static bool _stopExperimental;
         static readonly HashSet<string> TestPanels = new HashSet<string>(StringComparer.Ordinal)
         { "Связанные файлы", "Сети — тест", "Расстановка отверстий", "Оформление", "Рыба для схем" };
-        static readonly HashSet<string> TestFeatures = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        static WFAS.ToolsRegistry.ToolsRegistry _toolsRegistry;
+
+        static void InitializeToolsRegistry()
         {
-            "LinkSettings","NetworkAnalysis","RiserNumbering","AutoInsulation","MultiBuild","MultiBuildSettings",
-            "Opening","OpeningCheck","BoxCorrect","BoxCorrectSettings","DocumentationAudit","AutoTag","AutoDim",
-            "TagAlignStack","TagAlignRow","TagAlignTogether","TagAlignUpdate","TagAlignSettings",
-            "ViewsToSheet","RenameViews","Fish"
-        };
-        internal static bool IsTestFeature(string target) => TestFeatures.Contains(FeatureKeys.Normalize(target));
-        internal static bool ModeAllows(string id) => !ButtonTargets.TryGetValue(id, out var target) || !IsTestFeature(target) || TestMode;
+            _toolsRegistry = ToolsRegistryCatalog.Create(ButtonTargets.Values);
+        }
+
+        internal static bool IsTestFeature(string target) =>
+            _toolsRegistry != null && _toolsRegistry.GetStatus(FeatureKeys.Normalize(target)) == ToolStatus.Experimental;
+
+        internal static bool IsRetiredFeature(string target) =>
+            _toolsRegistry != null && _toolsRegistry.GetStatus(FeatureKeys.Normalize(target)) == ToolStatus.Retired;
+
+        internal static bool ModeAllows(string id)
+        {
+            if (_toolsRegistry == null) return true;
+            if (!ButtonTargets.TryGetValue(id, out var target)) return false;
+            return _toolsRegistry.IsAvailable(FeatureKeys.Normalize(target), TestMode);
+        }
+
         static void StopExperimentalOnIdle(object sender, Autodesk.Revit.UI.Events.IdlingEventArgs e)
         {
             if (!_stopExperimental || !(sender is UIApplication ui)) return;
@@ -581,7 +594,7 @@ namespace VKiPT.Utilities.Loader
             ButtonTargets[id] = FeatureKeys.Normalize(target);
         }
 
-        internal static bool CanUse(string target) => true;
+        internal static bool CanUse(string target) => _toolsRegistry == null || _toolsRegistry.IsAvailable(FeatureKeys.Normalize(target), TestMode);
         internal static bool ButtonAllowed(string id) => id!=null&&!id.StartsWith("VKiPT_Highlight",StringComparison.OrdinalIgnoreCase)&&id!="VKiPT_RibbonMode"&&id!="VKiPT_Check"&&id!="VKiPT_Clear"&&id!="VKiPT_CheckSplit"&&id!="VKiPT_LowHeight"&&id!="VKiPT_AboveCeiling"&&(!Update2Boundary.Active||(id!="VKiPT_About"&&id!="VKiPT_Rollback"));
 
         // ------------------------------------------------------------ значки под тему Revit (светлая / тёмная)
@@ -677,6 +690,10 @@ namespace VKiPT.Utilities.Loader
             if(TargetType=="VKiPT.Utilities.ClearHeightCommand"||TargetType=="VKiPT.Utilities.LowHeightCommand"||TargetType=="VKiPT.Utilities.AbCeilingCommand"){
                 TaskDialog.Show(App.TabName,"Проверки высот и запотолочного пространства перенесены в PBCord.");return Result.Cancelled;
             }
+            if(App.IsRetiredFeature(TargetType)){
+                TaskDialog.Show(App.TabName,"Эта функция выведена из эксплуатации и недоступна в текущей версии WFAS_Tools.");
+                return Result.Cancelled;
+            }
             if(App.IsTestFeature(TargetType)&&!App.ExperimentalReady){TaskDialog.Show(App.TabName,"Инструмент доступен только в режиме «Тест». Дождитесь завершения переключения режима.");return Result.Cancelled;}
             if(Update2Boundary.Intercept(TargetType,out var updateResult))return updateResult;
             PipeGapPreview.Invalidate();
@@ -700,7 +717,7 @@ namespace VKiPT.Utilities.Loader
                 return Result.Failed;
             }
 
-            // Stable/Alpha source contents determine which commands exist.
+            // ToolsRegistry determines lifecycle and mode availability; release channels do not determine command presence.
             try { return cmd.Execute(data, ref message, elements); }
             catch (Exception ex)
             {
