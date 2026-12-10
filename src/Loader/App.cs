@@ -379,7 +379,7 @@ namespace VKiPT.Utilities.Loader
             ["Настройки"] = "Настройки плагина: какие блоки показывать на ленте, подсказки при наведении курсора, сведения о версии, обновления и путь к папке обновлений."
         };
 
-        static string UiIni => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "ui.ini");
+        static string UiIni => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WFAS_Tools", "ui.ini");
 
         /// <summary>Подсказки при наведении курсора включены (настройка «Настройка ленты» → ui.ini; по умолчанию — да).</summary>
         internal static bool TipsEnabled()
@@ -515,7 +515,7 @@ namespace VKiPT.Utilities.Loader
         {
             try
             {
-                string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"VKiPT_Utilities",file);
+                string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"WFAS_Tools",file);
                 return new HashSet<string>(File.Exists(path)?File.ReadAllLines(path,System.Text.Encoding.UTF8):new string[0],StringComparer.Ordinal);
             }
             catch{return new HashSet<string>(StringComparer.Ordinal);}
@@ -545,7 +545,7 @@ namespace VKiPT.Utilities.Loader
             for (int i = 0; i < 10; i++) names[i] = "Настройка " + (i + 1);
             try
             {
-                string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "view_presets.ini");
+                string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WFAS_Tools", "view_presets.ini");
                 if (File.Exists(path))
                     foreach (var line in File.ReadAllLines(path, System.Text.Encoding.UTF8))
                     {
@@ -696,7 +696,7 @@ namespace VKiPT.Utilities.Loader
             {
                 TaskDialog.Show(App.TabName, "Не удалось загрузить ядро плагина:\n" + ex.Message +
                                              "\n\nПуть: " + CoreLoader.CorePath);
-                try { File.AppendAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "update.log"), DateTime.Now + " | Ошибка загрузки ядра | " + ex.Message + Environment.NewLine); } catch { }
+                try { File.AppendAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WFAS_Tools", "update.log"), DateTime.Now + " | Ошибка загрузки ядра | " + ex.Message + Environment.NewLine); } catch { }
                 return Result.Failed;
             }
 
