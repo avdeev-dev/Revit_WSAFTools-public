@@ -93,6 +93,7 @@ def main(archive,product,folder,bootstrap,year,version):
         install=section(lines,"REM BEGIN INSTALL","REM END INSTALL")
         activate=section(lines,"REM BEGIN ACTIVATE","REM END ACTIVATE")
         require(base and preflight and install and activate,"guide command sections")
+        require(('set "WFAS_YEAR='+year+'"') in base,"guide has exact target Revit year")
         require(not any("&" in line for line in base+preflight+install+activate),"one command per line; no command chaining")
         share=tmp/"server share";product_root=share/f"Revit{year}"/product
         shutil.copytree(package,product_root)
