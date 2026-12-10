@@ -2,11 +2,11 @@ WFAS_Tools 4.7.10 — Update 3 CMD first-install candidate
 
 Назначение: ручная первоначальная установка из корпоративной сетевой папки без установочных сценариев.
 Открой обычный CMD без прав администратора. Закрой все процессы Revit. Вводи команды ниже ПО ОДНОЙ СТРОКЕ. Не вставляй весь документ как одну строку.
-Замени только сетевой корень в WFAS_ROOT. Пример ниже: \\SERVER\WFAS\InitialInstall.
+Год Revit уже указан в комплекте. Замени только сетевой корень в WFAS_ROOT. Пример ниже: \\SERVER\WFAS\InitialInstall.
 Если любая проверка выводит STOP или ERROR, либо команда копирования/перемещения завершается ошибкой, НЕ продолжай. Ничего не удаляй и не перезаписывай.
 
 REM BEGIN CMD
-set "WFAS_YEAR=2024"
+set "WFAS_YEAR=__REVIT_YEAR__"
 set "WFAS_ROOT=\\SERVER\WFAS\InitialInstall"
 set "WFAS_SOURCE=%WFAS_ROOT%\Revit%WFAS_YEAR%\WFAS_Tools"
 set "WFAS_DEST=%APPDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%"
