@@ -11,7 +11,7 @@ import zipfile
 from update2_package import sha, ordinary, MAX_FILE, MAX_TOTAL, MANIFEST
 
 LAYOUTS = {
-    "WFAS_Tools": ("VKiPT.Utilities.Bootstrap", "VKiPT.Utilities", "VKiPT.Utilities.Core", "VKiPT_Utilities.addin"),
+    "WFAS_Tools": ("VKiPT.Utilities.Bootstrap", "VKiPT.Utilities", "VKiPT.Utilities.Core", "WFAS_Tools.addin"),
     "PBCord": ("PBCord.Bootstrap", "PBCord.Loader", "PBCord", "PBCord.addin"),
     "WFAS_Calculations": ("WFAS.Calculations.Bootstrap", "WFAS.Calculations.Loader", "WFAS.Calculations.Core", "WFAS_Calculations.addin"),
 }
