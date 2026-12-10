@@ -44,7 +44,7 @@ internal static class Program
             if(descriptor.Product!=args[2]||descriptor.RevitYear!=int.Parse(args[3])||descriptor.Commit!=args[4])
                 throw new InvalidDataException("Descriptor target/source mismatch");
             var layout=new PackageLayout("bootstrap/VKiPT.Utilities.Bootstrap.Update3.dll",
-                "version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","VKiPT_Utilities.addin");
+                "version/VKiPT.Utilities.dll","version/VKiPT.Utilities.Core.dll","WFAS_Tools.addin");
             var package=descriptor.Verify(File.ReadAllBytes(args[1]),layout);
             var loader=Identity(package.CopyFile(layout.LoaderPath));
             if(descriptor.RevitYear==2024)
