@@ -1,4 +1,4 @@
-WFAS_Tools 4.7.10 — WFAS Update 3 CMD first-install candidate
+WFAS_Tools 4.8.0 — WFAS Update 3 CMD first-install candidate
 Revit 2024–2027
 
 Назначение
