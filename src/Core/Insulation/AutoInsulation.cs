@@ -23,7 +23,7 @@ namespace VKiPT.Utilities
             if (!string.IsNullOrWhiteSpace(System))
             {
                 var list = System.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim());
-                if (!list.Any(x => string.Equals(x, sys ?? "", StringComparison.CurrentCultureIgnoreCase))) return false;
+                if (!list.Any(x => string.Equals(x, (sys ?? "").Trim(), StringComparison.CurrentCultureIgnoreCase))) return false;
             }
             if (!string.IsNullOrWhiteSpace(PipeType) && !string.Equals(PipeType, ptype ?? "", StringComparison.CurrentCultureIgnoreCase)) return false;
             return dmm >= DMin - 0.01 && dmm <= DMax + 0.01;
@@ -205,7 +205,7 @@ namespace VKiPT.Utilities
             return d;
         }
 
-        static string Abbrev(Element e) => e.get_Parameter(BuiltInParameter.RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM)?.AsString() ?? "";
+        static string Abbrev(Element e) => e.get_Parameter(BuiltInParameter.RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM)?.AsString()?.Trim() ?? "";
 
         static ConnectorManager Connectors(Element e) => (e as FamilyInstance)?.MEPModel?.ConnectorManager;
 

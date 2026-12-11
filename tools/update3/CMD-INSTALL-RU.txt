@@ -37,6 +37,22 @@ if exist "%WFAS_DEST%\WFAS.CommandStrip.dll" echo STOP: Command Strip DLL exists
 if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\WFAS.CommandStrip.addin" echo STOP: global Command Strip manifest exists
 if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\WFAS.CommandStrip.dll" echo STOP: global Command Strip DLL exists
 if exist "%WFAS_STAGE%" echo STOP: previous staging folder exists
+if exist "%WFAS_DEST%\VKiPT_Utility" echo STOP: legacy Tools install VKiPT_Utility
+if exist "%WFAS_DEST%\VKiPT_Utility.addin" echo STOP: legacy Tools install VKiPT_Utility.addin
+if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\VKiPT_Utility" echo STOP: legacy Tools install VKiPT_Utility
+if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\VKiPT_Utility.addin" echo STOP: legacy Tools install VKiPT_Utility.addin
+if exist "%WFAS_DEST%\VKiPT_Utilities" echo STOP: legacy Tools install VKiPT_Utilities
+if exist "%WFAS_DEST%\VKiPT_Utilities.addin" echo STOP: legacy Tools install VKiPT_Utilities.addin
+if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\VKiPT_Utilities" echo STOP: legacy Tools install VKiPT_Utilities
+if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\VKiPT_Utilities.addin" echo STOP: legacy Tools install VKiPT_Utilities.addin
+if exist "%WFAS_DEST%\VKiPT_Utility_B" echo STOP: legacy Tools install VKiPT_Utility_B
+if exist "%WFAS_DEST%\VKiPT_Utility_B.addin" echo STOP: legacy Tools install VKiPT_Utility_B.addin
+if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\VKiPT_Utility_B" echo STOP: legacy Tools install VKiPT_Utility_B
+if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\VKiPT_Utility_B.addin" echo STOP: legacy Tools install VKiPT_Utility_B.addin
+if exist "%WFAS_DEST%\VKiPT_Utilities_B" echo STOP: legacy Tools install VKiPT_Utilities_B
+if exist "%WFAS_DEST%\VKiPT_Utilities_B.addin" echo STOP: legacy Tools install VKiPT_Utilities_B.addin
+if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\VKiPT_Utilities_B" echo STOP: legacy Tools install VKiPT_Utilities_B
+if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\VKiPT_Utilities_B.addin" echo STOP: legacy Tools install VKiPT_Utilities_B.addin
 REM END PREFLIGHT
 
 Проверь, что preflight не вывел ни одной строки STOP/ERROR. Проверь год и версию:

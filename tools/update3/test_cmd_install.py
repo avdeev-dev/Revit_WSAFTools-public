@@ -150,6 +150,24 @@ def main(archive,product,folder,bootstrap,year,version):
             output=run_cmd(tmp,commands,env)
             require("STOP: global Command Strip DLL exists" in output,"Command Strip prototype blocks Tools install")
             command_strip.unlink()
+        if product=="WFAS_Tools":
+            # Old folder names are detected for migration only; never used as destinations.
+            for old_name in ("VKiPT_Utility","VKiPT_Utilities","VKiPT_Utility_B","VKiPT_Utilities_B"):
+                for install_root in (dest,shared):
+                    old_dir=install_root/old_name
+                    old_dir.mkdir()
+                    marker=old_dir/"keep.txt";marker.write_text("legacy",encoding="ascii")
+                    output=run_cmd(tmp,commands,env)
+                    require("STOP: legacy Tools install "+old_name in output,"legacy folder detected: "+str(old_dir))
+                    require(marker.read_text(encoding="ascii")=="legacy","legacy folder untouched")
+                    marker.unlink();old_dir.rmdir()
+                    old_manifest=install_root/(old_name+".addin")
+                    old_manifest.write_text("legacy manifest",encoding="ascii")
+                    output=run_cmd(tmp,commands,env)
+                    require("STOP: legacy Tools install "+old_name+".addin" in output,"legacy manifest detected: "+str(old_manifest))
+                    require(old_manifest.read_text(encoding="ascii")=="legacy manifest","legacy manifest untouched")
+                    old_manifest.unlink()
+            require(not (dest/(folder+".addin")).exists(),"legacy preflight never activates new plugin")
         all_commands=[x.replace(server_literal,replacement) for x in base+preflight+install+activate]
         output=run_cmd(tmp,all_commands,env)
         require("1 file(s) copied" in output.lower(),"CMD copied payload")
