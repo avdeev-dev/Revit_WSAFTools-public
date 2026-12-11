@@ -25,7 +25,8 @@ internal static class Program
     {
         try
         {
-            if (args.Length != 5) throw new ArgumentException("descriptor archive product year commit");
+            bool export = args.Length == 6 && args[5] == "--export-local-update";
+            if (args.Length != 5 && !export) throw new ArgumentException("descriptor archive product year commit");
             var descriptor = UnifiedReleaseDescriptor.Decode(File.ReadAllBytes(args[0]));
             if (descriptor.Product != args[2] || descriptor.RevitYear != int.Parse(args[3]) || descriptor.Commit != args[4])
                 throw new InvalidDataException("Descriptor target/source mismatch");
@@ -55,6 +56,7 @@ internal static class Program
             Console.WriteLine("PASS built-in assembly identity: Bootstrap " + bootstrap.Version + ", Loader " + loader.Version + ", Core " + core.Version);
             Console.WriteLine("PASS channel-free GitHub and Folder source settings");
             Console.WriteLine("Verified files: " + string.Join(", ", package.Paths));
+            if (export) LocalUpdateExport.Create(descriptor, File.ReadAllBytes(args[1]), layout);
             return 0;
         }
         catch (Exception ex)

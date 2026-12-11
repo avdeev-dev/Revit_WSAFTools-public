@@ -81,5 +81,7 @@ $zip=Join-Path $out (Split-Path $zipTemp -Leaf)
 Copy-Item $zipTemp $zip
 Remove-Item $zipTemp -Force
 "$((Get-FileHash $zip -Algorithm SHA256).Hash)  $(Split-Path $zip -Leaf)" | Set-Content (Join-Path $out 'FULL_INSTALL_SHA256.txt') -Encoding ascii
+dotnet run --project tools/update3/Verify/Verify.csproj -c Release -- (Join-Path $plugin 'seed-release.txt') (Join-Path $plugin 'seed.zip') 'WFAS_Tools' $RevitVersion $commit --export-local-update
+if($LASTEXITCODE -ne 0){throw 'LOCAL_UPDATE candidate export/readback failed'}
 Remove-Item -LiteralPath $stage -Recurse -Force
 Remove-Item -LiteralPath $seedOut -Recurse -Force
