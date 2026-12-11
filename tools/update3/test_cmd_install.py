@@ -105,7 +105,7 @@ def main(archive,product,folder,bootstrap,year,version):
         stage=dest/(".WFAS_Update3_CMD_"+product)
         def blocked(label):
             output=run_cmd(tmp,commands,env)
-            require("STOP:" in output or "ERROR:" in output,label+" blocked")
+            require("STOP: installation blocked" in output and "STOP: run preflight first" in output,label+" blocked by preflight:\n"+output[-6000:])
             require(not addin.exists() and not install_dir.exists(),label+" no activation")
         for store in ("Update2","Update21","Update3"):
             path=local/"WFAS"/store/product/year;path.mkdir(parents=True)
@@ -120,7 +120,7 @@ def main(archive,product,folder,bootstrap,year,version):
                     if suffix:path.write_text("keep",encoding="ascii")
                     else:path.mkdir()
                     output=run_cmd(tmp,commands,env)
-                    require("STOP:" in output,"existing "+str(path)+" blocks")
+                    require("STOP: installation blocked" in output and str(path).lower() in output.lower(),"existing "+str(path)+" blocks:\n"+output[-6000:])
                     require(path.exists(),"existing path untouched")
                     if path.is_file():
                         require(path.read_text(encoding="ascii")=="keep","existing manifest unchanged")
@@ -138,7 +138,8 @@ def main(archive,product,folder,bootstrap,year,version):
         output=run_cmd(tmp,[commands[0],commands[2]],env)
         require("STOP:" in output and not addin.exists() and not install_dir.exists(),"skipped preflight cannot install")
         output=run_cmd(tmp,commands,env)
-        require(any(line.strip()=="INSTALL_OK" for line in output.splitlines()),"three-line interactive CMD install:\n"+output[-6000:])
+        require(any(line.strip().endswith("WFAS_READY") for line in output.splitlines()),"clean preflight succeeds:\n"+output[-6000:])
+        require(any(line.strip().endswith("INSTALL_OK") for line in output.splitlines()),"three-line interactive CMD install:\n"+output[-6000:])
         require(addin.read_bytes()==(product_root/"PAYLOAD"/(folder+".addin")).read_bytes(),"manifest exact")
         expected_files={bootstrap,"seed.zip","seed-release.txt"}
         require({x.name for x in install_dir.iterdir()}==expected_files,"only allowlisted bootstrap payload")
@@ -147,7 +148,7 @@ def main(archive,product,folder,bootstrap,year,version):
         require(not stage.exists(),"no stale staging folder")
         original=addin.read_bytes()
         output=run_cmd(tmp,commands,env)
-        require("STOP:" in output and addin.read_bytes()==original,"repeat install blocked")
+        require("STOP: installation blocked" in output and addin.read_bytes()==original,"repeat install blocked")
 
 if __name__=="__main__":
     if len(sys.argv)!=7: raise SystemExit("test_cmd_install.py archive product folder bootstrap year version")
