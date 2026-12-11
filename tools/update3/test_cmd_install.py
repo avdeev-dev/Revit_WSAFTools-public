@@ -138,7 +138,7 @@ def main(archive,product,folder,bootstrap,year,version):
         output=run_cmd(tmp,[commands[0],commands[2]],env)
         require("STOP:" in output and not addin.exists() and not install_dir.exists(),"skipped preflight cannot install")
         output=run_cmd(tmp,commands,env)
-        require("INSTALL_OK" in output,"three-line interactive CMD install")
+        require(any(line.strip()=="INSTALL_OK" for line in output.splitlines()),"three-line interactive CMD install:\n"+output[-6000:])
         require(addin.read_bytes()==(product_root/"PAYLOAD"/(folder+".addin")).read_bytes(),"manifest exact")
         expected_files={bootstrap,"seed.zip","seed-release.txt"}
         require({x.name for x in install_dir.iterdir()}==expected_files,"only allowlisted bootstrap payload")

@@ -33,6 +33,13 @@ def main(path):
         if b"CMD first-install candidate" not in files["CMD-INSTALL-RU.txt"]:raise ValueError("CMD guide missing identity")
         if set(files)!=required:raise ValueError("Unexpected file outside exact first-install allowlist")
         if any(name.lower().endswith(".zip") and name!="PAYLOAD/WFAS_Tools/seed.zip" for name in files):raise ValueError("Unexpected nested archive")
+        info=dict(row.split("=",1) for row in files["BUILD_INFO.txt"].decode("ascii").splitlines() if "=" in row)
+        guide=files["CMD-INSTALL-RU.txt"].decode("utf-8-sig").splitlines()
+        if not guide or not guide[0].startswith("WFAS_Tools "+info.get("Version","")+" — Update 3 CMD first-install candidate"):
+            raise ValueError("CMD guide version does not match package")
+        start=guide.index("REM BEGIN CMD");end=guide.index("REM END CMD",start+1)
+        if end-start!=4 or any(not line.strip() or len(line)>=7000 for line in guide[start+1:end]):
+            raise ValueError("Expected exactly three interactive CMD lines")
         if b"Product=WFAS_Tools" not in files["BUILD_INFO.txt"]:raise ValueError("Wrong product identity")
     print("PASS Update3 outer first-install package: "+path)
 if __name__=="__main__":
