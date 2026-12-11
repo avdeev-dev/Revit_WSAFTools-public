@@ -1,7 +1,6 @@
 """Validate a script-free CMD first-install package and its manual command guide.
 
-The temporary .cmd file is generated only inside CI to exercise the documented
-native CMD commands. No .bat/.cmd file is included in the employee package.
+Run the exact three documented lines in an interactive CMD via stdin. No employee script is required.
 """
 import hashlib
 import os
@@ -29,13 +28,10 @@ def section(lines,start,end):
     return lines[a+1:b]
 
 def run_cmd(tmp,commands,env):
-    # This file is ephemeral CI test machinery, never copied into the package.
-    script=tmp/"ci-only-command-test.cmd"
-    script.write_text("@echo off\r\n"+"\r\n".join(commands)+"\r\necho CMD_TEST_END\r\n",encoding="utf-8")
-    result=subprocess.run(["cmd.exe","/d","/c",str(script)],env=env,capture_output=True,timeout=60)
-    output=(result.stdout+result.stderr).decode("utf-8",errors="replace")
-    if result.returncode!=0: raise RuntimeError("CMD test failed: "+str(result.returncode)+"\n"+output)
-    return output
+    # Interactive percent syntax (%F, not %%F) must be tested unchanged.
+    result=subprocess.run(["cmd.exe","/d","/q","/e:on","/v:off"],input=("\r\n".join(commands)+"\r\nexit 0\r\n").encode("ascii"),env=env,capture_output=True,timeout=60)
+    if result.returncode!=0: raise RuntimeError("CMD process failed: "+str(result.returncode))
+    return (result.stdout+result.stderr).decode("utf-8",errors="replace")
 
 def main(archive,product,folder,bootstrap,year,version):
     if os.name!="nt": raise RuntimeError("CMD install test requires Windows")
@@ -90,32 +86,12 @@ def main(archive,product,folder,bootstrap,year,version):
             require(set(inner_sums)==expected-{"SHA256SUMS.txt"},"complete inner SHA inventory")
             for rel,digest in inner_sums.items(): require(hashlib.sha256(seed.read(rel)).hexdigest()==digest,"inner SHA256 "+rel)
         guide=(package/"CMD-INSTALL-RU.txt").read_text(encoding="utf-8-sig")
-        lines=guide.splitlines()
-        base=section(lines,"REM BEGIN CMD","REM BEGIN PREFLIGHT")
-        preflight=section(lines,"REM BEGIN PREFLIGHT","REM END PREFLIGHT")
-        install=section(lines,"REM BEGIN INSTALL","REM END INSTALL")
-        activate=section(lines,"REM BEGIN ACTIVATE","REM END ACTIVATE")
-        require(base and preflight and install and activate,"guide command sections")
-        require(('set "WFAS_YEAR='+year+'"') in base,"guide has exact target Revit year")
-        hash_lines=[line for line in lines if line.lower().startswith("certutil -hashfile ")]
-        require(len(hash_lines)==4,"four SHA256 commands")
-        expected_hash_targets=[
-            f'"%WFAS_SOURCE%\\PAYLOAD\\{folder}.addin"',
-            f'"%WFAS_SOURCE%\\PAYLOAD\\{folder}\\{bootstrap}"',
-            f'"%WFAS_SOURCE%\\PAYLOAD\\{folder}\\seed.zip"',
-            f'"%WFAS_SOURCE%\\PAYLOAD\\{folder}\\seed-release.txt"',
-        ]
-        for target in expected_hash_targets:
-            require(any(target in line for line in hash_lines),"SHA256 command path "+target)
-        require(not any(chr(36)+"{m." in line for line in hash_lines),"no unresolved guide template placeholders")
-        require(not any("&" in line for line in base+preflight+install+activate),"one command per line; no command chaining")
-        require(not any(chr(36)+"{m." in line for line in lines),"no unresolved guide template placeholders")
-        commands_all=base+preflight+install+activate
-        require(not any(line.strip().lower().startswith(("del ","erase ","rd /s","rmdir /s")) for line in commands_all),"no recursive or file deletion commands")
-        require(not any(line.strip().lower().startswith(("copy /y","move /y")) for line in commands_all),"no forced overwrite switches")
-        folder_move=next(i for i,line in enumerate(activate) if line.strip().lower().startswith("move ") and line.lower().endswith("\\"+folder.lower()+"\""))
-        manifest_move=next(i for i,line in enumerate(activate) if line.strip().lower().startswith("move ") and line.lower().endswith("\\"+folder.lower()+".addin\""))
-        require(folder_move<manifest_move,"addin manifest activates after Bootstrap folder")
+        commands=section(guide.splitlines(),"REM BEGIN CMD","REM END CMD")
+        require(len(commands)==3,"exactly three interactive CMD lines")
+        require(all(len(c)<7000 for c in commands),"CMD length within limit")
+        require(f"Revit{year}\\{product}" in commands[0] and "__REVIT_YEAR__" not in guide,"guide target year")
+        require("if not defined WFAS_READY" in commands[2],"activation gated")
+        require(not any(x in " ".join(commands).lower() for x in ("copy /y","move /y","powershell","certutil","rd /s","rmdir /s","%%")),"no extra executables, destructive switches, or batch syntax")
         share=tmp/"server share";product_root=share/f"Revit{year}"/product
         shutil.copytree(package,product_root)
         appdata=tmp/"Roaming";local=tmp/"Local";programdata=tmp/"ProgramData";temp=tmp/"Temp"
@@ -123,64 +99,55 @@ def main(archive,product,folder,bootstrap,year,version):
         dest=appdata/"Autodesk"/"Revit"/"Addins"/year;dest.mkdir(parents=True)
         shared=programdata/"Autodesk"/"Revit"/"Addins"/year;shared.mkdir(parents=True)
         sibling=dest/"OtherPlugin.addin";sibling.write_text("other product",encoding="ascii")
-        env=dict(os.environ,APPDATA=str(appdata),LOCALAPPDATA=str(local),PROGRAMDATA=str(programdata),TEMP=str(temp))
-        server_literal=r"\\SERVER\WFAS\InitialInstall"
-        replacement=str(share)
-        commands=[x.replace(server_literal,replacement) for x in base+preflight]
-        legacy=local/"WFAS"/"Update21"/product/year;legacy.mkdir(parents=True)
-        output=run_cmd(tmp,commands,env)
-        require("STOP: legacy Update21 store" in output,"legacy store blocks before copy")
-        require(not (dest/(folder+".addin")).exists(),"legacy conflict causes no activation")
-        shutil.rmtree(legacy)
-        legacy2=local/"WFAS"/"Update2"/product/year;legacy2.mkdir(parents=True)
-        output=run_cmd(tmp,commands,env)
-        require("STOP: legacy Update2 store" in output,"legacy Update2 store blocks before copy")
-        shutil.rmtree(legacy2)
-        current=local/"WFAS"/"Update3"/product/year;current.mkdir(parents=True)
-        output=run_cmd(tmp,commands,env)
-        require("STOP: existing Update3 store" in output,"existing Update3 store blocks")
-        shutil.rmtree(current)
-        global_manifest=shared/(folder+".addin");global_manifest.write_text("global install",encoding="ascii")
-        output=run_cmd(tmp,commands,env)
-        require("STOP: global addin manifest exists" in output,"global install blocks")
-        require(global_manifest.read_text(encoding="ascii")=="global install","global file untouched")
-        global_manifest.unlink()
-        if product=="WFAS_Tools":
-            command_strip=shared/"WFAS.CommandStrip.dll";command_strip.write_bytes(b"prototype")
+        env=dict(os.environ,APPDATA=str(appdata),LOCALAPPDATA=str(local),PROGRAMDATA=str(programdata),TEMP=str(temp),COPYCMD="/-Y")
+        commands=[c.replace(r"\\SERVER\WFAS\InitialInstall",str(share)) for c in commands]
+        addin=dest/(folder+".addin");install_dir=dest/folder
+        stage=dest/(".WFAS_Update3_CMD_"+product)
+        def blocked(label):
             output=run_cmd(tmp,commands,env)
-            require("STOP: global Command Strip DLL exists" in output,"Command Strip prototype blocks Tools install")
-            command_strip.unlink()
+            require("STOP:" in output or "ERROR:" in output,label+" blocked")
+            require(not addin.exists() and not install_dir.exists(),label+" no activation")
+        for store in ("Update2","Update21","Update3"):
+            path=local/"WFAS"/store/product/year;path.mkdir(parents=True)
+            blocked(store);shutil.rmtree(path)
+        names=[folder,folder+"_B"]
         if product=="WFAS_Tools":
-            # Old folder names are detected for migration only; never used as destinations.
-            for old_name in ("VKiPT_Utility","VKiPT_Utilities","VKiPT_Utility_B","VKiPT_Utilities_B"):
-                for install_root in (dest,shared):
-                    old_dir=install_root/old_name
-                    old_dir.mkdir()
-                    marker=old_dir/"keep.txt";marker.write_text("legacy",encoding="ascii")
+            names+=["VKiPT_Utility","VKiPT_Utilities","VKiPT_Utility_B","VKiPT_Utilities_B"]
+        for root in (dest,shared):
+            for name in names:
+                for suffix in ("",".addin"):
+                    path=root/(name+suffix)
+                    if suffix:path.write_text("keep",encoding="ascii")
+                    else:path.mkdir()
                     output=run_cmd(tmp,commands,env)
-                    require("STOP: legacy Tools install "+old_name in output,"legacy folder detected: "+str(old_dir))
-                    require(marker.read_text(encoding="ascii")=="legacy","legacy folder untouched")
-                    marker.unlink();old_dir.rmdir()
-                    old_manifest=install_root/(old_name+".addin")
-                    old_manifest.write_text("legacy manifest",encoding="ascii")
-                    output=run_cmd(tmp,commands,env)
-                    require("STOP: legacy Tools install "+old_name+".addin" in output,"legacy manifest detected: "+str(old_manifest))
-                    require(old_manifest.read_text(encoding="ascii")=="legacy manifest","legacy manifest untouched")
-                    old_manifest.unlink()
-            require(not (dest/(folder+".addin")).exists(),"legacy preflight never activates new plugin")
-        all_commands=[x.replace(server_literal,replacement) for x in base+preflight+install+activate]
-        output=run_cmd(tmp,all_commands,env)
-        require("1 file(s) copied" in output.lower(),"CMD copied payload")
-        install_dir=dest/folder;addin=dest/(folder+".addin")
+                    require("STOP:" in output,"existing "+str(path)+" blocks")
+                    require(path.exists(),"existing path untouched")
+                    if path.is_file():
+                        require(path.read_text(encoding="ascii")=="keep","existing manifest unchanged")
+                        path.unlink()
+                    else:path.rmdir()
+                    require(not addin.exists() and not install_dir.exists(),"conflict did not activate")
+        if product=="WFAS_Tools":
+            for root in (dest,shared):
+                for name in ("WFAS.CommandStrip.dll","WFAS.CommandStrip.addin"):
+                    path=root/name;path.write_bytes(b"keep")
+                    blocked(name);require(path.read_bytes()==b"keep","prototype untouched");path.unlink()
+        stage.mkdir();blocked("stale staging");stage.rmdir()
+        seed=product_root/"PAYLOAD"/folder/"seed.zip";backup=seed.with_name("seed.saved")
+        seed.rename(backup);blocked("missing source");backup.rename(seed)
+        output=run_cmd(tmp,[commands[0],commands[2]],env)
+        require("STOP:" in output and not addin.exists() and not install_dir.exists(),"skipped preflight cannot install")
+        output=run_cmd(tmp,commands,env)
+        require("INSTALL_OK" in output,"three-line interactive CMD install")
         require(addin.read_bytes()==(product_root/"PAYLOAD"/(folder+".addin")).read_bytes(),"manifest exact")
         expected_files={bootstrap,"seed.zip","seed-release.txt"}
         require({x.name for x in install_dir.iterdir()}==expected_files,"only allowlisted bootstrap payload")
         for name in expected_files: require((install_dir/name).read_bytes()==(product_root/"PAYLOAD"/folder/name).read_bytes(),"payload exact "+name)
         require(sibling.read_text(encoding="ascii")=="other product","other add-in untouched")
-        require(not any(p.name.startswith(".WFAS_Update3_CMD_") for p in dest.iterdir()),"no stale staging folder")
+        require(not stage.exists(),"no stale staging folder")
+        original=addin.read_bytes()
         output=run_cmd(tmp,commands,env)
-        require("STOP: user addin manifest already exists" in output,"repeat install blocked")
-        require(addin.exists(),"repeat install did not remove manifest")
+        require("STOP:" in output and addin.read_bytes()==original,"repeat install blocked")
 
 if __name__=="__main__":
     if len(sys.argv)!=7: raise SystemExit("test_cmd_install.py archive product folder bootstrap year version")

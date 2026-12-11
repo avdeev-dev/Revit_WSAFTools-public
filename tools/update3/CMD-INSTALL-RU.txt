@@ -1,90 +1,15 @@
-WFAS_Tools 4.8.0 — Update 3 CMD first-install candidate
+WFAS_Tools 4.8.0 — первоначальная установка Update 3 через CMD
 
-Назначение: ручная первоначальная установка из корпоративной сетевой папки без установочных сценариев.
-Открой обычный CMD без прав администратора. Закрой все процессы Revit. Вводи команды ниже ПО ОДНОЙ СТРОКЕ. Не вставляй весь документ как одну строку.
-Год Revit уже указан в комплекте. Замени только сетевой корень в WFAS_ROOT. Пример ниже: \\SERVER\WFAS\InitialInstall.
-Если любая проверка выводит STOP или ERROR, либо команда копирования/перемещения завершается ошибкой, НЕ продолжай. Ничего не удаляй и не перезаписывай.
+Закройте Revit. Откройте обычный CMD без прав администратора.
+Замените только \\SERVER\WFAS\InitialInstall в первой строке на путь к серверу.
+Вставьте ровно три строки ниже по очереди в одно окно CMD, нажимая Enter после каждой.
+Вторая должна вывести WFAS_READY; при STOP/ERROR остановитесь. Третья команда не выполнит установку, если проверка не пройдена.
 
 REM BEGIN CMD
-set "WFAS_YEAR=__REVIT_YEAR__"
-set "WFAS_ROOT=\\SERVER\WFAS\InitialInstall"
-set "WFAS_SOURCE=%WFAS_ROOT%\Revit%WFAS_YEAR%\WFAS_Tools"
-set "WFAS_DEST=%APPDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%"
-set "WFAS_STAGE=%WFAS_DEST%\.WFAS_Update3_CMD_Tools_%WFAS_YEAR%"
-
-REM BEGIN PREFLIGHT
-if not exist "%WFAS_SOURCE%\revit_version.txt" echo ERROR: package year file missing
-if not exist "%WFAS_SOURCE%\BUILD_INFO.txt" echo ERROR: build information missing
-if not exist "%WFAS_SOURCE%\SHA256SUMS.txt" echo ERROR: checksum manifest missing
-if not exist "%WFAS_SOURCE%\CMD-INSTALL-RU.txt" echo ERROR: CMD guide missing
-if not exist "%WFAS_SOURCE%\PAYLOAD\WFAS_Tools.addin" echo ERROR: addin manifest missing
-if not exist "%WFAS_SOURCE%\PAYLOAD\WFAS_Tools\VKiPT.Utilities.Bootstrap.Update3.dll" echo ERROR: Bootstrap DLL missing
-if not exist "%WFAS_SOURCE%\PAYLOAD\WFAS_Tools\seed.zip" echo ERROR: seed archive missing
-if not exist "%WFAS_SOURCE%\PAYLOAD\WFAS_Tools\seed-release.txt" echo ERROR: seed descriptor missing
-if exist "%LOCALAPPDATA%\WFAS\Update2\WFAS_Tools\%WFAS_YEAR%" echo STOP: legacy Update2 store
-if exist "%LOCALAPPDATA%\WFAS\Update3\WFAS_Tools\%WFAS_YEAR%" echo STOP: existing Update3 store
-if exist "%LOCALAPPDATA%\WFAS\Update21\WFAS_Tools\%WFAS_YEAR%" echo STOP: legacy Update21 store
-if exist "%WFAS_DEST%\WFAS_Tools.addin" echo STOP: user addin manifest already exists
-if exist "%WFAS_DEST%\WFAS_Tools_B.addin" echo STOP: secondary user manifest exists
-if exist "%WFAS_DEST%\WFAS_Tools" echo STOP: user plugin folder already exists
-if exist "%WFAS_DEST%\WFAS_Tools_B" echo STOP: secondary user plugin folder exists
-if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\WFAS_Tools.addin" echo STOP: global addin manifest exists
-if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\WFAS_Tools_B.addin" echo STOP: secondary global manifest exists
-if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\WFAS_Tools" echo STOP: global plugin folder exists
-if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\WFAS_Tools_B" echo STOP: secondary global plugin folder exists
-if exist "%WFAS_DEST%\WFAS.CommandStrip.addin" echo STOP: Command Strip manifest exists
-if exist "%WFAS_DEST%\WFAS.CommandStrip.dll" echo STOP: Command Strip DLL exists
-if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\WFAS.CommandStrip.addin" echo STOP: global Command Strip manifest exists
-if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\WFAS.CommandStrip.dll" echo STOP: global Command Strip DLL exists
-if exist "%WFAS_STAGE%" echo STOP: previous staging folder exists
-if exist "%WFAS_DEST%\VKiPT_Utility" echo STOP: legacy Tools install VKiPT_Utility
-if exist "%WFAS_DEST%\VKiPT_Utility.addin" echo STOP: legacy Tools install VKiPT_Utility.addin
-if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\VKiPT_Utility" echo STOP: legacy Tools install VKiPT_Utility
-if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\VKiPT_Utility.addin" echo STOP: legacy Tools install VKiPT_Utility.addin
-if exist "%WFAS_DEST%\VKiPT_Utilities" echo STOP: legacy Tools install VKiPT_Utilities
-if exist "%WFAS_DEST%\VKiPT_Utilities.addin" echo STOP: legacy Tools install VKiPT_Utilities.addin
-if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\VKiPT_Utilities" echo STOP: legacy Tools install VKiPT_Utilities
-if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\VKiPT_Utilities.addin" echo STOP: legacy Tools install VKiPT_Utilities.addin
-if exist "%WFAS_DEST%\VKiPT_Utility_B" echo STOP: legacy Tools install VKiPT_Utility_B
-if exist "%WFAS_DEST%\VKiPT_Utility_B.addin" echo STOP: legacy Tools install VKiPT_Utility_B.addin
-if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\VKiPT_Utility_B" echo STOP: legacy Tools install VKiPT_Utility_B
-if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\VKiPT_Utility_B.addin" echo STOP: legacy Tools install VKiPT_Utility_B.addin
-if exist "%WFAS_DEST%\VKiPT_Utilities_B" echo STOP: legacy Tools install VKiPT_Utilities_B
-if exist "%WFAS_DEST%\VKiPT_Utilities_B.addin" echo STOP: legacy Tools install VKiPT_Utilities_B.addin
-if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\VKiPT_Utilities_B" echo STOP: legacy Tools install VKiPT_Utilities_B
-if exist "%PROGRAMDATA%\Autodesk\Revit\Addins\%WFAS_YEAR%\VKiPT_Utilities_B.addin" echo STOP: legacy Tools install VKiPT_Utilities_B.addin
-REM END PREFLIGHT
-
-Проверь, что preflight не вывел ни одной строки STOP/ERROR. Проверь год и версию:
-type "%WFAS_SOURCE%\revit_version.txt"
-type "%WFAS_SOURCE%\BUILD_INFO.txt"
-
-Необязательная проверка SHA256 (только если корпоративная политика разрешает штатный certutil.exe). Сравни каждый результат с SHA256SUMS.txt соответствующего комплекта:
-certutil -hashfile "%WFAS_SOURCE%\PAYLOAD\WFAS_Tools.addin" SHA256
-certutil -hashfile "%WFAS_SOURCE%\PAYLOAD\WFAS_Tools\VKiPT.Utilities.Bootstrap.Update3.dll" SHA256
-certutil -hashfile "%WFAS_SOURCE%\PAYLOAD\WFAS_Tools\seed.zip" SHA256
-certutil -hashfile "%WFAS_SOURCE%\PAYLOAD\WFAS_Tools\seed-release.txt" SHA256
-
-REM BEGIN INSTALL
-if not exist "%WFAS_DEST%" mkdir "%WFAS_DEST%"
-mkdir "%WFAS_STAGE%"
-mkdir "%WFAS_STAGE%\WFAS_Tools"
-copy /b "%WFAS_SOURCE%\PAYLOAD\WFAS_Tools.addin" "%WFAS_STAGE%\WFAS_Tools.addin"
-copy /b "%WFAS_SOURCE%\PAYLOAD\WFAS_Tools\VKiPT.Utilities.Bootstrap.Update3.dll" "%WFAS_STAGE%\WFAS_Tools\VKiPT.Utilities.Bootstrap.Update3.dll"
-copy /b "%WFAS_SOURCE%\PAYLOAD\WFAS_Tools\seed.zip" "%WFAS_STAGE%\WFAS_Tools\seed.zip"
-copy /b "%WFAS_SOURCE%\PAYLOAD\WFAS_Tools\seed-release.txt" "%WFAS_STAGE%\WFAS_Tools\seed-release.txt"
-REM END INSTALL
-
-После каждой команды copy проверь сообщение `1 file(s) copied`. Если копирование не удалось — остановись; не выполняй MOVE.
-
-REM BEGIN ACTIVATE
-move "%WFAS_STAGE%\WFAS_Tools" "%WFAS_DEST%\WFAS_Tools"
-move "%WFAS_STAGE%\WFAS_Tools.addin" "%WFAS_DEST%\WFAS_Tools.addin"
-rmdir "%WFAS_STAGE%"
-dir "%WFAS_DEST%\WFAS_Tools.addin"
-dir "%WFAS_DEST%\WFAS_Tools"
-REM END ACTIVATE
-
-Манифест .addin перемещается последним. После успешного завершения запусти Revit нужного года. При первом запуске Bootstrap проверит seed и создаст локальное хранилище Update 3.
-
+set "WFAS_SOURCE=\\SERVER\WFAS\InitialInstall\Revit__REVIT_YEAR__\WFAS_Tools" & set "WFAS_DEST=%APPDATA%\Autodesk\Revit\Addins\__REVIT_YEAR__" & set "WFAS_GLOBAL=%PROGRAMDATA%\Autodesk\Revit\Addins\__REVIT_YEAR__" & set "WFAS_STAGE=%APPDATA%\Autodesk\Revit\Addins\__REVIT_YEAR__\.WFAS_Update3_CMD_WFAS_Tools" & set "WFAS_READY="
+set "WFAS_READY=" & set "WFAS_BLOCKED=" & for %F in ("revit_version.txt" "BUILD_INFO.txt" "SHA256SUMS.txt" "CMD-INSTALL-RU.txt" "PAYLOAD\WFAS_Tools.addin" "PAYLOAD\WFAS_Tools\VKiPT.Utilities.Bootstrap.Update3.dll" "PAYLOAD\WFAS_Tools\seed.zip" "PAYLOAD\WFAS_Tools\seed-release.txt") do (if not exist "%WFAS_SOURCE%\%~F" (echo ERROR: missing %~F & set "WFAS_BLOCKED=1")) & for %D in ("%WFAS_DEST%" "%WFAS_GLOBAL%") do (for %F in ("WFAS_Tools" "WFAS_Tools.addin" "WFAS_Tools_B" "WFAS_Tools_B.addin" "VKiPT_Utility" "VKiPT_Utility.addin" "VKiPT_Utilities" "VKiPT_Utilities.addin" "VKiPT_Utility_B" "VKiPT_Utility_B.addin" "VKiPT_Utilities_B" "VKiPT_Utilities_B.addin" "WFAS.CommandStrip.addin" "WFAS.CommandStrip.dll") do (if exist "%~D\%~F" (echo STOP: "%~D\%~F" & set "WFAS_BLOCKED=1"))) & for %S in (Update2 Update21 Update3) do (if exist "%LOCALAPPDATA%\WFAS\%S\WFAS_Tools\__REVIT_YEAR__" (echo STOP: %S store & set "WFAS_BLOCKED=1")) & if exist "%WFAS_STAGE%" (echo STOP: staging exists & set "WFAS_BLOCKED=1") & if not defined WFAS_BLOCKED (set "WFAS_READY=1" & echo WFAS_READY) else echo STOP: installation blocked
+if not defined WFAS_READY (echo STOP: run preflight first) else (set "WFAS_READY=" & if exist "%WFAS_STAGE%" (echo STOP: staging exists) else if exist "%WFAS_DEST%\WFAS_Tools" (echo STOP: destination exists) else if exist "%WFAS_DEST%\WFAS_Tools.addin" (echo STOP: manifest exists) else (mkdir "%WFAS_STAGE%" && mkdir "%WFAS_STAGE%\WFAS_Tools" && copy /b /-y "%WFAS_SOURCE%\PAYLOAD\WFAS_Tools\VKiPT.Utilities.Bootstrap.Update3.dll" "%WFAS_STAGE%\WFAS_Tools\VKiPT.Utilities.Bootstrap.Update3.dll" && copy /b /-y "%WFAS_SOURCE%\PAYLOAD\WFAS_Tools\seed.zip" "%WFAS_STAGE%\WFAS_Tools\seed.zip" && copy /b /-y "%WFAS_SOURCE%\PAYLOAD\WFAS_Tools\seed-release.txt" "%WFAS_STAGE%\WFAS_Tools\seed-release.txt" && copy /b /-y "%WFAS_SOURCE%\PAYLOAD\WFAS_Tools.addin" "%WFAS_STAGE%\WFAS_Tools.addin" && move /-y "%WFAS_STAGE%\WFAS_Tools" "%WFAS_DEST%\WFAS_Tools" && move /-y "%WFAS_STAGE%\WFAS_Tools.addin" "%WFAS_DEST%\WFAS_Tools.addin" && rmdir "%WFAS_STAGE%" && echo INSTALL_OK || echo ERROR: installation stopped; do not retry before inspection))
 REM END CMD
+
+При INSTALL_OK запустите Revit нужного года. При ошибке не удаляйте файлы вручную и обратитесь к администратору.
+Проверка SHA256 выполняется администратором перед размещением комплекта на доверенном сервере; Bootstrap проверяет seed при первом запуске. BAT/PowerShell/отдельный EXE не требуются.
