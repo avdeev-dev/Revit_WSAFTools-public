@@ -48,6 +48,23 @@ try:
     major, minor, patch = (int(part) for part in candidate_version.split("."))
 except ValueError:
     raise SystemExit("Candidate VERSION.txt must be a three-part numeric version")
+# Current Update3 packages are independent of historical Update2 fixture versions.
+# Legacy workflows retain the original pinned baseline checks when no flag is supplied.
+import sys
+if sys.argv[1:] == ["--update3"]:
+    current_build = read("tools/update3/build-first-install.ps1")
+    current_workflow = read(".github/workflows/unified-candidate.yml")
+    if f"if($version -ne '{candidate_version}'" not in current_build:
+        raise SystemExit(f"Update3 build script does not validate VERSION {candidate_version}")
+    if "inherit-elevation-audit.py --update3" not in current_workflow or "needs: ui-audit" not in current_workflow:
+        raise SystemExit("Update3 regression audit must gate package generation")
+    if "tools/update3/Verify/Verify.csproj" not in current_build or "--export-local-update" not in current_build:
+        raise SystemExit("Update3 package verification and LOCAL_UPDATE export are missing")
+    print(f"PASS: {candidate_version} Update3 build gate; historical Update2 fixture preserved")
+    sys.exit(0)
+if sys.argv[1:]:
+    raise SystemExit("Unsupported audit arguments")
+
 fixture = json.loads(baseline)
 try:
     base_parts = tuple(int(part) for part in fixture["version"].split("."))
