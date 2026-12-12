@@ -54,7 +54,10 @@ import sys
 if sys.argv[1:] == ["--update3"]:
     current_build = read("tools/update3/build-first-install.ps1")
     current_workflow = read(".github/workflows/unified-candidate.yml")
-    if "$version=(Get-Content VERSION.txt -Raw).Trim()" not in current_build or "if($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+
+    if "$version=(Get-Content VERSION.txt -Raw).Trim()" not in current_build or "if($version -notmatch" not in current_build:
+        raise SystemExit("Update3 build script must validate the current VERSION.txt")
+    if "__PLUGIN_VERSION__" not in current_build or "Pinned component SHA256 mismatch" not in current_build:
+        raise SystemExit("Update3 package must use dynamic version and checked component pins")
     if "inherit-elevation-audit.py --update3" not in current_workflow or "needs: ui-audit" not in current_workflow:
         raise SystemExit("Update3 regression audit must gate package generation")
     if "tools/update3/Verify/Verify.csproj" not in current_build or "--export-local-update" not in current_build:
