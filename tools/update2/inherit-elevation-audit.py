@@ -54,8 +54,42 @@ import sys
 if sys.argv[1:] == ["--update3"]:
     current_build = read("tools/update3/build-first-install.ps1")
     current_workflow = read(".github/workflows/unified-candidate.yml")
-    if f"if($version -ne '{candidate_version}'" not in current_build:
-        raise SystemExit(f"Update3 build script does not validate VERSION {candidate_version}")
+    if "$version=(Get-Content VERSION.txt -Raw).Trim()" not in current_build or "if($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+
+    if "inherit-elevation-audit.py --update3" not in current_workflow or "needs: ui-audit" not in current_workflow:
+        raise SystemExit("Update3 regression audit must gate package generation")
+    if "tools/update3/Verify/Verify.csproj" not in current_build or "--export-local-update" not in current_build:
+        raise SystemExit("Update3 package verification and LOCAL_UPDATE export are missing")
+    print(f"PASS: {candidate_version} Update3 build gate; historical Update2 fixture preserved")
+    sys.exit(0)
+if sys.argv[1:]:
+    raise SystemExit("Unsupported audit arguments")
+
+fixture = json.loads(baseline)
+try:
+    base_parts = tuple(int(part) for part in fixture["version"].split("."))
+except (KeyError, ValueError):
+    raise SystemExit("Pinned full-update baseline version is invalid")
+if len(base_parts) != 3 or base_parts >= (major, minor, patch):
+    raise SystemExit("Pinned full-update baseline must be older than the candidate")
+expected_fixture = {
+    "hotBaseVersion": candidate_version,
+    "hotVersion1": f"{major}.{minor}.{patch + 1}",
+    "hotVersion2": f"{major}.{minor}.{patch + 2}",
+    "changedLoaderVersion": f"{major}.{minor}.{patch + 3}",
+}
+if f"if($v -ne '{candidate_version}'" not in build:
+    raise SystemExit(f"Candidate build script does not validate VERSION {candidate_version}")
+for key, value in expected_fixture.items():
+    if fixture.get(key) != value:
+        raise SystemExit(f"Hot-update fixture {key} must be {value}, got {fixture.get(key)}")
+if "tasks-baseline tasks-package $Year $p.version $v $env:GITHUB_SHA" not in build or "x.Version==baseVersion&&y.Version==candidateVersion&&desc.Commit==a[5]" not in verify:
+    raise SystemExit("Package smoke verifier still assumes a fixed baseline version")
+print("PASS: package smoke verifier follows the pinned previous-to-candidate baseline")
+print(f"PASS: {candidate_version} build gate and non-colliding hot-update fixture versions")
+" not in current_build:
+        raise SystemExit("Update3 build script must validate the current three-part VERSION.txt")
+    if "__PLUGIN_VERSION__" not in current_build or "Pinned component SHA256 mismatch" not in current_build:
+        raise SystemExit("Update3 package must use dynamic version and checked component pins")
     if "inherit-elevation-audit.py --update3" not in current_workflow or "needs: ui-audit" not in current_workflow:
         raise SystemExit("Update3 regression audit must gate package generation")
     if "tools/update3/Verify/Verify.csproj" not in current_build or "--export-local-update" not in current_build:
