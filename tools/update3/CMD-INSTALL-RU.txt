@@ -1,4 +1,4 @@
-WFAS_Tools 4.8.1 — Update 3 CMD first-install candidate
+WFAS_Tools __PLUGIN_VERSION__ — Update 3 CMD first-install candidate
 
 Закройте Revit. Откройте обычный CMD без прав администратора.
 Замените только \\SERVER\WFAS\InitialInstall в первой строке на путь к серверу.
