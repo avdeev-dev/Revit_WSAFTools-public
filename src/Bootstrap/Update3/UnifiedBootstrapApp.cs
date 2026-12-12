@@ -208,7 +208,7 @@ namespace VKiPT.Utilities.Bootstrap.Update3
                     !busy && offered != null && Volatile.Read(ref rollbackRequested) == 0,
                     !busy && canRollback && Volatile.Read(ref rollbackRequested) == 0,
                     source?.Mode ?? "GitHub", source?.Folder ?? "",
-                    "Bootstrap 3.0.0 · Loader " + loaderVersion +
+                    "Bootstrap 3.0.1 · Loader " + loaderVersion +
                     " · Core " + (runtimeIdentity?.Version.ToString(3) ?? "—"));
             }
         }

@@ -38,7 +38,7 @@ internal static class Program
             var bootstrap = Identity(package.CopyFile(layout.BootstrapPath));
             if (!UnifiedAssemblyIdentity.Matches(descriptor, loader.Name, loader.Version, core.Name, core.Version))
                 throw new InvalidDataException("Actual Loader/Core assembly identity mismatch");
-            if (bootstrap.Name != "VKiPT.Utilities.Bootstrap.Update3" || bootstrap.Version != new Version(3, 0, 0, 0))
+            if (bootstrap.Name != "VKiPT.Utilities.Bootstrap.Update3" || bootstrap.Version != new Version(3, 0, 1, 0))
                 throw new InvalidDataException("Actual Bootstrap assembly identity mismatch");
 
             var github = new UnifiedUpdateSource("GitHub");

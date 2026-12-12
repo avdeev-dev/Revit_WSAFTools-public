@@ -48,15 +48,21 @@ namespace WFAS.Update3
             if(Trial!=null)throw new InvalidOperationException("Trial in progress");
             var kind=UnifiedUpdatePolicy.Evaluate(Active,candidate,verified,compatible);
             if(kind!=UpdateKind.Hot&&kind!=UpdateKind.NextStart)throw new InvalidOperationException("Candidate not eligible");
-            if(Previous!=null&&Previous.Version==candidate.Version)
-                throw new InvalidOperationException("Use explicit rollback");
+            // After a deliberate rollback Previous may be newer than Active.
+            // Permit re-installation of that exact verified release, but never
+            // substitute another archive/commit under the same version.
+            bool retryPrevious=Previous!=null&&Previous.Version==candidate.Version;
+            if(retryPrevious&&!Previous.Equals(candidate))
+                throw new InvalidOperationException("Previous version identity mismatch");
             if(BlockedKeys.Any(k=>k.StartsWith(candidate.Version.ToString(3)+"-",StringComparison.Ordinal)))
                 throw new InvalidOperationException("Failed version blocked");
             if(Pending!=null){
                 if(Pending.Equals(candidate)&&PendingKind==kind)return this;
                 throw new InvalidOperationException("Pending already staged");
             }
-            return new UnifiedVersionState(Active,Previous,candidate,null,kind,BlockedKeys);
+            // Pending (then Trial) owns this target until confirmation; the
+            // accepted Active remains intact and becomes the rollback target.
+            return new UnifiedVersionState(Active,retryPrevious?null:Previous,candidate,null,kind,BlockedKeys);
         }
         public UnifiedVersionState DeferHot(UnifiedReleaseDescriptor exact)
         {

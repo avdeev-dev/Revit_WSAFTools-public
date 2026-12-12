@@ -13,9 +13,9 @@ def require(ok, message):
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
-def inspect(root, product, year, version, commit):
+def inspect(root, product, year, version, commit, bootstrap_version="3.0.0"):
     info=dict(row.split("=",1) for row in (root/"BUILD_INFO.txt").read_text(encoding="ascii").splitlines() if "=" in row)
-    require(all(info.get(k)==v for k,v in {"Product":product,"Revit":year,"Version":version,"Commit":commit,"BootstrapVersion":"3.0.0"}.items()),"build identity mismatch: "+str(root))
+    require(all(info.get(k)==v for k,v in {"Product":product,"Revit":year,"Version":version,"Commit":commit,"BootstrapVersion":bootstrap_version}.items()),"build identity mismatch: "+str(root))
     path=root/"PAYLOAD"/product
     rows=(path/"seed-release.txt").read_text(encoding="ascii").splitlines()
     require(len(rows)==4 and rows[:3]==["WFAS-UPDATE-3-RELEASE-1","v"+version,commit],"descriptor header mismatch")
@@ -81,8 +81,26 @@ def reuse():
             require(sha(dest.read_bytes())==sha(data),"component SHA256 mismatch: "+name)
     print("PASS verified baseline components reused",product,year,version)
 
+def reuse_for_bootstrap():
+    _,root,stage,product,year,version,commit=sys.argv[1:]
+    _,files,core=inspect(Path(root),product,year,version,commit)
+    stage=Path(stage)
+    manifest=product+".addin"
+    require(sha((stage/manifest).read_bytes())==sha(files[manifest]),"manifest changed; reuse denied")
+    for name,data in files.items():
+        if not name.startswith("version/"):
+            continue
+        dest=stage/name
+        if name!=core and dest.exists():
+            require(sha(dest.read_bytes())==sha(data),"Loader changed between retest versions")
+        dest.write_bytes(data)
+        require(sha(dest.read_bytes())==sha(data),"component SHA256 mismatch: "+name)
+    print("PASS reused verified Core/Loader for Bootstrap retest",product,year,version)
+
 if __name__=="__main__":
-    if len(sys.argv)>1 and sys.argv[1]=="--reuse":
+    if len(sys.argv)>1 and sys.argv[1]=="--reuse-bootstrap":
+        reuse_for_bootstrap()
+    elif len(sys.argv)>1 and sys.argv[1]=="--reuse":
         reuse()
     else:
         main()

@@ -74,7 +74,7 @@ $loaderHash=(Get-FileHash $loader -Algorithm SHA256).Hash
 $coreHash=(Get-FileHash $core -Algorithm SHA256).Hash
 $seedHash=(Get-FileHash (Join-Path $plugin 'seed.zip') -Algorithm SHA256).Hash
 $descriptorHash=(Get-FileHash (Join-Path $plugin 'seed-release.txt') -Algorithm SHA256).Hash
-@("Product=WFAS_Tools","Version=$version","Revit=$RevitVersion","Commit=$commit","BootstrapVersion=3.0.0",
+@("Product=WFAS_Tools","Version=$version","Revit=$RevitVersion","Commit=$commit","BootstrapVersion=3.0.1",
   "BootstrapSHA256=$bootstrapHash","LoaderSHA256=$loaderHash","CoreSHA256=$coreHash",
   "SeedSHA256=$seedHash","DescriptorSHA256=$descriptorHash",
   "InstallMode=Update3 first-install via manual CMD commands","EmployeeRollout=false","EmployeeScripts=none",

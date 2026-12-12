@@ -7,7 +7,7 @@ if($LASTEXITCODE -ne 0){throw "Update3 Bootstrap build failed for Revit $RevitVe
 $dll="src/Bootstrap/Update3/bin/Release/$RevitVersion/VKiPT.Utilities.Bootstrap.Update3.dll"
 if(!(Test-Path $dll -PathType Leaf)){throw "Update3 Bootstrap output missing: $dll"}
 $name=[Reflection.AssemblyName]::GetAssemblyName((Resolve-Path $dll).Path)
-if($name.Name -cne 'VKiPT.Utilities.Bootstrap.Update3' -or $name.Version.ToString() -ne '3.0.0.0'){throw "Unexpected Update3 Bootstrap identity: $name"}
+if($name.Name -cne 'VKiPT.Utilities.Bootstrap.Update3' -or $name.Version.ToString() -ne '3.0.1.0'){throw "Unexpected Update3 Bootstrap identity: $name"}
 [xml]$addin=Get-Content 'tools/update3/WFAS_Tools.addin'
 $entry=$addin.RevitAddIns.AddIn
 if($entry.Assembly -cne 'WFAS_Tools\VKiPT.Utilities.Bootstrap.Update3.dll' -or $entry.FullClassName -cne 'VKiPT.Utilities.Bootstrap.Update3.UnifiedBootstrapApp'){throw 'Update3 Revit manifest does not point to the pilot Bootstrap'}
@@ -15,4 +15,4 @@ $out="tasks-output/UPDATE3_BOOTSTRAP/Revit$RevitVersion"
 New-Item -ItemType Directory -Force $out | Out-Null
 Copy-Item $dll $out
 Copy-Item 'tools/update3/WFAS_Tools.addin' $out
-"Bootstrap=3.0.0; Revit=$RevitVersion; Source=$env:GITHUB_SHA; Runtime/host acceptance not performed." | Set-Content "$out/BUILD_REPORT.txt" -Encoding ascii
+"Bootstrap=3.0.1; Revit=$RevitVersion; Source=$env:GITHUB_SHA; Runtime/host acceptance not performed." | Set-Content "$out/BUILD_REPORT.txt" -Encoding ascii
