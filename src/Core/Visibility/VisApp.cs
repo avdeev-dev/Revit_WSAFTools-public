@@ -519,6 +519,169 @@ namespace VKiPT.Utilities
             },completed);
         }
 
+
+        internal sealed class QuickCommandRow
+        {
+            internal string Id, Panel, Parent, Caption, Description, ClassName, Reason;
+            internal bool Available;
+        }
+
+        internal sealed class QuickCommandData
+        {
+            internal VisSnapshot Context;
+            internal List<QuickCommandRow> Rows = new List<QuickCommandRow>();
+        }
+
+        const string QuickCommandTab = "ВКиПТ Утилиты";
+
+        // Inspect only live, registered WFAS ribbon controls in the current mode.
+        // No private Loader reflection, no direct IExternalCommand.Execute, no fallback
+        // to a different command if Revit does not recognize the exact identity.
+        static bool QuickCommandAllowed(PushButton button)
+        {
+            if (button == null || !button.Visible || !Permissions.ButtonAllowed(button.Name) ||
+                string.IsNullOrEmpty(button.Name) || !button.Name.StartsWith("VKiPT_",StringComparison.Ordinal) ||
+                string.IsNullOrEmpty(button.ClassName) || !button.ClassName.StartsWith("VKiPT.Utilities.Loader.",StringComparison.Ordinal))
+                return false;
+            if (!(AppDomain.CurrentDomain.GetData("VKiPT.ButtonAllowed") is Func<string,bool> allowed) || !allowed(button.Name))
+                return false;
+            var key=VKiPT.Utilities.Shared.FeatureKeys.Normalize(button.ClassName);
+            return Permissions.Allowed(key) &&
+                !VKiPT.Utilities.Shared.FeatureKeys.Service.Contains(key) &&
+                !new[]{"Tasks","VisPane","MultiStripSettings","About","Rollback","UpdateCheck",
+                    "FeatureAccess","QatSettings","RibbonSettings","LogSend"}.Contains(key,StringComparer.OrdinalIgnoreCase);
+        }
+
+        static IEnumerable<Tuple<string,string,PushButton>> QuickCommandButtons(UIApplication app)
+        {
+            foreach (var panel in app.GetRibbonPanels(QuickCommandTab))
+            {
+                if (!panel.Visible) continue;
+                foreach (var item in panel.GetItems())
+                {
+                    if (!item.Visible) continue;
+                    if (item is PulldownButton menu)
+                    {
+                        if (!menu.Enabled) continue;
+                        foreach (var child in menu.GetItems())
+                            if (QuickCommandAllowed(child)) yield return Tuple.Create(panel.Name,menu.Name,child);
+                    }
+                    else if (item is PushButton push && QuickCommandAllowed(push))
+                        yield return Tuple.Create(panel.Name,"",push);
+                }
+            }
+        }
+
+        static RevitCommandId ResolveQuickCommand(QuickCommandRow row)
+        {
+            // Exact journal-style command identifiers from the registered tab/panel/button/class.
+            // A menu child may have its own parent in the journal path. Refuse ambiguity.
+            var prefix="CustomCtrl_%CustomCtrl_%"+QuickCommandTab+"%"+row.Panel+"%";
+            var tail=row.Id+":"+row.ClassName;
+            var candidates=new List<string>{prefix+tail};
+            if (!string.IsNullOrEmpty(row.Parent)) candidates.Add(prefix+row.Parent+"%"+tail);
+            var found=new Dictionary<int,RevitCommandId>();
+            foreach (var candidate in candidates.Distinct(StringComparer.Ordinal))
+            {
+                try
+                {
+                    var id=RevitCommandId.LookupCommandId(candidate);
+                    if (id!=null) found[id.Id]=id;
+                }
+                catch (Exception) { /* absent in this Revit build */ }
+            }
+            return found.Count==1?found.Values.First():null;
+        }
+
+        static QuickCommandRow DescribeQuickCommand(UIApplication app, Tuple<string,string,PushButton> entry)
+        {
+            var button=entry.Item3;
+            var row=new QuickCommandRow {
+                Id=button.Name, Panel=entry.Item1, Parent=entry.Item2,
+                ClassName=button.ClassName,
+                Caption=(button.ItemText??button.Name).Replace("\r","").Replace("\n"," ").Trim(),
+                Description=button.ToolTip??""
+            };
+            if (AppDomain.CurrentDomain.GetData("VKiPT.RibbonTips") is Dictionary<string,string> tips &&
+                tips.TryGetValue(row.Id,out var tip) && !string.IsNullOrWhiteSpace(tip)) row.Description=tip;
+            if (!button.Enabled || !button.IsEnabledByContext)
+            {
+                row.Reason="Команда недоступна в текущем контексте Revit.";
+                return row;
+            }
+            var id=ResolveQuickCommand(row);
+            if (id==null)
+            {
+                row.Reason="Revit не распознал точный идентификатор команды. Запустите её с обычной ленты.";
+                return row;
+            }
+            try { row.Available=app.CanPostCommand(id); }
+            catch(Exception) { row.Available=false; }
+            if (!row.Available) row.Reason="Revit сейчас не разрешает запуск этой команды.";
+            return row;
+        }
+
+        internal void ReadQuickCommands(Action<QuickCommandData,string> completed)
+        {
+            if (_disposed) { completed(null,"Служба видимости закрыта."); return; }
+            if (!Bridge.TryRun(app=>{
+                QuickCommandData result=null;
+                string error=null;
+                try
+                {
+                    RequireQuickVisibility();
+                    if (_disposed) throw new InvalidOperationException("Служба видимости закрыта.");
+                    var doc=app.ActiveUIDocument?.Document;
+                    var v=ActiveView(app);
+                    if (doc==null || !Supported(v)) throw new InvalidOperationException("Откройте графический вид.");
+                    result=new QuickCommandData { Context=new VisSnapshot {
+                        SourceDocument=doc, SourceViewUid=v.UniqueId, ViewName=v.Name, ViewOk=true
+                    }};
+                    foreach (var group in QuickCommandButtons(app).GroupBy(x=>x.Item3.Name,StringComparer.Ordinal))
+                    {
+                        // An ambiguous native name is not offered for execution.
+                        if (group.Count()!=1) continue;
+                        result.Rows.Add(DescribeQuickCommand(app,group.First()));
+                    }
+                }
+                catch (Exception ex) { result=null;error=ex.Message;CrashLog.Write(ex,"мультилента: каталог команд"); }
+                completed(result,error);
+            },out var reason)) completed(null,reason);
+        }
+
+        internal void PostQuickCommand(QuickCommandData expected, QuickCommandRow row, Func<bool> stillRequested, Action<string> completed)
+        {
+            if (_disposed) { completed("Служба видимости закрыта."); return; }
+            if (!Bridge.TryRun(app=>{
+                string error=null;
+                try
+                {
+                    RequireQuickVisibility();
+                    if (_disposed || !stillRequested()) throw new InvalidOperationException("Запрос отменён.");
+                    var doc=app.ActiveUIDocument?.Document;
+                    var v=ActiveView(app);
+                    if (expected?.Context==null || doc==null || !Supported(v) ||
+                        !Equals(expected.Context.SourceDocument,doc) ||
+                        expected.Context.SourceViewUid!=v.UniqueId)
+                        throw new InvalidOperationException("Модель или вид изменились. Обновите список.");
+                    if (row==null || !expected.Rows.Contains(row)) throw new InvalidOperationException("Команда не найдена.");
+                    var matches=QuickCommandButtons(app).Where(x=>x.Item3.Name==row.Id &&
+                        x.Item1==row.Panel && x.Item2==row.Parent && x.Item3.ClassName==row.ClassName).ToList();
+                    if (matches.Count!=1) throw new InvalidOperationException("Кнопка больше недоступна в текущем режиме.");
+                    var fresh=DescribeQuickCommand(app,matches[0]);
+                    if (!fresh.Available) throw new InvalidOperationException(fresh.Reason);
+                    var id=ResolveQuickCommand(fresh);
+                    if (id==null || !app.CanPostCommand(id))
+                        throw new InvalidOperationException("Revit сейчас не разрешает запуск этой команды.");
+                    app.PostCommand(id);
+                    // Posting is not proof of successful command execution in Revit.
+                    StripLocal.Log("Quick command posted: "+row.Id);
+                }
+                catch (Exception ex) { error=ex.Message;CrashLog.Write(ex,"мультилента: запуск команды"); }
+                completed(error);
+            },out var reason)) completed(reason);
+        }
+
         // ------------------------------------------------------------ полупрозрачность (временный вид)
 
         static readonly Guid TempSchemaGuid = new Guid("E2B7A95C-41D6-4C8E-9F3A-6D0B2C8E7A14");

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][ValidateSet('2024','2025','2026','2027')][string]$RevitVersion)
+param([Parameter(Mandatory=$true)][ValidateSet('2024','2025','2026','2027')][string]$RevitVersion,[switch]$CompileOnly)
 $ErrorActionPreference='Stop'
 Set-Location (Join-Path $PSScriptRoot '../..')
 $version=(Get-Content VERSION.txt -Raw).Trim()
@@ -9,8 +9,6 @@ $checkedOutCommit=(& git rev-parse HEAD 2>$null)
 if($LASTEXITCODE -ne 0 -or $checkedOutCommit.Trim() -cne $commit){throw 'Checked-out source commit differs from GITHUB_SHA'}
 $outRoot='tasks-output/UPDATE3_CMD_INITIAL_INSTALL'
 $out=Join-Path $outRoot "Revit$RevitVersion"
-if(Test-Path $out){throw 'Fresh Update3 installer output required'}
-New-Item -ItemType Directory -Force $out | Out-Null
 dotnet build src/Core/VKiPT.Utilities.Core.csproj -c Release "-p:RevitVersion=$RevitVersion" '-p:DeployToRevit=false' --no-incremental
     if($LASTEXITCODE -ne 0){throw 'Core build failed'}
 $core="src/Core/bin/Release/$RevitVersion/VKiPT.Utilities.Core.dll"
@@ -24,6 +22,14 @@ if((Get-FileHash $loader -Algorithm SHA256).Hash -ine $pin.loader_sha256 -or (Ge
 if([Reflection.AssemblyName]::GetAssemblyName((Resolve-Path $loader).Path).Version.ToString(3) -cne $loaderVersion -or [Reflection.AssemblyName]::GetAssemblyName((Resolve-Path $bootstrap).Path).Version.ToString(3) -cne $bootstrapVersion){throw 'Pinned component assembly version mismatch'}
 Write-Host "PASS verified permanent component pins: Bootstrap $bootstrapVersion / Loader $loaderVersion / Revit $RevitVersion"
 if(!(Test-Path $core -PathType Leaf)){throw "Missing Core: $core"}
+if($CompileOnly){
+    python tools/update3/test_pack.py
+    if($LASTEXITCODE -ne 0){throw 'Update3 packer regression failed'}
+    Write-Host 'PASS compile-only candidate; no install or LOCAL_UPDATE package created'
+    return
+}
+if(Test-Path $out){throw 'Fresh Update3 installer output required'}
+New-Item -ItemType Directory -Force $out | Out-Null
 $stage=Join-Path $env:RUNNER_TEMP ("WFAS_Update3_Tools_Stage_"+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force "$stage/bootstrap","$stage/version" | Out-Null
 Copy-Item $core "$stage/version/VKiPT.Utilities.Core.dll"

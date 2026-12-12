@@ -186,6 +186,7 @@ static class Program
         CommandStripStateTests.Run(Check);
         InheritElevationTests.Run(Check);
         VisLinkNameTests.Run(Check);
+        QuickCommandPreferencesTests.Run(Check);
         TaskDateGroupTests.Run(Check);
         GitHubTransportTests.Run(Check);
     }

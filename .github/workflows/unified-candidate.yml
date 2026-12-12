@@ -1,8 +1,13 @@
 name: WFAS Tools unified candidate
 on:
   push:
-    branches: ['main', 'dev/unified-development-2.0']
+    branches: ['main']
   workflow_dispatch:
+    inputs:
+      package_candidate:
+        description: 'Create Revit 2024 install and LOCAL_UPDATE after experimental strip completion'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -46,14 +51,21 @@ jobs:
             10.0.x
       - name: Build Core with permanent Bootstrap and Loader pins
         shell: pwsh
-        run: ./tools/update3/build-first-install.ps1 -RevitVersion '${{ matrix.year }}'
+        run: |
+          if ('${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.package_candidate }}' -eq 'true') {
+            ./tools/update3/build-first-install.ps1 -RevitVersion '${{ matrix.year }}'
+          } else {
+            ./tools/update3/build-first-install.ps1 -RevitVersion '${{ matrix.year }}' -CompileOnly
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.package_candidate == true }}
         with:
           name: Tools-Update3-CMD-FirstInstall-Revit${{ matrix.year }}
           path: tasks-output/UPDATE3_CMD_INITIAL_INSTALL/Revit${{ matrix.year }}/
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.package_candidate == true }}
         with:
           name: WFAS_Tools-LOCAL_UPDATE-CANDIDATE-Revit${{ matrix.year }}-attempt${{ github.run_attempt }}
           path: tasks-output/UPDATE3_LOCAL_UPDATE/Revit${{ matrix.year }}/

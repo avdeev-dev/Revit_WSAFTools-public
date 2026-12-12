@@ -69,3 +69,22 @@ assert 'active!=expected.TemporaryActive' in app and 'if (active) throw' in app
 assert 'Do(expected?.Context' in app and 'v.UnhideElements(ids)' in app
 assert 'CollectQuickSystems(doc,v)' in app and 'e.GroupId!=ElementId.InvalidElementId' in app
 print("PASS: experimental quick system and link visibility source guards")
+
+# Multi-ribbon command palette: only current mode and exact native dispatch.
+assert 'QuickCommandsMenu(false),false' in strip and 'QuickCommandsMenu(true),false' in strip
+assert 'if (!panel.Visible) continue;' in app
+assert 'QuickCommandAllowed(child)' in app and 'VKiPT.ButtonAllowed' in app
+assert 'RevitCommandId.LookupCommandId(candidate)' in app and 'found.Count==1' in app
+assert 'app.CanPostCommand(id)' in app and 'app.PostCommand(id)' in app
+assert 'expected.Context.SourceViewUid!=v.UniqueId' in app and 'stillRequested()' in app
+assert 'QuickCommandPreferencesTests.Run(Check);' in read("tools/network-tests/Program.cs")
+assert 'QuickCommandPreferences.cs' in read("tools/network-tests/NetworkTests.csproj")
+assert 'command-strip-command-favorites.txt' in strip and 'command-strip-command-recent.txt' in strip
+print("PASS: experimental command catalog, guarded native dispatch and preference tests")
+
+workflow = read(".github/workflows/unified-candidate.yml")
+build = read("tools/update3/build-first-install.ps1")
+assert "-CompileOnly" in workflow and "default: false" in workflow
+assert workflow.count("inputs.package_candidate == true") == 2
+assert "if($CompileOnly)" in build and build.index("if($CompileOnly)") < build.index("$stage=")
+print("PASS: intermediate builds do not generate installation packages")

@@ -324,6 +324,8 @@ namespace VKiPT.Utilities
             {
                 if(!hiddenButtons.Contains("quick-systems"))AddMenu(row,"Системы ▾",Accent,Surface,()=>QuickVisibilityMenu(true),false);
                 if(!hiddenButtons.Contains("quick-links"))AddMenu(row,"Группы связей ▾",Accent,Surface,()=>QuickVisibilityMenu(false),false);
+                if(!hiddenButtons.Contains("quick-commands"))AddMenu(row,"Команды ▾",Accent,Surface,()=>QuickCommandsMenu(false),false);
+                if(!hiddenButtons.Contains("quick-favorites"))AddMenu(row,"★ Избранное ▾",Accent,Surface,()=>QuickCommandsMenu(true),false);
             }
             if(!hiddenButtons.Contains("temporary-view"))
             {
@@ -421,7 +423,7 @@ namespace VKiPT.Utilities
             if(showVisibility)
             {
                 foreach(var key in groups.Keys)choices[key]=VisibilityGroupLabel(key);
-                if(ExperimentalMode.Enabled){choices["quick-systems"]="Системы (тест)";choices["quick-links"]="Группы связей (тест)";}
+                if(ExperimentalMode.Enabled){choices["quick-systems"]="Системы (тест)";choices["quick-links"]="Группы связей (тест)";choices["quick-commands"]="Поиск команд (тест)";choices["quick-favorites"]="Избранные команды (тест)";}
                 choices["temporary-view"]="Временный вид";
                 choices["vis-settings"]="Настройки видимости";
             }
@@ -598,6 +600,104 @@ namespace VKiPT.Utilities
             stack.Loaded+=(s,e)=>{if(!loaded){loaded=true;Load();}};
             stack.Unloaded+=(s,e)=>{++request;loaded=false;busy=false;};
             UpdateButtons();
+            return stack;
+        }
+
+
+        private FrameworkElement QuickCommandsMenu(bool favoritesOnly)
+        {
+            var stack=MenuHeader(favoritesOnly?"Избранные команды · Тест":"Поиск команд · Тест");
+            stack.Children.Add(Label("Команды текущего режима. ★ — закрепить, название — запросить запуск в Revit. Недоступные команды не запускаются.",Muted));
+            var search=new TextBox{Margin=new Thickness(3),MinHeight=26,ToolTip="Поиск по названию, разделу или назначению"};
+            StripFluentStyle.StyleSearch(search,PopupSurface,Ink,BorderBrushSoft,Accent);
+            stack.Children.Add(search);
+            var modes=new WrapPanel();stack.Children.Add(modes);
+            var only=new CheckBox{Content="Избранное",Foreground=Ink,IsChecked=favoritesOnly,Margin=new Thickness(4)};
+            var recentOnly=new CheckBox{Content="Недавние запросы",Foreground=Ink,Margin=new Thickness(4)};
+            var refresh=Button("Обновить",Accent,Surface);
+            modes.Children.Add(only);modes.Children.Add(recentOnly);modes.Children.Add(refresh);
+            var status=Label("Чтение команд…",Muted);stack.Children.Add(status);
+            var list=new StackPanel();stack.Children.Add(FluentScroll.Create(list,PopupSurface,BorderBrushSoft,Accent,320));
+            const string favFile="command-strip-command-favorites.txt",recentFile="command-strip-command-recent.txt";
+            var favorites=QuickCommandPreferences.Parse(StripLocal.Read(favFile),64);
+            var recent=QuickCommandPreferences.Parse(StripLocal.Read(recentFile),12);
+            VisApp.QuickCommandData data=null;
+            bool busy=false,loaded=false;
+            int request=0;
+            bool Alive()=>loaded&&!closed&&ExperimentalMode.Enabled;
+            void Render()
+            {
+                list.Children.Clear();
+                search.IsEnabled=!busy;only.IsEnabled=!busy;recentOnly.IsEnabled=!busy;refresh.IsEnabled=!busy;
+                if(data==null)return;
+                var rows=data.Rows.Where(x=>(only.IsChecked!=true||favorites.Contains(x.Id)) &&
+                    (recentOnly.IsChecked!=true||recent.Contains(x.Id)) &&
+                    QuickCommandPreferences.Matches(search.Text,x.Caption,x.Panel,x.Description))
+                    .OrderBy(x=>recentOnly.IsChecked==true?recent.IndexOf(x.Id):0)
+                    .ThenBy(x=>only.IsChecked==true?favorites.IndexOf(x.Id):favorites.Contains(x.Id)?0:1)
+                    .ThenBy(x=>x.Panel,StringComparer.CurrentCultureIgnoreCase)
+                    .ThenBy(x=>x.Caption,StringComparer.CurrentCultureIgnoreCase).ToArray();
+                foreach(var row in rows)
+                {
+                    var item=new DockPanel{Margin=new Thickness(2)};
+                    var star=Button(favorites.Contains(row.Id)?"★":"☆",Accent,Surface);
+                    star.MinWidth=30;star.IsEnabled=!busy;star.ToolTip="Добавить или убрать из избранного";
+                    DockPanel.SetDock(star,Dock.Right);item.Children.Add(star);
+                    star.Click+=(s,e)=>CrashLog.Safe(()=>{
+                        if(!Alive()||busy)return;
+                        favorites=QuickCommandPreferences.Toggle(favorites,row.Id,64);
+                        StripLocal.Save(favFile,QuickCommandPreferences.Store(favorites));Render();
+                    },"мультилента: избранные команды");
+                    var run=Button(row.Caption,Ink,Surface);
+                    run.Content=Label(row.Caption+"  ·  "+row.Panel,row.Available?Ink:Muted);
+                    run.HorizontalContentAlignment=HorizontalAlignment.Left;
+                    run.IsEnabled=!busy&&row.Available;
+                    run.ToolTip=(row.Description??"")+(row.Available?"":"\n"+row.Reason);
+                    ToolTipService.SetShowOnDisabled(run,true);
+                    run.Click+=(s,e)=>CrashLog.Safe(()=>{
+                        if(!Alive()||busy||data==null||!row.Available)return;
+                        var expected=data;busy=true;status.Text="Запрос запуска…";Render();
+                        int ticket=++request;
+                        visService.PostQuickCommand(expected,row,()=>Alive()&&ticket==request,error=>{
+                            // Save an accepted request even if Revit opens a modal command
+                            // and the popup is unloaded before its dispatcher callback.
+                            if(error==null)
+                            {
+                                var latest=QuickCommandPreferences.Parse(StripLocal.Read(recentFile),12);
+                                recent=QuickCommandPreferences.Remember(latest,row.Id,12);
+                                StripLocal.Save(recentFile,QuickCommandPreferences.Store(recent));
+                            }
+                            Dispatcher.BeginInvoke(new Action(()=>{
+                                if(!Alive()||ticket!=request)return;
+                                busy=false;
+                                if(error!=null){status.Text=error;Render();return;}
+                                CloseMenu();
+                            }));
+                        });
+                    },"мультилента: запуск команды");
+                    item.Children.Add(run);list.Children.Add(item);
+                }
+                if(rows.Length==0)list.Children.Add(Label("Нет подходящих команд. Избранное других режимов сохраняется.",Muted));
+            }
+            void Load()
+            {
+                if(!Alive()||busy)return;
+                busy=true;data=null;Render();status.Text="Чтение команд…";
+                int ticket=++request;
+                visService.ReadQuickCommands((value,error)=>Dispatcher.BeginInvoke(new Action(()=>{
+                    if(!Alive()||ticket!=request)return;
+                    busy=false;data=value;
+                    status.Text=error??(value==null?"Нет данных":value.Context.ViewName+" · команд "+value.Rows.Count);
+                    Render();
+                })));
+            }
+            search.TextChanged+=(s,e)=>Render();
+            only.Checked+=(s,e)=>Render();only.Unchecked+=(s,e)=>Render();
+            recentOnly.Checked+=(s,e)=>Render();recentOnly.Unchecked+=(s,e)=>Render();
+            refresh.Click+=(s,e)=>Load();
+            stack.Loaded+=(s,e)=>{if(!loaded){loaded=true;Load();}};
+            stack.Unloaded+=(s,e)=>{++request;loaded=false;busy=false;};
+            Render();
             return stack;
         }
 
