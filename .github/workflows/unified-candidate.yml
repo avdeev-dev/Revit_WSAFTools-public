@@ -1,7 +1,7 @@
 name: WFAS Tools unified candidate
 on:
   push:
-    branches: ['dev/unified-development-2.0']
+    branches: ['main', 'dev/unified-development-2.0']
   workflow_dispatch:
 permissions:
   contents: read
