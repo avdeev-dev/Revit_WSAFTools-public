@@ -1,0 +1,45 @@
+name: Pin accepted Update3 components (one-time)
+on:
+  push:
+    branches: ['dev/unified-development-2.0']
+    paths: ['.github/workflows/pin-update3-components.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  pin:
+    if: github.ref == 'refs/heads/dev/unified-development-2.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Pin verified accepted components
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pin() {
+            local year="$1" id="$2" digest="$3"
+            local root="$RUNNER_TEMP/accepted-$year"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" --jq .digest)" = "sha256:$digest"
+            gh run download 49014349493 --repo "$GITHUB_REPOSITORY" --name "Tools-Update3-CMD-FirstInstall-Revit$year" --dir "$root"
+            python3 tools/update3/pin_components.py "$root" 'WFAS_Tools' "$year" '4.8.0' 'e2a5c4eed0617aa33cb0ab43ddb870d84ecdba1b' '4.7.9' '49014349493' "$id" "$digest"
+          }
+          pin 2024 16634206011 0753e7ee5c44fb77548382f3b6a3b3c34ca3a319b79a2e6de935f9a2b3967d78
+          pin 2025 16633589737 7198484ef6829a108ca2fbbd2ea19f1ed3c6d977f55cffde71bb867114091683
+          pin 2026 16633917411 edd07ce0a00e48011d4a4835d5f5763ca72a691152eb2e9c006050989a7e2f61
+          pin 2027 16634210543 52f387d13575211d9687ee0436ca338d57236a4272b205d6b251e768775533ef
+          git add -f tools/update3/components/Bootstrap-3.0.1/Loader-4.7.9
+          if git diff --cached --quiet; then
+            echo "All component pins already present"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "build(update3): pin accepted Bootstrap 3.0.1 and Loader 4.7.9"
+          git push origin HEAD:refs/heads/dev/unified-development-2.0
