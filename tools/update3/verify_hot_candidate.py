@@ -71,5 +71,22 @@ def main():
     print("New Core SHA256:",b[5])
     print("PASS core-only package; live Revit activation not tested")
 
+def reuse():
+    _,root,stage,product,year,version,commit=sys.argv[1:]
+    _,files,core=inspect(Path(root),product,year,version,commit)
+    stage=Path(stage)
+    manifest=product+".addin"
+    require((stage/manifest).read_bytes()==files[manifest],"manifest changed; reuse denied")
+    for name,data in files.items():
+        if name!=core and name!=manifest:
+            dest=stage/name
+            require(dest.is_file(),"compiled component missing: "+name)
+            dest.write_bytes(data)
+            require(dest.read_bytes()==data,"reuse readback failed: "+name)
+    print("PASS exact verified baseline non-hot bytes reused",product,year,version)
+
 if __name__=="__main__":
-    main()
+    if len(sys.argv)>1 and sys.argv[1]=="--reuse":
+        reuse()
+    else:
+        main()

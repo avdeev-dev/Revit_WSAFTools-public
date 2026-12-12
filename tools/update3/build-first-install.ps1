@@ -35,6 +35,13 @@ Copy-Item $bootstrap "$stage/bootstrap/VKiPT.Utilities.Bootstrap.Update3.dll"
 Copy-Item $loader "$stage/version/VKiPT.Utilities.dll"
 Copy-Item $core "$stage/version/VKiPT.Utilities.Core.dll"
 Copy-Item 'tools/update3/WFAS_Tools.addin' "$stage/WFAS_Tools.addin"
+# Hot-test packages carry the exact verified baseline non-hot binaries.
+if($env:WFAS_HOT_BASELINE){
+    python tools/update3/verify_hot_candidate.py --reuse $env:WFAS_HOT_BASELINE $stage 'WFAS_Tools' $RevitVersion '4.8.0' '4224511b8e30fbd8489b1903bf12bc47ed8f035b'
+    if($LASTEXITCODE -ne 0){throw 'Pinned baseline reuse rejected'}
+    $bootstrap=Join-Path $stage 'bootstrap/VKiPT.Utilities.Bootstrap.Update3.dll'
+    $loader=Join-Path $stage 'version/VKiPT.Utilities.dll'
+}
 python tools/update3/test_pack.py
 if($LASTEXITCODE -ne 0){throw 'Update3 packer regression failed'}
 $seedOut=Join-Path $env:RUNNER_TEMP ("WFAS_Update3_Seed_"+[guid]::NewGuid().ToString('N'))

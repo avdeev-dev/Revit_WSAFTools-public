@@ -45,6 +45,16 @@ jobs:
           dotnet-version: |
             8.0.x
             10.0.x
+      - name: Download verified baseline for core-only packaging
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $year = '${{ matrix.year }}'
+          $baseline = Join-Path $env:RUNNER_TEMP 'wfas-hot-baseline'
+          gh run download 48798315939 --repo $env:GITHUB_REPOSITORY --name "Tools-Update3-CMD-FirstInstall-Revit$year" --dir $baseline
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned baseline artifact unavailable' }
+          "WFAS_HOT_BASELINE=$baseline" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Build script-free CMD Update3 first-install package (acceptance candidate)
         shell: pwsh
         run: ./tools/update3/build-first-install.ps1 -RevitVersion '${{ matrix.year }}'
@@ -55,8 +65,6 @@ jobs:
         run: |
           $year = '${{ matrix.year }}'
           $baseline = Join-Path $env:RUNNER_TEMP 'wfas-hot-baseline'
-          gh run download 48798315939 --repo $env:GITHUB_REPOSITORY --name "Tools-Update3-CMD-FirstInstall-Revit$year" --dir $baseline
-          if ($LASTEXITCODE -ne 0) { throw 'Pinned baseline artifact unavailable; no hot candidate published' }
           python tools/update3/verify_hot_candidate.py $baseline "tasks-output/UPDATE3_CMD_INITIAL_INSTALL/Revit$year" 'WFAS_Tools' $year '4.8.0' '4.8.1' '4224511b8e30fbd8489b1903bf12bc47ed8f035b' $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'Hot compatibility check failed; no hot candidate published' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
