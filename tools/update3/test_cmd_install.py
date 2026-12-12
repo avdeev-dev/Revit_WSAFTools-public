@@ -150,6 +150,64 @@ def main(archive,product,folder,bootstrap,year,version):
         output=run_cmd(tmp,commands,env)
         require("STOP: installation blocked" in output and addin.read_bytes()==original,"repeat install blocked")
 
+        # Model the administrator's manual recovery procedure, ONLY inside
+        # this disposable Windows profile. No repair script is distributed.
+        store=local/"WFAS"/"Update3"/product/year
+        store.mkdir(parents=True)
+        (store/"state.txt").write_bytes(b"synthetic old state; not a valid runtime descriptor")
+        (store/"source.txt").write_bytes(b"old source")
+        (store/"theme.txt").write_bytes(b"Dark\n")
+        (install_dir/bootstrap).write_bytes(b"synthetic damaged Bootstrap")
+        other_store=local/"WFAS"/"Update3"/"OtherPlugin"/year
+        other_store.mkdir(parents=True)
+        (other_store/"state.txt").write_bytes(b"other state")
+        paths=(addin,install_dir,store)
+        labels=("manifest","bootstrap","store")
+        def snapshot(p):
+            if p.is_file(): return {".":hashlib.sha256(p.read_bytes()).hexdigest()}
+            if p.is_dir(): return {f.relative_to(p).as_posix():hashlib.sha256(f.read_bytes()).hexdigest() for f in p.rglob("*") if f.is_file()}
+            return None
+        def copy_path(src,dst):
+            if dst.exists(): raise FileExistsError(dst)
+            if src.is_dir(): shutil.copytree(src,dst)
+            else: shutil.copy2(src,dst)
+        expected=[snapshot(p) for p in paths]
+        backup=tmp/"verified recovery backup";backup.mkdir()
+        for p,label,identity in zip(paths,labels,expected):
+            copy_path(p,backup/label)
+            require(snapshot(backup/label)==identity,"recovery backup verified "+label)
+        def untouched():
+            return sibling.read_bytes()==b"other product" and (other_store/"state.txt").read_bytes()==b"other state"
+        def restore_missing():
+            # Restore directories/state first, activate old manifest last.
+            for i in (1,2,0):
+                p=paths[i]
+                if not p.exists(): copy_path(backup/labels[i],p)
+                require(snapshot(p)==expected[i],"restore exact "+labels[i])
+        for count in (1,2,3):
+            quarantine=tmp/("interrupted recovery "+str(count));quarantine.mkdir()
+            for p,label in list(zip(paths,labels))[:count]: p.rename(quarantine/label)
+            require(not addin.exists(),"interruption leaves manifest inactive "+str(count))
+            restore_missing()
+            require(untouched(),"interruption preserves other product "+str(count))
+        quarantine=tmp/"old installation quarantine";quarantine.mkdir()
+        for p,label in zip(paths,labels): p.rename(quarantine/label)
+        output=run_cmd(tmp,commands,env)
+        require(any(line.strip().endswith("INSTALL_OK") for line in output.splitlines()),"clean reinstall after verified backup")
+        require(not store.exists(),"old state not copied into new store")
+        require(snapshot(install_dir)==snapshot(product_root/"PAYLOAD"/folder),"reinstall payload verified")
+        require(snapshot(addin)==snapshot(product_root/"PAYLOAD"/(folder+".addin")),"reinstall manifest verified")
+        # Simulate a failed startup with a newly created store.
+        store.mkdir(parents=True)
+        (store/"state.txt").write_bytes(b"synthetic failed new state")
+        failed=tmp/"failed replacement quarantine";failed.mkdir()
+        for p,label in zip(paths,labels): p.rename(failed/label)
+        restore_missing()
+        require(all(snapshot(backup/l)==v for l,v in zip(labels,expected)),"original backup retained")
+        require(untouched(),"recovery leaves unrelated install and store untouched")
+        print("PASS isolated Windows recovery filesystem rehearsal; no live Revit")
+
+
 if __name__=="__main__":
     if len(sys.argv)!=7: raise SystemExit("test_cmd_install.py archive product folder bootstrap year version")
     main(*sys.argv[1:])
