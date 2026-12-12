@@ -367,6 +367,158 @@ namespace VKiPT.Utilities
                     throw new InvalidOperationException("Revit не изменил видимость рабочего набора. Проверьте шаблон вида.");
             });
 
+
+        // Experimental quick visibility. Collect only on explicit popup refresh/action, never on Idling.
+        internal sealed class QuickVisibilityRow
+        {
+            internal string Name;
+            internal long Id;
+            internal int Count;
+            internal bool On;
+        }
+
+        internal sealed class QuickVisibilityData
+        {
+            internal VisSnapshot Context;
+            internal bool TemporaryActive;
+            internal List<QuickVisibilityRow> Rows = new List<QuickVisibilityRow>();
+        }
+
+        static void RequireQuickVisibility()
+        {
+            if (!ExperimentalMode.Enabled || !Permissions.Allowed("VisPane"))
+                throw new InvalidOperationException("Быстрая видимость доступна только в режиме «Тест» при наличии прав.");
+        }
+
+        static Dictionary<string,List<ElementId>> CollectQuickSystems(Document doc, View v)
+        {
+            var result = new Dictionary<string,List<ElementId>>(StringComparer.CurrentCultureIgnoreCase);
+            var categories = new List<BuiltInCategory> {
+                BuiltInCategory.OST_PipeCurves, BuiltInCategory.OST_PipeFitting,
+                BuiltInCategory.OST_PipeAccessory, BuiltInCategory.OST_PipeInsulations
+            };
+            // A view-scoped collector in the host document: linked models are never edited.
+            var elements = new FilteredElementCollector(doc,v.Id)
+                .WhereElementIsNotElementType().WherePasses(new ElementMulticategoryFilter(categories));
+            foreach (var e in elements)
+            {
+                // Insulation follows the abbreviation of its host, not its own family/type name.
+                var source = e is InsulationLiningBase insulation ? doc.GetElement(insulation.HostElementId) : e;
+                var name = source?.get_Parameter(BuiltInParameter.RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM)?.AsString()?.Trim();
+                if (string.IsNullOrWhiteSpace(name)) continue;
+                if (!result.TryGetValue(name,out var ids)) result[name]=ids=new List<ElementId>();
+                ids.Add(e.Id);
+            }
+            return result;
+        }
+
+        internal void ReadQuickVisibility(bool systems, Action<QuickVisibilityData,string> completed)
+        {
+            if (_disposed) { completed(null,"Служба видимости закрыта."); return; }
+            if (!Bridge.TryRun(app=>{
+                QuickVisibilityData data=null;
+                string error=null;
+                try
+                {
+                    RequireQuickVisibility();
+                    if (_disposed) throw new InvalidOperationException("Служба видимости закрыта.");
+                    var doc=app.ActiveUIDocument?.Document;
+                    var v=ActiveView(app);
+                    if (doc==null || !Supported(v)) throw new InvalidOperationException("Откройте план, разрез или 3D-вид.");
+                    if (doc.IsReadOnly) throw new InvalidOperationException("Модель доступна только для чтения.");
+                    data=new QuickVisibilityData { Context=new VisSnapshot {
+                        SourceDocument=doc, SourceViewUid=v.UniqueId, ViewName=v.Name, ViewOk=true
+                    }};
+                    if (systems)
+                    {
+                        if (!v.CanUseTemporaryVisibilityModes())
+                            throw new InvalidOperationException("Временное скрытие/изоляция на этом виде недоступно.");
+                        data.TemporaryActive=v.IsTemporaryHideIsolateActive();
+                        // A pre-existing Revit temporary mode is not silently overwritten or combined.
+                        if (!data.TemporaryActive)
+                            data.Rows=CollectQuickSystems(doc,v).Select(x=>new QuickVisibilityRow {
+                                Name=x.Key, Count=x.Value.Count
+                            }).OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
+                    }
+                    else
+                        data.Rows=new FilteredElementCollector(doc).OfClass(typeof(RevitLinkType)).Cast<RevitLinkType>()
+                            .Where(x=>!x.IsNestedLink).OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase)
+                            .ThenBy(x=>x.Id.Value).Select(x=>new QuickVisibilityRow {
+                                Name=x.Name, Id=x.Id.Value, On=!x.IsHidden(v)
+                            }).ToList();
+                }
+                catch(Exception ex) { data=null; error=ex.Message; CrashLog.Write(ex,"быстрая видимость: чтение"); }
+                completed(data,error);
+            },out var reason)) completed(null,reason);
+        }
+
+        internal void ApplyQuickSystems(QuickVisibilityData expected, string[] selected, bool isolate, bool reset, Action<string> completed)
+        {
+            if (_disposed) { completed("Служба видимости закрыта."); return; }
+            Do(expected?.Context, app=>{
+                RequireQuickVisibility();
+                return InView(app,"WFAS: временная видимость систем",(doc,v)=>{
+                    if (!v.CanUseTemporaryVisibilityModes())
+                        throw new InvalidOperationException("Временное скрытие/изоляция недоступно.");
+                    var active=v.IsTemporaryHideIsolateActive();
+                    if (active!=expected.TemporaryActive)
+                        throw new InvalidOperationException("Режим временной видимости изменился. Обновите список.");
+                    if (reset)
+                    {
+                        if (!active) throw new InvalidOperationException("Временное скрытие/изоляция уже отключено.");
+                        v.DisableTemporaryViewMode(TemporaryViewMode.TemporaryHideIsolate);
+                        return;
+                    }
+                    if (active) throw new InvalidOperationException("Сначала явно сбросьте существующее временное скрытие/изоляцию.");
+                    var names=new HashSet<string>(selected??Array.Empty<string>(),StringComparer.CurrentCultureIgnoreCase);
+                    if (names.Count==0) throw new InvalidOperationException("Выберите хотя бы одну систему.");
+                    var fresh=CollectQuickSystems(doc,v);
+                    if (names.Any(x=>!fresh.ContainsKey(x)))
+                        throw new InvalidOperationException("Состав систем изменился. Обновите список.");
+                    var ids=names.SelectMany(x=>fresh[x]).Distinct().ToList();
+                    if (ids.Count==0) throw new InvalidOperationException("Нет элементов выбранных систем.");
+                    // Do not expand groups implicitly or apply incomplete group visibility.
+                    foreach (var id in ids)
+                    {
+                        var e=doc.GetElement(id);
+                        if (e==null || e.GroupId!=ElementId.InvalidElementId || (!isolate && !e.CanBeHidden(v)))
+                            throw new InvalidOperationException("Выбранные системы содержат элемент группы или недоступный элемент. Операция отменена.");
+                    }
+                    if (isolate) v.IsolateElementsTemporary(ids);
+                    else v.HideElementsTemporary(ids);
+                });
+            },completed);
+        }
+
+        internal void ApplyQuickLinks(QuickVisibilityData expected, long[] selected, bool visible, Action<string> completed)
+        {
+            if (_disposed) { completed("Служба видимости закрыта."); return; }
+            Do(expected?.Context, app=>{
+                RequireQuickVisibility();
+                return InView(app,"WFAS: видимость группы связей",(doc,v)=>{
+                    if (selected==null || selected.Length==0) throw new InvalidOperationException("Выберите связанные файлы.");
+                    var ids=new List<ElementId>();
+                    foreach(var key in selected.Distinct())
+                    {
+                        var id=new ElementId(key);
+                        var link=doc.GetElement(id) as RevitLinkType;
+                        if (link==null || link.IsNestedLink) throw new InvalidOperationException("Связанный файл больше недоступен. Обновите список.");
+                        if (link.IsHidden(v)==visible) ids.Add(id);
+                    }
+                    if (ids.Count>0)
+                    {
+                        if (visible) v.UnhideElements(ids); else v.HideElements(ids);
+                    }
+                    foreach(var key in selected)
+                    {
+                        var link=doc.GetElement(new ElementId(key)) as RevitLinkType;
+                        if (link==null || link.IsHidden(v)==visible)
+                            throw new InvalidOperationException("Revit не применил видимость группы. Проверьте шаблон вида.");
+                    }
+                });
+            },completed);
+        }
+
         // ------------------------------------------------------------ полупрозрачность (временный вид)
 
         static readonly Guid TempSchemaGuid = new Guid("E2B7A95C-41D6-4C8E-9F3A-6D0B2C8E7A14");

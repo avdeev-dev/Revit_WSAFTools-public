@@ -46,6 +46,7 @@ namespace VKiPT.Utilities
         private DateTime taskDate=DateTime.Today;
         private bool showTasks,showVisibility;
         private bool fullLists;
+        private bool experimentalMenus;
         private readonly HashSet<string> hiddenButtons;
         private readonly TkApp taskService;
         private readonly VisApp visService;
@@ -231,13 +232,16 @@ namespace VKiPT.Utilities
             return b;
         }
         private static TextBlock Label(string s,Brush color,bool bold=false)=>new TextBlock{Text=s,Foreground=color,FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(5,0,5,0),TextWrapping=TextWrapping.Wrap};
-        private void AddMenu(StackPanel row,string title,Brush fg,Brush bg,Func<FrameworkElement> build)
+        private void AddMenu(StackPanel row,string title,Brush fg,Brush bg,Func<FrameworkElement> build,bool hover=true)
         {
             var button=Button(title,fg,bg);
             SizeStripButton(button);
             menus[button]=build;
-            button.MouseEnter+=(s,e)=>{if(pinned)return;closeTimer.Stop();pending=button;pendingBuild=build;openTimer.Stop();openTimer.Start();};
-            button.MouseLeave+=(s,e)=>{if(ReferenceEquals(pending,button))openTimer.Stop();ScheduleClose();};
+            if(hover)
+            {
+                button.MouseEnter+=(s,e)=>{if(pinned)return;closeTimer.Stop();pending=button;pendingBuild=build;openTimer.Stop();openTimer.Start();};
+                button.MouseLeave+=(s,e)=>{if(ReferenceEquals(pending,button))openTimer.Stop();ScheduleClose();};
+            }
             button.Click+=(s,e)=>{openTimer.Stop();if(ReferenceEquals(active,button)&&pinned)CloseMenu();else CrashLog.Safe(()=>OpenMenu(button,build,true),"командная строка: открытие");};
             row.Children.Add(button);
         }
@@ -305,6 +309,7 @@ namespace VKiPT.Utilities
         private void RenderVisibility()
         {
             temporaryViewButton=null;
+            experimentalMenus=ExperimentalMode.Enabled;
             ClearRow(visibilityRow);
             ClearRow(visibilityActions);
             if(visService==null||!showVisibility)return;
@@ -314,6 +319,11 @@ namespace VKiPT.Utilities
             {
                 string key=group.Key;
                 if(!hiddenButtons.Contains(key))AddMenu(row,VisibilityGroupLabel(key)+" ▾",Ink,Surface,()=>VisibilityMenu(key));
+            }
+            if(experimentalMenus)
+            {
+                if(!hiddenButtons.Contains("quick-systems"))AddMenu(row,"Системы ▾",Accent,Surface,()=>QuickVisibilityMenu(true),false);
+                if(!hiddenButtons.Contains("quick-links"))AddMenu(row,"Группы связей ▾",Accent,Surface,()=>QuickVisibilityMenu(false),false);
             }
             if(!hiddenButtons.Contains("temporary-view"))
             {
@@ -411,6 +421,7 @@ namespace VKiPT.Utilities
             if(showVisibility)
             {
                 foreach(var key in groups.Keys)choices[key]=VisibilityGroupLabel(key);
+                if(ExperimentalMode.Enabled){choices["quick-systems"]="Системы (тест)";choices["quick-links"]="Группы связей (тест)";}
                 choices["temporary-view"]="Временный вид";
                 choices["vis-settings"]="Настройки видимости";
             }
@@ -453,6 +464,143 @@ namespace VKiPT.Utilities
             stack.Children.Add(visView);
             return stack;
         }
+
+        // The first Multi-ribbon 2.0 modules are opt-in through the existing Test mode.
+        // No new Loader entry point, no API call from WPF, no full model scan on hover.
+        private FrameworkElement QuickVisibilityMenu(bool systems)
+        {
+            var stack=MenuHeader(systems?"Системы · Тест":"Группы связей · Тест");
+            var hint=Label(systems
+                ?"Трубы, фитинги, арматура и изоляция основной модели на активном виде. Скрытие/изоляция временные. Изоляция скрывает и остальные категории."
+                :"Выберите несколько связанных файлов. Изменяется обычная настройка видимости типов на активном виде; для временной работы включите «Временный вид» заранее. Модели связей не редактируются.",Muted);
+            stack.Children.Add(hint);
+            var search=new TextBox{Margin=new Thickness(3),MinHeight=26,ToolTip="Поиск по названию"};
+            StripFluentStyle.StyleSearch(search,PopupSurface,Ink,BorderBrushSoft,Accent);
+            stack.Children.Add(search);
+            var status=Label("Чтение активного вида…",Muted);stack.Children.Add(status);
+            var selectionStatus=Label("",Muted);stack.Children.Add(selectionStatus);
+            var tools=new WrapPanel();stack.Children.Add(tools);
+            var all=Button("Выбрать найденные",Ink,Surface);
+            var clear=Button("Снять выбор",Ink,Surface);
+            var refresh=Button("Обновить",Accent,Surface);
+            var onlyFavorites=new CheckBox{Content="Только избранное",Foreground=Ink,Margin=new Thickness(4),VerticalAlignment=VerticalAlignment.Center};
+            tools.Children.Add(all);tools.Children.Add(clear);tools.Children.Add(refresh);
+            if(systems)tools.Children.Add(onlyFavorites);
+            var list=new StackPanel();
+            stack.Children.Add(FluentScroll.Create(list,PopupSurface,BorderBrushSoft,Accent,280));
+            var actions=new WrapPanel();stack.Children.Add(actions);
+            var hide=Button(systems?"Скрыть временно":"Скрыть выбранные",Ink,Surface);
+            var show=Button(systems?"Изолировать":"Показать выбранные",Accent,BlueBg);
+            var reset=Button("Сбросить изоляцию Revit",Ink,Surface);
+            reset.ToolTip="Сбрасывает всё временное скрытие/изоляцию на данном виде, включая выполненное вручную.";
+            actions.Children.Add(hide);actions.Children.Add(show);
+            var confirmReset=new CheckBox{Content=Label("Сбросить и ручное временное скрытие",Ink),Foreground=Ink,Margin=new Thickness(4),Visibility=Visibility.Collapsed};
+            if(systems){stack.Children.Add(confirmReset);actions.Children.Add(reset);}
+            var favorites=new HashSet<string>(StripLocal.Read("command-strip-systems-favorites.txt")
+                .Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries),StringComparer.CurrentCultureIgnoreCase);
+            var selected=new HashSet<VisApp.QuickVisibilityRow>();
+            VisApp.QuickVisibilityData data=null;
+            bool busy=false,loaded=false;
+            int request=0;
+
+            bool Alive()=>!closed && ExperimentalMode.Enabled && stack.IsLoaded;
+            IEnumerable<VisApp.QuickVisibilityRow> Filtered()
+            {
+                if(data==null)return Enumerable.Empty<VisApp.QuickVisibilityRow>();
+                var q=search.Text.Trim();
+                return data.Rows.Where(x=>(!systems||onlyFavorites.IsChecked!=true||favorites.Contains(x.Name))
+                    && (q.Length==0||x.Name.IndexOf(q,StringComparison.CurrentCultureIgnoreCase)>=0));
+            }
+            void UpdateButtons()
+            {
+                bool available=data!=null&&!busy&&ExperimentalMode.Enabled;
+                bool editable=available&&(!systems||!data.TemporaryActive);
+                list.IsEnabled=editable;search.IsEnabled=editable;onlyFavorites.IsEnabled=editable;
+                all.IsEnabled=editable;clear.IsEnabled=editable;refresh.IsEnabled=!busy;
+                hide.IsEnabled=editable&&selected.Count>0;show.IsEnabled=editable&&selected.Count>0;
+                selectionStatus.Text="Выбрано: "+selected.Count+(selected.Count>0?" · вне поиска: "+selected.Count(x=>!Filtered().Contains(x)):"");
+                confirmReset.Visibility=systems&&data!=null&&data.TemporaryActive?Visibility.Visible:Visibility.Collapsed;
+                confirmReset.IsEnabled=available;
+                reset.IsEnabled=available&&systems&&data.TemporaryActive&&confirmReset.IsChecked==true;
+            }
+            void Render()
+            {
+                list.Children.Clear();
+                if(data!=null)
+                {
+                    var rows=Filtered().OrderByDescending(x=>systems&&favorites.Contains(x.Name)).ThenBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
+                    foreach(var row in rows)
+                    {
+                        var item=new DockPanel{Margin=new Thickness(2)};
+                        if(systems)
+                        {
+                            var star=Button(favorites.Contains(row.Name)?"★":"☆",Accent,Surface);
+                            star.MinWidth=30;star.ToolTip="Закрепить систему в избранном на этом компьютере";
+                            DockPanel.SetDock(star,Dock.Right);item.Children.Add(star);
+                            star.Click+=(s,e)=>CrashLog.Safe(()=>{
+                                if(!Alive()||busy)return;
+                                if(!favorites.Add(row.Name))favorites.Remove(row.Name);
+                                StripLocal.Save("command-strip-systems-favorites.txt",string.Join("\n",favorites.OrderBy(x=>x,StringComparer.CurrentCultureIgnoreCase)));
+                                Render();
+                            },"мультилента: избранные системы");
+                        }
+                        var check=new CheckBox{Content=Label((systems?"":row.On?"✓  ":"○  ")+row.Name+(systems?" · "+row.Count:""),Ink),Foreground=Ink,
+                            IsChecked=selected.Contains(row),ToolTip=systems?row.Name:row.Name+" · ID "+row.Id,Margin=new Thickness(3),VerticalAlignment=VerticalAlignment.Center};
+                        check.Checked+=(s,e)=>{selected.Add(row);UpdateButtons();};
+                        check.Unchecked+=(s,e)=>{selected.Remove(row);UpdateButtons();};
+                        item.Children.Add(check);list.Children.Add(item);
+                    }
+                    if(rows.Length==0)list.Children.Add(Label(systems&&data.TemporaryActive?"Сначала сбросьте временное скрытие/изоляцию.":"Нет подходящих элементов.",Muted));
+                }
+                UpdateButtons();
+            }
+            void Load(string notice=null)
+            {
+                if(!Alive()||busy)return;
+                busy=true;data=null;selected.Clear();confirmReset.IsChecked=false;Render();status.Text="Чтение активного вида…";
+                int ticket=++request;
+                visService.ReadQuickVisibility(systems,(value,error)=>Dispatcher.BeginInvoke(new Action(()=>{
+                    if(!Alive()||ticket!=request)return;
+                    busy=false;data=value;
+                    status.Text=error??(notice==null?"":notice+" · ")+(value==null?"Нет данных":value.Context.ViewName+(value.TemporaryActive?" · временный режим активен":" · "+value.Rows.Count));
+                    Render();
+                })));
+            }
+            void Apply(bool positive,bool resetMode=false)
+            {
+                if(!Alive()||busy||data==null)return;
+                if(resetMode)
+                {
+                    // Require an explicit in-popup confirmation; do not open an unowned modal window.
+                    if(!systems||!data.TemporaryActive||confirmReset.IsChecked!=true)return;
+                }
+                else if(selected.Count==0||data.TemporaryActive)return;
+                var expected=data;
+                var names=selected.Select(x=>x.Name).ToArray();
+                var ids=selected.Select(x=>x.Id).ToArray();
+                busy=true;UpdateButtons();status.Text="Применение…";
+                int ticket=++request;
+                Action<string> done=error=>Dispatcher.BeginInvoke(new Action(()=>{
+                    if(!Alive()||ticket!=request)return;
+                    busy=false;Load(error??"Готово");
+                }));
+                if(systems)visService.ApplyQuickSystems(expected,names,positive,resetMode,done);
+                else visService.ApplyQuickLinks(expected,ids,positive,done);
+            }
+            search.TextChanged+=(s,e)=>Render();
+            onlyFavorites.Checked+=(s,e)=>Render();onlyFavorites.Unchecked+=(s,e)=>Render();
+            all.Click+=(s,e)=>{foreach(var row in Filtered())selected.Add(row);Render();};
+            clear.Click+=(s,e)=>{selected.Clear();Render();};
+            refresh.Click+=(s,e)=>Load();
+            hide.Click+=(s,e)=>Apply(false);show.Click+=(s,e)=>Apply(true);
+            confirmReset.Checked+=(s,e)=>UpdateButtons();confirmReset.Unchecked+=(s,e)=>UpdateButtons();
+            reset.Click+=(s,e)=>Apply(false,true);
+            stack.Loaded+=(s,e)=>{if(!loaded){loaded=true;Load();}};
+            stack.Unloaded+=(s,e)=>{++request;loaded=false;busy=false;};
+            UpdateButtons();
+            return stack;
+        }
+
         private void OpenMenu(Button b,Func<FrameworkElement> build,bool pin)
         {
             if(closed||!IsVisible||b==null||build==null)return;
@@ -484,6 +632,7 @@ namespace VKiPT.Utilities
         internal void Pulse()
         {
             if(closed)return;
+            if(experimentalMenus!=ExperimentalMode.Enabled){CloseMenu();RenderTasks();RenderVisibility();}
             UpdateTemporaryViewButton();
             if(showTasks&&!flyout.IsOpen&&(taskSignature!=TaskSignature()||taskDate!=DateTime.Today)){taskDate=DateTime.Today;CloseMenu();RenderTasks();RenderVisibility();}
             StripNative.GetWindowThreadProcessId(StripNative.GetForegroundWindow(),out var fg);

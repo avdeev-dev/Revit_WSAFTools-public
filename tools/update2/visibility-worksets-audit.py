@@ -55,3 +55,17 @@ assert "TextWrapping=compact?TextWrapping.Wrap" in pane and "if(compact)b.MinHei
 assert "OpenLinkGraphics" not in app and "LinkRow(" not in pane
 assert "NativeGraphicsOpened" not in pane and "NativeGraphicsOpened" not in strip
 print("PASS: link type, explicit workset settings, pending guard, wrapped names; no redundant VG shortcuts")
+
+# Multi-ribbon 2.0: experiment-only, click-to-load, transaction/API guards.
+assert 'experimentalMenus=ExperimentalMode.Enabled;' in strip
+assert 'if(experimentalMenus)' in strip and 'QuickVisibilityMenu(true),false' in strip
+assert 'QuickVisibilityMenu(false),false' in strip and 'if(hover)' in strip
+assert 'if(experimentalMenus!=ExperimentalMode.Enabled)' in strip
+assert 'RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM' in app and 'InsulationLiningBase' in app
+assert 'RequireQuickVisibility();' in app and 'Bridge.TryRun(app=>' in app
+assert 'v.IsolateElementsTemporary(ids)' in app and 'v.HideElementsTemporary(ids)' in app
+assert 'v.DisableTemporaryViewMode(TemporaryViewMode.TemporaryHideIsolate)' in app
+assert 'active!=expected.TemporaryActive' in app and 'if (active) throw' in app
+assert 'Do(expected?.Context' in app and 'v.UnhideElements(ids)' in app
+assert 'CollectQuickSystems(doc,v)' in app and 'e.GroupId!=ElementId.InvalidElementId' in app
+print("PASS: experimental quick system and link visibility source guards")
