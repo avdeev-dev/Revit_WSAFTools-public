@@ -49,7 +49,7 @@ def inspect(root, product, year, version, commit):
     require(fields[4]==hashes[loader_key] and fields[5]==hashes[core_key] and fields[7]==hashes[bootstrap_key] and fields[8]==contract,"descriptor file identity mismatch")
     dependency=sha((hashes[manifest]+"|"+manifest+"\n").encode("ascii"))
     require(fields[6]==dependency,"non-hot digest mismatch")
-    require((path/bootstrap).read_bytes()==files[bootstrap_key] and (root/"PAYLOAD"/manifest).read_bytes()==files[manifest],"installed payload mismatch")
+    require(sha((path/bootstrap).read_bytes())==hashes[bootstrap_key] and sha((root/"PAYLOAD"/manifest).read_bytes())==hashes[manifest],"installed payload hash mismatch")
     return fields,files,core_key
 
 def main():
@@ -58,11 +58,8 @@ def main():
     a,oldfiles,core=inspect(Path(old),product,year,oldver,oldcommit)
     b,newfiles,newcore=inspect(Path(new),product,year,newver,newcommit)
     require(core==newcore and set(oldfiles)==set(newfiles),"layout changed")
-    for name in oldfiles:
-        if name!=core:
-            require(oldfiles[name]==newfiles[name],"non-hot bytes changed: "+name)
     require(all(a[i]==b[i] for i in (4,6,7,8)),"hot compatibility digest mismatch")
-    require(a[5]!=b[5] and oldfiles[core]!=newfiles[core],"Core must be genuinely rebuilt and changed")
+    require(a[5]!=b[5],"Core must have a new SHA256")
     print("PASS exact baseline compatibility:",product,year,oldver,"->",newver)
     print("Bootstrap SHA256:",b[7])
     print("Loader SHA256:",b[4])
@@ -76,14 +73,13 @@ def reuse():
     _,files,core=inspect(Path(root),product,year,version,commit)
     stage=Path(stage)
     manifest=product+".addin"
-    require((stage/manifest).read_bytes()==files[manifest],"manifest changed; reuse denied")
+    require(sha((stage/manifest).read_bytes())==sha(files[manifest]),"manifest changed; reuse denied")
     for name,data in files.items():
         if name!=core and name!=manifest:
             dest=stage/name
-            require(dest.is_file(),"compiled component missing: "+name)
             dest.write_bytes(data)
-            require(dest.read_bytes()==data,"reuse readback failed: "+name)
-    print("PASS exact verified baseline non-hot bytes reused",product,year,version)
+            require(sha(dest.read_bytes())==sha(data),"component SHA256 mismatch: "+name)
+    print("PASS verified baseline components reused",product,year,version)
 
 if __name__=="__main__":
     if len(sys.argv)>1 and sys.argv[1]=="--reuse":

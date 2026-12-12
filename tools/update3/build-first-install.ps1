@@ -10,29 +10,32 @@ $outRoot='tasks-output/UPDATE3_CMD_INITIAL_INSTALL'
 $out=Join-Path $outRoot "Revit$RevitVersion"
 if(Test-Path $out){throw 'Fresh Update3 installer output required'}
 New-Item -ItemType Directory -Force $out | Out-Null
-& ./tools/ci-build.ps1 -RevitVersion $RevitVersion -SimpleHotUpdate
-if($LASTEXITCODE -ne 0){throw 'WFAS_Tools product build failed'}
-# The normal legacy/simple build deliberately omits the private net48 PE
-# closure. Update3 requires it for hot compatibility in Revit 2024.
-if($RevitVersion -eq '2024'){
-    if($LASTEXITCODE -ne 0){throw 'Isolated Tools metadata build failed'}
-    dotnet build src/Loader/VKiPT.Utilities.csproj -c Release "-p:RevitVersion=$RevitVersion" '-p:DeployToRevit=false' '-p:WFASUpdate2Metadata48=false' --no-incremental
-    if($LASTEXITCODE -ne 0){throw 'Update3 Tools Loader metadata closure build failed'}
-    $versionedLoader="src/Loader/bin/Release/$RevitVersion/VKiPT.Utilities.dll"
-    $loaderHash=(Get-FileHash $versionedLoader -Algorithm SHA256).Hash
-    dotnet build src/Loader/VKiPT.Utilities.csproj -c Release "-p:RevitVersion=$RevitVersion" '-p:DeployToRevit=false' '-p:WFASUpdate2Metadata48=false' '-p:PluginVersion=99.99.99' --no-incremental
-    if($LASTEXITCODE -ne 0 -or (Get-FileHash $versionedLoader -Algorithm SHA256).Hash -ne $loaderHash){throw 'Update3 Loader changed with core-only version'}
+if($env:WFAS_HOT_BASELINE){
+    dotnet build src/Core/VKiPT.Utilities.Core.csproj -c Release "-p:RevitVersion=$RevitVersion" '-p:DeployToRevit=false' --no-incremental
+    if($LASTEXITCODE -ne 0){throw 'Core build failed'}
+}else{
+    & ./tools/ci-build.ps1 -RevitVersion $RevitVersion -SimpleHotUpdate
+    if($LASTEXITCODE -ne 0){throw 'WFAS_Tools product build failed'}
+    # The normal legacy/simple build deliberately omits the private net48 PE
+    # closure. Update3 requires it for hot compatibility in Revit 2024.
+    if($RevitVersion -eq '2024'){
+        if($LASTEXITCODE -ne 0){throw 'Isolated Tools metadata build failed'}
+        dotnet build src/Loader/VKiPT.Utilities.csproj -c Release "-p:RevitVersion=$RevitVersion" '-p:DeployToRevit=false' '-p:WFASUpdate2Metadata48=false' --no-incremental
+        if($LASTEXITCODE -ne 0){throw 'Update3 Tools Loader metadata closure build failed'}
+        $versionedLoader="src/Loader/bin/Release/$RevitVersion/VKiPT.Utilities.dll"
+        $loaderHash=(Get-FileHash $versionedLoader -Algorithm SHA256).Hash
+        dotnet build src/Loader/VKiPT.Utilities.csproj -c Release "-p:RevitVersion=$RevitVersion" '-p:DeployToRevit=false' '-p:WFASUpdate2Metadata48=false' '-p:PluginVersion=99.99.99' --no-incremental
+        if($LASTEXITCODE -ne 0 -or (Get-FileHash $versionedLoader -Algorithm SHA256).Hash -ne $loaderHash){throw 'Update3 Loader changed with core-only version'}
+    }
+    & ./tools/update3/build-bootstrap.ps1 -RevitVersion $RevitVersion
+    if($LASTEXITCODE -ne 0){throw 'Update3 Bootstrap build failed'}
 }
-& ./tools/update3/build-bootstrap.ps1 -RevitVersion $RevitVersion
-if($LASTEXITCODE -ne 0){throw 'Update3 Bootstrap build failed'}
 $core="src/Core/bin/Release/$RevitVersion/VKiPT.Utilities.Core.dll"
 $loader="src/Loader/bin/Release/$RevitVersion/VKiPT.Utilities.dll"
 $bootstrap="src/Bootstrap/Update3/bin/Release/$RevitVersion/VKiPT.Utilities.Bootstrap.Update3.dll"
-foreach($path in @($core,$loader,$bootstrap)){if(!(Test-Path $path -PathType Leaf)){throw "Missing build output: $path"}}
+if(!(Test-Path $core -PathType Leaf)){throw "Missing Core: $core"}
 $stage=Join-Path $env:RUNNER_TEMP ("WFAS_Update3_Tools_Stage_"+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force "$stage/bootstrap","$stage/version" | Out-Null
-Copy-Item $bootstrap "$stage/bootstrap/VKiPT.Utilities.Bootstrap.Update3.dll"
-Copy-Item $loader "$stage/version/VKiPT.Utilities.dll"
 Copy-Item $core "$stage/version/VKiPT.Utilities.Core.dll"
 Copy-Item 'tools/update3/WFAS_Tools.addin' "$stage/WFAS_Tools.addin"
 # Hot-test packages carry the exact verified baseline non-hot binaries.
@@ -41,6 +44,9 @@ if($env:WFAS_HOT_BASELINE){
     if($LASTEXITCODE -ne 0){throw 'Pinned baseline reuse rejected'}
     $bootstrap=Join-Path $stage 'bootstrap/VKiPT.Utilities.Bootstrap.Update3.dll'
     $loader=Join-Path $stage 'version/VKiPT.Utilities.dll'
+}else{
+    Copy-Item $bootstrap "$stage/bootstrap/VKiPT.Utilities.Bootstrap.Update3.dll"
+    Copy-Item $loader "$stage/version/VKiPT.Utilities.dll"
 }
 python tools/update3/test_pack.py
 if($LASTEXITCODE -ne 0){throw 'Update3 packer regression failed'}
