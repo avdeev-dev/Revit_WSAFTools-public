@@ -1,0 +1,172 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.Revit.Attributes;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
+using Autodesk.Revit.UI.Selection;
+using VKiPT.Utilities;
+
+namespace VKiPT.Utilities.GwsLength
+{
+    [Transaction(TransactionMode.Manual)]
+    public class GwsLengthCommand : IExternalCommand
+    {
+        const string Title = "Расчёт длины ГВС от шахты";
+
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            UIDocument uidoc = commandData.Application.ActiveUIDocument;
+            Document doc = uidoc?.Document;
+            if (doc == null) return Result.Cancelled;
+            if (!(doc.ActiveView is ViewPlan view) || view.IsTemplate || view.GenLevel == null)
+            {
+                TaskDialog.Show(Title, "Откройте план этажа и запустите расчёт на нём.");
+                return Result.Cancelled;
+            }
+
+            try
+            {
+                var settings = GwsLengthSettings.Load(doc);
+                var sources = GwsModelSource.Collect(doc);
+                if (sources.Count == 0)
+                {
+                    TaskDialog.Show(Title, "Не найдены загруженные связанные модели. Подключите модели АР и КР и повторите запуск.");
+                    return Result.Cancelled;
+                }
+
+                var settingsDialog = new GwsLengthSettingsDialog(commandData.Application.MainWindowHandle, doc, sources, settings);
+                if (!settingsDialog.ShowDialog()) return Result.Cancelled;
+                settings.Save(doc);
+
+                IList<GwsModelSource> arSources = sources.Where(x => settings.ArSourceKeys.Contains(x.Key)).ToList();
+                IList<GwsModelSource> krSources = sources.Where(x => settings.KrSourceKeys.Contains(x.Key)).ToList();
+                if (arSources.Count == 0 || krSources.Count == 0)
+                {
+                    TaskDialog.Show(Title, "Необходимо выбрать хотя бы одну связь АР и одну связь КР.");
+                    return Result.Cancelled;
+                }
+
+                IList<Reference> picked;
+                try
+                {
+                    picked = uidoc.Selection.PickObjects(ObjectType.Element, new GwsShaftSelectionFilter(),
+                        "Выберите одну или несколько шахт ГВС в категории «Обобщённые модели», затем нажмите «Готово».");
+                }
+                catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
+
+                List<Element> shafts = picked.Select(x => doc.GetElement(x.ElementId))
+                    .Where(x => x != null)
+                    .GroupBy(x => x.Id.Value)
+                    .Select(x => x.First())
+                    .ToList();
+                if (shafts.Count == 0)
+                {
+                    TaskDialog.Show(Title, "Не выбрано ни одной шахты категории «Обобщённые модели».");
+                    return Result.Cancelled;
+                }
+
+                var owner = new WindowWrapper(commandData.Application.MainWindowHandle);
+                var progress = new ProgressForm();
+                GwsAnalysisResult analysis;
+                GwsRenderResult rendered;
+                try
+                {
+                    progress.Show(owner);
+                    analysis = new GwsLengthAnalyzer(settings).Run(doc, arSources, krSources, shafts,
+                        progress, () => progress.CancelRequested);
+                    if (analysis.Shafts.Count == 0) throw new InvalidOperationException("Не определены помещения, УЧП или перекрытия выбранных шахт. Предыдущие результаты сохранены.");
+                    if (progress.CancelRequested) throw new OperationCanceledException("Расчёт отменён.");
+
+                    using (var group = new TransactionGroup(doc, "Расчёт длины ГВС от шахты"))
+                    {
+                        group.Start();
+                        using (var transaction = new Transaction(doc, "Построение результатов расчёта ГВС"))
+                        {
+                            transaction.Start();
+                            rendered = GwsLengthRenderer.Apply(doc, view, analysis, settings, progress,
+                                () => progress.CancelRequested);
+                            if (transaction.Commit() != TransactionStatus.Committed)
+                                throw new InvalidOperationException("Revit не зафиксировал результаты расчёта ГВС.");
+                        }
+                        if (group.Assimilate() != TransactionStatus.Committed)
+                            throw new InvalidOperationException("Группа транзакций расчёта ГВС не была зафиксирована.");
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    TaskDialog.Show(Title, "Расчёт отменён. Изменения чертежа не сохранены.");
+                    return Result.Cancelled;
+                }
+                finally
+                {
+                    if (!progress.IsDisposed) { progress.Close(); progress.Dispose(); }
+                }
+
+                ShowSummary(shafts.Count, analysis, rendered);
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                message = ex.Message;
+                try { CrashLog.Write(ex, Title); } catch { }
+                TaskDialog.Show(Title + " — ошибка", ex.Message + "\n\nПодробности записаны в журнал WFAS_Tools.");
+                return Result.Failed;
+            }
+        }
+
+        static void ShowSummary(int selectedShafts, GwsAnalysisResult analysis, GwsRenderResult rendered)
+        {
+            int reachableShafts = analysis.Shafts.Count(x => x.Reachable.Count > 0);
+            int matchingShafts = analysis.Shafts.Count(x => x.HasMatchingFixtures);
+            string shaftDetails = analysis.Shafts.Count == 0 ? "" :
+                "\n\nПо шахтам (доступные / приборов в лоте):\n" +
+                string.Join("\n", analysis.Shafts.Take(8).Select(x => x.Shaft.DisplayName + ": " +
+                    x.Reachable.Count + " / " + x.MatchingFixtureCount +
+                    (x.DisplayRoute != null ? " — " + (x.DisplayRoute.TotalMm / 1000.0).ToString("0.00", System.Globalization.CultureInfo.CurrentCulture) + " м" : "")));
+            string assignments = analysis.Assignments.Count == 0 ? "" :
+                "\n\nНазначение приборов (первые 8):\n" +
+                string.Join("\n", analysis.Assignments.Take(8).Select(x => x.Fixture.FamilyName + " → " +
+                    x.Shaft.DisplayName + ": " + (x.TotalMm / 1000.0).ToString("0.00", System.Globalization.CultureInfo.CurrentCulture) + " м"));
+            string unserved = analysis.Unserved.Count == 0 ? "" :
+                "\n\nБез маршрута (первые 8):\n" +
+                string.Join("\n", analysis.Unserved.Take(8).Select(x => x.FamilyName + " — лот " + x.LotName + " №" + x.LotNumber));
+            string warnings = analysis.Warnings.Count == 0 ? "" :
+                "\n\nЗамечания:\n" + string.Join("\n", analysis.Warnings.Take(10).Select(x => "• " + x)) +
+                (analysis.Warnings.Count > 10 ? "\n… и ещё " + (analysis.Warnings.Count - 10) : "");
+            var dialog = new TaskDialog(Title)
+            {
+                MainInstruction = "Расчёт длины ГВС завершён",
+                MainContent =
+                    "Выбрано шахт: " + selectedShafts + "\n" +
+                    "Шахт с определённым помещением и перекрытием: " + analysis.Shafts.Count + "\n" +
+                    "Шахт, от которых найден хотя бы один маршрут: " + reachableShafts + "\n" +
+                    "Шахт с приборами в том же лоте: " + matchingShafts + "\n" +
+                    "Обнаружено сантехнических приборов: " + analysis.FixtureCount + "\n" +
+                    "Допустимых маршрутов (все пары): " + analysis.RouteCount + "\n" +
+                    "Приборов без допустимого маршрута: " + analysis.Unserved.Count + "\n" +
+                    "Красным фильтром выделено шахт: " + rendered.FailedShafts + "\n" +
+                    "Построено линий: " + rendered.Lines + "; подписей: " + rendered.Notes + "\n" +
+                    "Фильтр: " + rendered.FilterName +
+                    shaftDetails + assignments + unserved + warnings
+            };
+            dialog.Show();
+        }
+    }
+
+    internal sealed class GwsShaftSelectionFilter : ISelectionFilter
+    {
+        public bool AllowElement(Element element)
+        {
+            try
+            {
+                return element != null && element.Category != null &&
+                    element.Category.Id.Value == (long)BuiltInCategory.OST_GenericModel &&
+                    !(element is ElementType);
+            }
+            catch { return false; }
+        }
+
+        public bool AllowReference(Reference reference, XYZ position) => false;
+    }
+}

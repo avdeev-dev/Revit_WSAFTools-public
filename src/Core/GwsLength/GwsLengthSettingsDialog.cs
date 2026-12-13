@@ -1,0 +1,419 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using Autodesk.Revit.DB;
+using Panel = System.Windows.Controls.Panel;
+using VKiPT.Utilities;
+
+namespace VKiPT.Utilities.GwsLength
+{
+    internal sealed class GwsLengthSettingsDialog
+    {
+        readonly Document hostDoc;
+        readonly IList<GwsModelSource> sources;
+        readonly GwsLengthSettings settings;
+        readonly FluentDialog dialog;
+        readonly Dictionary<string, CheckBox> arChecks = new Dictionary<string, CheckBox>(StringComparer.Ordinal);
+        readonly Dictionary<string, CheckBox> krChecks = new Dictionary<string, CheckBox>(StringComparer.Ordinal);
+        readonly List<GwsFamilyEditor> familyEditors = new List<GwsFamilyEditor>();
+        readonly StackPanel familyList = new StackPanel();
+        readonly StackPanel root = new StackPanel();
+        readonly ContentControl pageHost = new ContentControl();
+        readonly UIElement[] pages = new UIElement[4];
+        readonly FluentNumberField searchRadius, maxLength, shaftHeight, slabGap, obstacleGap, gridStep;
+        readonly FluentNumberField washbasinDrop, sinkDrop, bathDrop, showerDrop;
+        readonly FluentNumberField roomProbe, floorProbe, floorDepth, slabSearch;
+        readonly CheckBox drawAll, walls, structuralColumns, columns, genericModels, slabs;
+        readonly TextBox materialKeywords;
+        TextBlock schemeShaftText, schemeGapText, schemeDropText;
+        bool familyListDirty = true;
+
+        internal GwsLengthSettingsDialog(IntPtr owner, Document hostDoc, IList<GwsModelSource> sources, GwsLengthSettings settings)
+        {
+            this.hostDoc = hostDoc;
+            this.sources = sources ?? new List<GwsModelSource>();
+            this.settings = settings;
+            dialog = new FluentDialog(owner, "Расчёт длины ГВС от шахты — настройки", 860, 760, 720, 600);
+            BuildSourcesPage();
+            pages[1] = BuildFamiliesPage();
+            BuildCalculationPage(out searchRadius, out maxLength, out shaftHeight, out slabGap,
+                out obstacleGap, out gridStep, out washbasinDrop, out sinkDrop, out bathDrop, out showerDrop,
+                out roomProbe, out floorProbe, out floorDepth, out slabSearch, out drawAll, out walls, out structuralColumns, out columns, out genericModels, out slabs, out materialKeywords);
+            pages[3] = BuildSchemePage();
+            shaftHeight.Box.TextChanged += (s, e) => UpdateSchemeShaft();
+            slabGap.Box.TextChanged += (s, e) => UpdateSchemeGap();
+            BindDefaultDrop(washbasinDrop, v => settings.WashbasinDropMm = v);
+            BindDefaultDrop(sinkDrop, v => settings.SinkDropMm = v);
+            BindDefaultDrop(bathDrop, v => settings.BathDropMm = v);
+            BindDefaultDrop(showerDrop, v => settings.ShowerTrayDropMm = v);
+            UpdateSchemeShaft(); UpdateSchemeGap(); UpdateSchemeDrop();
+            BuildShell();
+        }
+
+        internal bool ShowDialog() => dialog.ShowDialog() == true;
+
+        void BuildShell()
+        {
+            root.Margin = new Thickness(0);
+            root.Children.Add(dialog.Text("Проверка ГВС в пределах одной квартиры. Сначала выберите связи АР/КР и семейства сантехнического оборудования.", 12, dialog.Muted));
+            var tabs = new FluentChoice(dialog, new[] { "Источники", "Приборы", "Расчёт", "Схема" }, 0);
+            tabs.Margin = new Thickness(0, 8, 0, 8);
+            root.Children.Add(tabs);
+            var border = new Border { Background = dialog.Card, BorderBrush = dialog.BorderBrushSoft, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(10), Child = pageHost };
+            root.Children.Add(border);
+            pageHost.Content = pages[0];
+            tabs.Changed += index =>
+            {
+                if (index == 1 && familyListDirty) RefreshFamilies();
+                pageHost.Content = pages[index];
+            };
+            dialog.SetBody(dialog.Scroll(root));
+            dialog.SetActions("Сохранить и продолжить", Commit);
+        }
+
+        void BuildSourcesPage()
+        {
+            var page = new StackPanel();
+            page.Children.Add(dialog.Text("Выберите экземпляры связанных моделей. Связи АР используются для помещений, сантехнических приборов и УЧП; связи КР — для низа перекрытий и конструктивных препятствий.", 12, dialog.Muted));
+            page.Children.Add(SectionTitle("Модели АР"));
+            page.Children.Add(dialog.Text("Помещения и параметризация лотов, сантехническое оборудование, верх пола.", 11, dialog.Muted));
+            var ar = new StackPanel();
+            foreach (var src in sources)
+            {
+                bool selected = settings.ArSourceKeys.Count > 0
+                    ? settings.ArSourceKeys.Contains(src.Key)
+                    : LooksLike(src.DisplayName, "АР", "AR");
+                var cb = dialog.Check(src.DisplayName, selected);
+                cb.ToolTip = src.Doc?.Title ?? src.DisplayName;
+                arChecks[src.Key] = cb;
+                cb.Checked += (s, e) => familyListDirty = true;
+                cb.Unchecked += (s, e) => familyListDirty = true;
+                ar.Children.Add(cb);
+            }
+            if (sources.Count == 0) ar.Children.Add(dialog.Text("Загруженные связанные модели не найдены.", 12, dialog.Muted));
+            var arScroll = dialog.Scroll(ar); arScroll.MaxHeight = 180; page.Children.Add(dialog.Panel(arScroll));
+
+            page.Children.Add(SectionTitle("Модели КР"));
+            page.Children.Add(dialog.Text("Нижняя грань перекрытия и железобетонные стены, колонны и пилоны.", 11, dialog.Muted));
+            var kr = new StackPanel();
+            foreach (var src in sources)
+            {
+                bool selected = settings.KrSourceKeys.Count > 0
+                    ? settings.KrSourceKeys.Contains(src.Key)
+                    : LooksLike(src.DisplayName, "КР", "KR");
+                var cb = dialog.Check(src.DisplayName, selected);
+                cb.ToolTip = src.Doc?.Title ?? src.DisplayName;
+                krChecks[src.Key] = cb;
+                kr.Children.Add(cb);
+            }
+            if (sources.Count == 0) kr.Children.Add(dialog.Text("Нет доступных связей КР.", 12, dialog.Muted));
+            var krScroll = dialog.Scroll(kr); krScroll.MaxHeight = 180; page.Children.Add(dialog.Panel(krScroll));
+            page.Children.Add(dialog.Text("Если одна и та же модель вставлена несколько раз, каждая связь показывается отдельно и учитывает собственную трансформацию.", 11, dialog.Muted));
+            pages[0] = page;
+        }
+
+        UIElement BuildFamiliesPage()
+        {
+            var page = new DockPanel();
+            var top = new StackPanel();
+            top.Children.Add(dialog.Text("Семейства собираются из выбранных моделей АР по категории Revit «Сантехническое оборудование». Отметьте только те, которым требуется ГВС.", 12, dialog.Muted));
+            top.Children.Add(dialog.Text("Для каждого семейства задаются тип прибора и высота подключения от УЧП. Высоту можно изменить индивидуально.", 11, dialog.Muted));
+            DockPanel.SetDock(top, Dock.Top);
+            page.Children.Add(top);
+            page.Children.Add(dialog.Scroll(familyList));
+            return page;
+        }
+
+        void RefreshFamilies()
+        {
+            if (familyEditors.Count > 0) settings.Families = familyEditors.Select(x => x.Read()).ToList();
+            familyList.Children.Clear();
+            familyEditors.Clear();
+            var found = new SortedSet<string>(StringComparer.CurrentCultureIgnoreCase);
+            foreach (var src in SelectedArSources())
+            {
+                try
+                {
+                    foreach (Element e in new FilteredElementCollector(src.Doc)
+                        .OfCategory(BuiltInCategory.OST_PlumbingFixtures).WhereElementIsNotElementType())
+                    {
+                        string family = null;
+                        if (e is FamilyInstance fi) family = fi.Symbol?.Family?.Name;
+                        if (string.IsNullOrWhiteSpace(family))
+                            family = e.get_Parameter(BuiltInParameter.ELEM_FAMILY_PARAM)?.AsString();
+                        if (!string.IsNullOrWhiteSpace(family)) found.Add(family.Trim());
+                    }
+                }
+                catch (Exception ex) { System.Diagnostics.Trace.WriteLine("WFAS GWS family scan: " + ex); }
+            }
+
+            var saved = settings.Families.GroupBy(x => x.FamilyName, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Last(), StringComparer.OrdinalIgnoreCase);
+            foreach (string family in found)
+            {
+                GwsFamilyRule rule;
+                if (!saved.TryGetValue(family, out rule))
+                {
+                    FixtureKind kind = GwsLengthSettings.InferKind(family);
+                    rule = new GwsFamilyRule { FamilyName = family, Enabled = false, Kind = kind, DropMm = settings.DefaultDrop(kind) };
+                }
+                familyEditors.Add(new GwsFamilyEditor(dialog, familyList, rule, settings));
+            }
+            if (found.Count == 0)
+                familyList.Children.Add(dialog.Text("Семейства не найдены. Проверьте выбранные связи АР и наличие загруженных сантехнических приборов.", 12, dialog.Muted));
+            familyListDirty = false;
+        }
+
+        void BuildCalculationPage(out FluentNumberField sr, out FluentNumberField ml, out FluentNumberField sh,
+            out FluentNumberField sg, out FluentNumberField og, out FluentNumberField gs,
+            out FluentNumberField wb, out FluentNumberField sk, out FluentNumberField bt, out FluentNumberField dr,
+            out FluentNumberField rp, out FluentNumberField fp, out FluentNumberField fd, out FluentNumberField ss,
+            out CheckBox all, out CheckBox useWalls, out CheckBox useStructuralColumns, out CheckBox useColumns,
+            out CheckBox useGenericModels, out CheckBox useSlabs, out TextBox keywords)
+        {
+            var page = new StackPanel();
+            page.Children.Add(dialog.Text("Все расстояния задаются в миллиметрах. Круг радиусом 12 000 мм — только предварительный отбор; окончательная проверка учитывает полную длину и обход препятствий.", 12, dialog.Muted));
+            var fields = new WrapPanel();
+            sr = NumberCard(fields, "Радиус предварительного поиска", settings.SearchRadiusMm, 1000, 50000);
+            ml = NumberCard(fields, "Максимальная длина трассы", settings.MaxRouteLengthMm, 1000, 50000);
+            sh = NumberCard(fields, "Подключение к шахте от УЧП", settings.ShaftConnectionMm, 200, 5000);
+            sg = NumberCard(fields, "Отступ от низа перекрытия", settings.SlabClearanceMm, 0, 500);
+            og = NumberCard(fields, "Зазор от препятствий", settings.ObstacleClearanceMm, 0, 1000);
+            gs = NumberCard(fields, "Шаг поиска маршрута", settings.GridStepMm, 25, 500);
+            page.Children.Add(SectionTitle("Основные параметры"));
+            page.Children.Add(fields);
+
+            page.Children.Add(SectionTitle("Высота подключения сантехнических приборов от УЧП"));
+            var drops = new WrapPanel();
+            wb = NumberCard(drops, "Умывальник", settings.WashbasinDropMm, 100, 2500);
+            sk = NumberCard(drops, "Раковина", settings.SinkDropMm, 100, 2500);
+            bt = NumberCard(drops, "Ванна", settings.BathDropMm, 100, 2500);
+            dr = NumberCard(drops, "Душевой поддон", settings.ShowerTrayDropMm, 100, 2500);
+            page.Children.Add(drops);
+
+            page.Children.Add(SectionTitle("Диапазоны геометрического поиска"));
+            var ranges = new WrapPanel();
+            rp = NumberCard(ranges, "Высота точки помещения над УЧП", settings.RoomProbeMm, 50, 1500);
+            fp = NumberCard(ranges, "Смещение поиска пола вверх", settings.FloorProbeAboveMm, 50, 3000);
+            fd = NumberCard(ranges, "Глубина поиска УЧП вниз", settings.FloorSearchDepthMm, 1000, 30000);
+            ss = NumberCard(ranges, "Высота поиска перекрытия вверх", settings.SlabSearchHeightMm, 1000, 30000);
+            page.Children.Add(ranges);
+
+            page.Children.Add(SectionTitle("Обход препятствий"));
+            var opts = new WrapPanel();
+            useWalls = dialog.Check("Железобетонные стены", settings.UseWalls);
+            useStructuralColumns = dialog.Check("Несущие колонны", settings.UseStructuralColumns);
+            useColumns = dialog.Check("Колонны", settings.UseColumns);
+            useGenericModels = dialog.Check("Обобщённые модели (пилоны)", settings.UseGenericModels);
+            useSlabs = dialog.Check("Перекрытия", settings.UseSlabsAsObstacles);
+            foreach (var cb in new[] { useWalls, useStructuralColumns, useColumns, useGenericModels, useSlabs }) opts.Children.Add(cb);
+            page.Children.Add(opts);
+            page.Children.Add(dialog.Text("Материал препятствий (одно из слов в имени материала). Для колонн без назначенного материала используется категория как консервативный признак.", 11, dialog.Muted));
+            keywords = dialog.Edit(settings.ConcreteKeywords, 240);
+            page.Children.Add(keywords);
+            all = dialog.Check("Показывать маршруты до всех доступных приборов (иначе — только до самого дальнего от каждой шахты)", settings.DrawAllRoutes);
+            page.Children.Add(all);
+            pages[2] = page;
+        }
+
+        UIElement BuildSchemePage()
+        {
+            var page = new StackPanel();
+            page.Children.Add(dialog.Text("Расчётная схема. Красная линия — трасса ГВС; вертикальные участки включаются в общую длину, хотя на плане отображается её горизонтальная проекция.", 12, dialog.Muted));
+            var canvas = new Canvas { Width = 700, Height = 330, Background = dialog.Surface, ClipToBounds = true };
+            void AddLine(double x1, double y1, double x2, double y2, Brush brush, double thickness)
+            {
+                var l = new System.Windows.Shapes.Line { X1 = x1, Y1 = y1, X2 = x2, Y2 = y2, Stroke = brush, StrokeThickness = thickness };
+                canvas.Children.Add(l);
+            }
+            TextBlock AddText(string text, double x, double y, Brush brush = null, double size = 12)
+            {
+                var t = dialog.Text(text, size, brush ?? dialog.Ink);
+                Canvas.SetLeft(t, x); Canvas.SetTop(t, y); canvas.Children.Add(t); return t;
+            }
+            var red = new SolidColorBrush(System.Windows.Media.Color.FromRgb(220, 55, 55));
+            var grey = new SolidColorBrush(System.Windows.Media.Color.FromRgb(135, 145, 155));
+            AddLine(45, 70, 650, 70, grey, 3);
+            AddLine(45, 265, 650, 265, grey, 3);
+            AddLine(110, 70, 110, 265, grey, 2);
+            AddLine(540, 70, 540, 265, grey, 2);
+            AddLine(110, 225, 110, 95, red, 4);
+            AddLine(110, 95, 540, 95, red, 4);
+            AddLine(540, 95, 540, 205, red, 4);
+            AddLine(100, 225, 120, 225, red, 3);
+            AddLine(530, 205, 550, 205, red, 3);
+            AddText("Перекрытие", 560, 55, dialog.Muted);
+            AddText("УЧП", 560, 250, dialog.Muted);
+            AddText("Шахта ГВС", 35, 285);
+            AddText("Сантехнический прибор", 475, 285);
+            schemeShaftText = AddText("Подключение шахты: " + settings.ShaftConnectionMm.ToString("0", CultureInfo.CurrentCulture) + " мм от УЧП", 125, 125, red);
+            AddText("Горизонтальный участок", 250, 72, red);
+            schemeGapText = AddText("Отступ: " + settings.SlabClearanceMm.ToString("0", CultureInfo.CurrentCulture) + " мм", 550, 105, red);
+            schemeDropText = AddText("Опуск: по типу прибора", 390, 215, red);
+            page.Children.Add(new Border { Background = dialog.Card, BorderBrush = dialog.BorderBrushSoft, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(8), Child = canvas });
+            page.Children.Add(dialog.Text("Формула: подъём = (низ перекрытия − отступ) − (УЧП шахты + высота подключения). Опуск = отметка горизонтальной трассы − (УЧП прибора + высота подключения прибора). Общая длина = подъём + горизонталь + опуск.", 12));
+            page.Children.Add(dialog.Text("Маршрут прокладывается ортогонально в плане. Если прямой участок пересекает препятствие, алгоритм ищет обходной путь и учитывает его фактическую длину.", 11, dialog.Muted));
+            return page;
+        }
+
+        void BindDefaultDrop(FluentNumberField field, Action<double> update)
+        {
+            field.Box.TextChanged += (s, e) =>
+            {
+                if (field.TryRead(out double value)) update(value);
+                UpdateSchemeDrop();
+            };
+        }
+
+        void UpdateSchemeShaft()
+        {
+            if (schemeShaftText != null && shaftHeight.TryRead(out double value))
+                schemeShaftText.Text = "Подключение шахты: " + value.ToString("0", CultureInfo.CurrentCulture) + " мм от УЧП";
+        }
+
+        void UpdateSchemeGap()
+        {
+            if (schemeGapText != null && slabGap.TryRead(out double value))
+                schemeGapText.Text = "Отступ: " + value.ToString("0", CultureInfo.CurrentCulture) + " мм";
+        }
+
+        void UpdateSchemeDrop()
+        {
+            if (schemeDropText == null) return;
+            string Value(FluentNumberField f, double fallback) =>
+                f.TryRead(out double value) ? value.ToString("0", CultureInfo.CurrentCulture) : fallback.ToString("0", CultureInfo.CurrentCulture);
+            schemeDropText.Text = "Опуск: умыв. " + Value(washbasinDrop, settings.WashbasinDropMm) +
+                " / раков. " + Value(sinkDrop, settings.SinkDropMm) +
+                " / ванна " + Value(bathDrop, settings.BathDropMm) +
+                " / душ " + Value(showerDrop, settings.ShowerTrayDropMm) + " мм";
+        }
+
+        FluentNumberField NumberCard(Panel host, string label, double value, double min, double max)
+        {
+            var panel = new StackPanel { Width = 195, Margin = new Thickness(3) };
+            var field = new FluentNumberField(dialog, panel, label, value, min, max);
+            host.Children.Add(dialog.Panel(panel));
+            return field;
+        }
+
+        Border SectionTitle(string text)
+        {
+            var t = dialog.Text(text, 13, dialog.Ink); t.FontWeight = FontWeights.SemiBold;
+            return new Border { Child = t, Margin = new Thickness(3, 10, 3, 4), Padding = new Thickness(2, 4, 2, 2) };
+        }
+
+        bool Commit()
+        {
+            var ar = SelectedArSources().Select(x => x.Key).Distinct(StringComparer.Ordinal).ToList();
+            var kr = SelectedKrSources().Select(x => x.Key).Distinct(StringComparer.Ordinal).ToList();
+            if (ar.Count == 0) { Warn("Выберите хотя бы одну связанную модель АР."); return false; }
+            if (kr.Count == 0) { Warn("Выберите хотя бы одну связанную модель КР."); return false; }
+            if (familyListDirty) RefreshFamilies();
+            var selected = familyEditors.Select(x => x.Read()).Where(x => x != null).ToList();
+            if (!selected.Any(x => x.Enabled)) { Warn("Отметьте хотя бы одно семейство сантехнического оборудования, которому требуется ГВС."); return false; }
+
+            if (!searchRadius.Validate(dialog, out double sr) || !maxLength.Validate(dialog, out double ml) ||
+                !shaftHeight.Validate(dialog, out double sh) || !slabGap.Validate(dialog, out double sg) ||
+                !obstacleGap.Validate(dialog, out double og) || !gridStep.Validate(dialog, out double gs) ||
+                !washbasinDrop.Validate(dialog, out double wb) || !sinkDrop.Validate(dialog, out double sk) ||
+                !bathDrop.Validate(dialog, out double bt) || !showerDrop.Validate(dialog, out double dr) ||
+                !roomProbe.Validate(dialog, out double rp) || !floorProbe.Validate(dialog, out double fp) ||
+                !floorDepth.Validate(dialog, out double fd) || !slabSearch.Validate(dialog, out double ss))
+                return false;
+
+            settings.ArSourceKeys = ar;
+            settings.KrSourceKeys = kr;
+            settings.Families = selected;
+            settings.SearchRadiusMm = sr; settings.MaxRouteLengthMm = ml;
+            settings.ShaftConnectionMm = sh; settings.SlabClearanceMm = sg;
+            settings.ObstacleClearanceMm = og; settings.GridStepMm = gs;
+            settings.WashbasinDropMm = wb; settings.SinkDropMm = sk;
+            settings.BathDropMm = bt; settings.ShowerTrayDropMm = dr;
+            settings.RoomProbeMm = rp; settings.FloorProbeAboveMm = fp;
+            settings.FloorSearchDepthMm = fd; settings.SlabSearchHeightMm = ss;
+            settings.DrawAllRoutes = drawAll.IsChecked == true;
+            settings.UseWalls = walls.IsChecked == true;
+            settings.UseStructuralColumns = structuralColumns.IsChecked == true;
+            settings.UseColumns = columns.IsChecked == true;
+            settings.UseGenericModels = genericModels.IsChecked == true;
+            settings.UseSlabsAsObstacles = slabs.IsChecked == true;
+            settings.ConcreteKeywords = materialKeywords.Text.Trim();
+            settings.Normalize();
+            return true;
+        }
+
+        IEnumerable<GwsModelSource> SelectedArSources() =>
+            sources.Where(s => arChecks.TryGetValue(s.Key, out CheckBox cb) && cb.IsChecked == true);
+        IEnumerable<GwsModelSource> SelectedKrSources() =>
+            sources.Where(s => krChecks.TryGetValue(s.Key, out CheckBox cb) && cb.IsChecked == true);
+
+        static bool LooksLike(string name, string cyrillic, string latin)
+        {
+            string s = (name ?? "").ToUpperInvariant();
+            return s.Contains(cyrillic.ToUpperInvariant()) || s.Contains(latin.ToUpperInvariant());
+        }
+
+        void Warn(string message) => MessageBox.Show(dialog, message, dialog.Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    internal sealed class GwsFamilyEditor
+    {
+        readonly CheckBox enabled;
+        readonly ComboBox kind;
+        readonly TextBox drop;
+        readonly string family;
+        readonly GwsLengthSettings settings;
+        static readonly string[] Names = { "Умывальник", "Раковина", "Ванна", "Душевой поддон", "Другое" };
+
+        internal GwsFamilyEditor(FluentDialog dialog, Panel parent, GwsFamilyRule rule, GwsLengthSettings settings)
+        {
+            family = rule.FamilyName;
+            this.settings = settings;
+            var row = new DockPanel { LastChildFill = true, Margin = new Thickness(3, 4, 3, 4), MinHeight = 38 };
+            enabled = dialog.Check(family, rule.Enabled);
+            enabled.Width = 300;
+            DockPanel.SetDock(enabled, Dock.Left);
+            row.Children.Add(enabled);
+            var heightPanel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            kind = new ComboBox { Width = 155, Height = 30, Margin = new Thickness(4), Background = dialog.Card, Foreground = dialog.Ink, BorderBrush = dialog.BorderBrushSoft };
+            foreach (string name in Names) kind.Items.Add(name);
+            kind.SelectedIndex = Math.Max(0, Math.Min(4, (int)rule.Kind));
+            drop = dialog.Edit(rule.DropMm.ToString(CultureInfo.CurrentCulture), 12);
+            drop.Width = 78;
+            drop.ToolTip = "Высота подключения от УЧП, мм";
+            kind.SelectionChanged += (s, e) =>
+            {
+                if (kind.SelectedIndex >= 0)
+                    drop.Text = settings.DefaultDrop((FixtureKind)kind.SelectedIndex).ToString(CultureInfo.CurrentCulture);
+            };
+            heightPanel.Children.Add(kind);
+            var lbl = dialog.Text("мм", 11, dialog.Muted); lbl.VerticalAlignment = VerticalAlignment.Center; lbl.Margin = new Thickness(2);
+            heightPanel.Children.Add(drop);
+            heightPanel.Children.Add(lbl);
+            DockPanel.SetDock(heightPanel, Dock.Right);
+            row.Children.Add(heightPanel);
+            parent.Children.Add(dialog.Panel(row));
+        }
+
+        internal GwsFamilyRule Read()
+        {
+            if (!double.TryParse(drop.Text.Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out double mm) &&
+                !double.TryParse(drop.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out mm))
+                mm = settings.DefaultDrop((FixtureKind)Math.Max(0, kind.SelectedIndex));
+            if (double.IsNaN(mm) || double.IsInfinity(mm)) mm = settings.DefaultDrop((FixtureKind)Math.Max(0, kind.SelectedIndex));
+            mm = Math.Max(100, Math.Min(2500, mm));
+            return new GwsFamilyRule
+            {
+                FamilyName = family,
+                Enabled = enabled.IsChecked == true,
+                Kind = (FixtureKind)Math.Max(0, kind.SelectedIndex),
+                DropMm = mm
+            };
+        }
+    }
+}

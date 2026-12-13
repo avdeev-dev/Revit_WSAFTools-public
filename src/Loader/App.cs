@@ -88,6 +88,9 @@ namespace VKiPT.Utilities.Loader
                 "Граф физических соединений труб, фитингов и арматуры. Открытые концы и группы. Без изменения модели."));
             testNet.AddItem(Button("VKiPT_Risers", "Нумерация стояков", asm, typeof(RiserNumberingCommand), "risers",
                     "Нумерация стояков по системам: весь стояк по высоте, ответвления (к1-2.1, к1-2.2), " + "подъёмы/опуски, перезапись или дополнение текущей нумерации."));
+            testNet.AddItem(Button("VKiPT_GwsLength", "Расчёт длины ГВС\nот шахты", asm, typeof(GwsLengthCommand), "risers",
+                    "Экспериментальная проверка длины ГВС от выбранных шахт до сантехнических приборов в том же лоте. " +
+                    "Учитываются УЧП, низ перекрытия КР, высоты подключения, предел 12 м и обход конструктивных препятствий."));
             net.AddItem(Button("VKiPT_CopyInsert", "Копировать с врезкой", asm, typeof(CopyInsertCommand), "copyinsert",
                 "Копирование узла (тройник с заглушкой, арматура…) с врезкой в трубу по свободным соосным коннекторам: " + "в указанные места или по стояку на уровнях; тип системы и параметры — как у трубы."));
             var netSet = new PulldownButtonData("VKiPT_NetSettings", "Настройки")
@@ -806,6 +809,12 @@ namespace VKiPT.Utilities.Loader
     public class NetworkAnalysisCommand : ProxyCommand
     {
         protected override string TargetType => "VKiPT.Utilities.NetworkAnalysisCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class GwsLengthCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.GwsLength.GwsLengthCommand";
     }
 
     [Transaction(TransactionMode.Manual)]

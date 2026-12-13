@@ -1,0 +1,402 @@
+using System;
+using System.Collections.Generic;
+
+namespace VKiPT.Utilities.GwsLength
+{
+    /// <summary>Плановая точка в миллиметрах.</summary>
+    public struct RoutePoint
+    {
+        public double X;
+        public double Y;
+        public RoutePoint(double x, double y) { X = x; Y = y; }
+    }
+
+    /// <summary>Осеориентированный прямоугольник препятствия в миллиметрах.</summary>
+    public struct RouteRect
+    {
+        public double MinX, MinY, MaxX, MaxY;
+        public RouteRect(double minX, double minY, double maxX, double maxY)
+        {
+            MinX = Math.Min(minX, maxX); MaxX = Math.Max(minX, maxX);
+            MinY = Math.Min(minY, maxY); MaxY = Math.Max(minY, maxY);
+        }
+        public RouteRect Inflate(double d) => new RouteRect(MinX - d, MinY - d, MaxX + d, MaxY + d);
+    }
+
+    public sealed class RoutePlan
+    {
+        public bool Success;
+        public double LengthMm;
+        public List<RoutePoint> Points = new List<RoutePoint>();
+        public string Error;
+        public double GridStepMm;
+        public int VisitedNodes;
+    }
+
+    /// <summary>
+    /// Ограниченный ортогональный A* на регулярной сетке. Препятствия расширяются
+    /// на заданный зазор; сегменты маршрута никогда не проходят через их прямоугольники.
+    /// </summary>
+    public static class GwsRoutePlanner
+    {
+        const double Epsilon = 1e-7;
+
+        public static RoutePlan Find(RoutePoint start, RoutePoint goal, IList<RouteRect> sourceObstacles,
+                                     double clearanceMm, double gridStepMm, double maxLengthMm,
+                                     int maxCells = 250000)
+        {
+            var failed = new RoutePlan { Success = false };
+            if (!Finite(start.X) || !Finite(start.Y) || !Finite(goal.X) || !Finite(goal.Y) ||
+                !Finite(clearanceMm) || !Finite(gridStepMm) || !Finite(maxLengthMm) ||
+                clearanceMm < 0 || gridStepMm < 25 || maxLengthMm <= 0)
+            {
+                failed.Error = "Некорректные параметры поиска маршрута.";
+                return failed;
+            }
+
+            double direct = Math.Abs(goal.X - start.X) + Math.Abs(goal.Y - start.Y);
+            if (direct > maxLengthMm + Epsilon)
+            {
+                failed.Error = "Горизонтальный маршрут заведомо длиннее допустимого остатка.";
+                return failed;
+            }
+
+            var obstacles = new List<RouteRect>();
+            if (sourceObstacles != null)
+            {
+                for (int i = 0; i < sourceObstacles.Count; i++)
+                {
+                    RouteRect r = sourceObstacles[i].Inflate(clearanceMm);
+                    if (Finite(r.MinX) && Finite(r.MinY) && Finite(r.MaxX) && Finite(r.MaxY))
+                        obstacles.Add(r);
+                }
+            }
+
+            double dx = goal.X - start.X, dy = goal.Y - start.Y;
+            int minX = (int)Math.Floor((Math.Min(0, dx) - maxLengthMm) / gridStepMm) - 1;
+            int maxX = (int)Math.Ceiling((Math.Max(0, dx) + maxLengthMm) / gridStepMm) + 1;
+            int minY = (int)Math.Floor((Math.Min(0, dy) - maxLengthMm) / gridStepMm) - 1;
+            int maxY = (int)Math.Ceiling((Math.Max(0, dy) + maxLengthMm) / gridStepMm) + 1;
+            int width = maxX - minX + 1, height = maxY - minY + 1;
+            long cellsLong = (long)width * height;
+            if (width <= 0 || height <= 0 || cellsLong > maxCells)
+            {
+                failed.Error = "Область поиска слишком велика. Увеличьте шаг сетки.";
+                return failed;
+            }
+
+            int cells = (int)cellsLong;
+            int startX = -minX, startY = -minY;
+            int startId = startY * width + startX;
+            var blockedNodes = new bool[cells];
+            var blockedH = new bool[height * Math.Max(0, width - 1)];
+            var blockedV = new bool[Math.Max(0, height - 1) * width];
+            BuildOccupancy(obstacles, start, gridStepMm, minX, minY, width, height,
+                           blockedNodes, blockedH, blockedV);
+            blockedNodes[startId] = false;
+
+            var goalSuffix = new Dictionary<int, List<RoutePoint>>();
+            int gx = (int)Math.Round(dx / gridStepMm, MidpointRounding.AwayFromZero);
+            int gy = (int)Math.Round(dy / gridStepMm, MidpointRounding.AwayFromZero);
+            for (int iy = gy - 1; iy <= gy + 1; iy++)
+            for (int ix = gx - 1; ix <= gx + 1; ix++)
+            {
+                int lx = ix - minX, ly = iy - minY;
+                if (lx < 0 || ly < 0 || lx >= width || ly >= height) continue;
+                int id = ly * width + lx;
+                if (blockedNodes[id]) continue;
+                RoutePoint p = GridPoint(start, ix, iy, gridStepMm);
+                List<RoutePoint> suffix = MakeConnector(p, goal, obstacles);
+                if (suffix == null) continue;
+                if (!goalSuffix.ContainsKey(id)) goalSuffix.Add(id, suffix);
+            }
+            if (goalSuffix.Count == 0)
+            {
+                failed.Error = "Не удалось безопасно подключить маршрут к сантехническому прибору.";
+                return failed;
+            }
+
+            var g = new double[cells];
+            var parent = new int[cells];
+            var closed = new bool[cells];
+            for (int i = 0; i < cells; i++) { g[i] = double.PositiveInfinity; parent[i] = -1; }
+            g[startId] = 0;
+            var heap = new MinHeap();
+            heap.Push(startId, Heuristic(start, goal));
+            double best = double.PositiveInfinity;
+            int bestId = -1;
+            int visited = 0;
+            int[] nx = { 1, -1, 0, 0 };
+            int[] ny = { 0, 0, 1, -1 };
+
+            while (heap.Count > 0)
+            {
+                HeapItem current = heap.Pop();
+                int id = current.Id;
+                if (closed[id]) continue;
+                closed[id] = true;
+                visited++;
+
+                int lx = id % width, ly = id / width;
+                int ix = lx + minX, iy = ly + minY;
+                RoutePoint here = GridPoint(start, ix, iy, gridStepMm);
+                double h = Heuristic(here, goal);
+                if (g[id] + h >= best - Epsilon) break;
+                if (g[id] + h > maxLengthMm + Epsilon) continue;
+
+                if (goalSuffix.TryGetValue(id, out List<RoutePoint> suffix))
+                {
+                    double total = g[id] + PolylineLength(here, suffix);
+                    if (total < best && total <= maxLengthMm + Epsilon)
+                    {
+                        best = total;
+                        bestId = id;
+                    }
+                }
+
+                for (int k = 0; k < 4; k++)
+                {
+                    int tx = lx + nx[k], ty = ly + ny[k];
+                    if (tx < 0 || ty < 0 || tx >= width || ty >= height) continue;
+                    int next = ty * width + tx;
+                    if (closed[next] || blockedNodes[next]) continue;
+                    if (EdgeBlocked(k, lx, ly, width, blockedH, blockedV)) continue;
+                    double ng = g[id] + gridStepMm;
+                    if (ng + Heuristic(GridPoint(start, tx + minX, ty + minY, gridStepMm), goal) > maxLengthMm + Epsilon)
+                        continue;
+                    if (ng + Epsilon >= g[next]) continue;
+                    g[next] = ng;
+                    parent[next] = id;
+                    heap.Push(next, ng + Heuristic(GridPoint(start, tx + minX, ty + minY, gridStepMm), goal));
+                }
+            }
+
+            failed.VisitedNodes = visited;
+            failed.GridStepMm = gridStepMm;
+            if (bestId < 0)
+            {
+                failed.Error = "Свободный маршрут в пределах допустимой длины не найден.";
+                return failed;
+            }
+
+            var reversed = new List<RoutePoint>();
+            int cursor = bestId;
+            while (cursor >= 0)
+            {
+                int lx = cursor % width, ly = cursor / width;
+                reversed.Add(GridPoint(start, lx + minX, ly + minY, gridStepMm));
+                if (cursor == startId) break;
+                cursor = parent[cursor];
+            }
+            if (reversed.Count == 0 || Distance(reversed[reversed.Count - 1], start) > Epsilon)
+            {
+                failed.Error = "Не удалось восстановить найденный маршрут.";
+                return failed;
+            }
+            reversed.Reverse();
+            var points = new List<RoutePoint>();
+            points.Add(start);
+            for (int i = 1; i < reversed.Count; i++) points.Add(reversed[i]);
+            foreach (RoutePoint p in goalSuffix[bestId]) points.Add(p);
+            Simplify(points);
+
+            double actual = PolylineLength(points);
+            if (actual > maxLengthMm + Epsilon)
+            {
+                failed.Error = "Восстановленный маршрут превысил допустимую длину.";
+                return failed;
+            }
+
+            return new RoutePlan
+            {
+                Success = true,
+                LengthMm = actual,
+                Points = points,
+                GridStepMm = gridStepMm,
+                VisitedNodes = visited
+            };
+        }
+
+        static void BuildOccupancy(IList<RouteRect> obstacles, RoutePoint origin, double step,
+                                   int minX, int minY, int width, int height,
+                                   bool[] nodes, bool[] horizontal, bool[] vertical)
+        {
+            foreach (RouteRect r in obstacles)
+            {
+                int x0 = Clamp((int)Math.Ceiling((r.MinX - origin.X) / step - Epsilon) - minX, 0, width - 1);
+                int x1 = Clamp((int)Math.Floor((r.MaxX - origin.X) / step + Epsilon) - minX, 0, width - 1);
+                int y0 = Clamp((int)Math.Ceiling((r.MinY - origin.Y) / step - Epsilon) - minY, 0, height - 1);
+                int y1 = Clamp((int)Math.Floor((r.MaxY - origin.Y) / step + Epsilon) - minY, 0, height - 1);
+                if (r.MaxX < origin.X + minX * step || r.MinX > origin.X + (minX + width - 1) * step ||
+                    r.MaxY < origin.Y + minY * step || r.MinY > origin.Y + (minY + height - 1) * step)
+                    continue;
+
+                for (int y = y0; y <= y1; y++)
+                    for (int x = x0; x <= x1; x++)
+                        nodes[y * width + x] = true;
+
+                int hy0 = Clamp((int)Math.Ceiling((r.MinY - origin.Y) / step - Epsilon) - minY, 0, height - 1);
+                int hy1 = Clamp((int)Math.Floor((r.MaxY - origin.Y) / step + Epsilon) - minY, 0, height - 1);
+                int hx0 = Clamp((int)Math.Floor((r.MinX - origin.X) / step) - minX - 1, 0, width - 2);
+                int hx1 = Clamp((int)Math.Ceiling((r.MaxX - origin.X) / step) - minX, 0, width - 2);
+                for (int y = hy0; y <= hy1; y++)
+                    for (int x = hx0; x <= hx1; x++)
+                    {
+                        double yy = origin.Y + (y + minY) * step;
+                        double x1p = origin.X + (x + minX) * step;
+                        double x2p = x1p + step;
+                        if (yy >= r.MinY - Epsilon && yy <= r.MaxY + Epsilon &&
+                            x1p <= r.MaxX + Epsilon && x2p >= r.MinX - Epsilon)
+                            horizontal[y * (width - 1) + x] = true;
+                    }
+
+                int vx0 = Clamp((int)Math.Ceiling((r.MinX - origin.X) / step - Epsilon) - minX, 0, width - 1);
+                int vx1 = Clamp((int)Math.Floor((r.MaxX - origin.X) / step + Epsilon) - minX, 0, width - 1);
+                int vy0 = Clamp((int)Math.Floor((r.MinY - origin.Y) / step) - minY - 1, 0, height - 2);
+                int vy1 = Clamp((int)Math.Ceiling((r.MaxY - origin.Y) / step) - minY, 0, height - 2);
+                for (int y = vy0; y <= vy1; y++)
+                    for (int x = vx0; x <= vx1; x++)
+                    {
+                        double xx = origin.X + (x + minX) * step;
+                        double y1p = origin.Y + (y + minY) * step;
+                        double y2p = y1p + step;
+                        if (xx >= r.MinX - Epsilon && xx <= r.MaxX + Epsilon &&
+                            y1p <= r.MaxY + Epsilon && y2p >= r.MinY - Epsilon)
+                            vertical[y * width + x] = true;
+                    }
+            }
+        }
+
+        static bool EdgeBlocked(int direction, int x, int y, int width, bool[] horizontal, bool[] vertical)
+        {
+            if (direction == 0) return horizontal[y * (width - 1) + x];
+            if (direction == 1) return horizontal[y * (width - 1) + x - 1];
+            if (direction == 2) return vertical[y * width + x];
+            return vertical[(y - 1) * width + x];
+        }
+
+        static List<RoutePoint> MakeConnector(RoutePoint from, RoutePoint goal, IList<RouteRect> obstacles)
+        {
+            if (Math.Abs(from.X - goal.X) <= Epsilon || Math.Abs(from.Y - goal.Y) <= Epsilon)
+            {
+                if (!SegmentBlocked(from, goal, obstacles)) return new List<RoutePoint> { goal };
+                return null;
+            }
+            var elbowA = new RoutePoint(goal.X, from.Y);
+            if (!SegmentBlocked(from, elbowA, obstacles) && !SegmentBlocked(elbowA, goal, obstacles))
+                return new List<RoutePoint> { elbowA, goal };
+            var elbowB = new RoutePoint(from.X, goal.Y);
+            if (!SegmentBlocked(from, elbowB, obstacles) && !SegmentBlocked(elbowB, goal, obstacles))
+                return new List<RoutePoint> { elbowB, goal };
+            return null;
+        }
+
+        static bool SegmentBlocked(RoutePoint a, RoutePoint b, IList<RouteRect> obstacles)
+        {
+            if (Math.Abs(a.X - b.X) > Epsilon && Math.Abs(a.Y - b.Y) > Epsilon)
+                return true; // маршрут строго ортогональный
+            foreach (RouteRect r in obstacles)
+            {
+                if (Math.Abs(a.Y - b.Y) <= Epsilon)
+                {
+                    if (a.Y >= r.MinY - Epsilon && a.Y <= r.MaxY + Epsilon &&
+                        Math.Max(Math.Min(a.X, b.X), r.MinX) <= Math.Min(Math.Max(a.X, b.X), r.MaxX) + Epsilon)
+                        return true;
+                }
+                else if (a.X >= r.MinX - Epsilon && a.X <= r.MaxX + Epsilon &&
+                         Math.Max(Math.Min(a.Y, b.Y), r.MinY) <= Math.Min(Math.Max(a.Y, b.Y), r.MaxY) + Epsilon)
+                    return true;
+            }
+            return false;
+        }
+
+        static RoutePoint GridPoint(RoutePoint origin, int ix, int iy, double step)
+            => new RoutePoint(origin.X + ix * step, origin.Y + iy * step);
+
+        static double Heuristic(RoutePoint a, RoutePoint b) => Math.Abs(a.X - b.X) + Math.Abs(a.Y - b.Y);
+        static double Distance(RoutePoint a, RoutePoint b) => Math.Abs(a.X - b.X) + Math.Abs(a.Y - b.Y);
+
+        static double PolylineLength(RoutePoint from, IList<RoutePoint> suffix)
+        {
+            double length = 0;
+            RoutePoint p = from;
+            foreach (RoutePoint q in suffix) { length += Distance(p, q); p = q; }
+            return length;
+        }
+
+        static double PolylineLength(IList<RoutePoint> points)
+        {
+            double length = 0;
+            for (int i = 1; i < points.Count; i++) length += Distance(points[i - 1], points[i]);
+            return length;
+        }
+
+        static void Simplify(List<RoutePoint> points)
+        {
+            for (int i = points.Count - 2; i > 0; i--)
+            {
+                RoutePoint a = points[i - 1], b = points[i], c = points[i + 1];
+                if ((Math.Abs(a.X - b.X) <= Epsilon && Math.Abs(b.X - c.X) <= Epsilon) ||
+                    (Math.Abs(a.Y - b.Y) <= Epsilon && Math.Abs(b.Y - c.Y) <= Epsilon))
+                    points.RemoveAt(i);
+            }
+            for (int i = points.Count - 1; i > 0; i--)
+                if (Distance(points[i - 1], points[i]) <= Epsilon) points.RemoveAt(i);
+        }
+
+        static int Clamp(int value, int min, int max)
+        {
+            if (max < min) return min;
+            return value < min ? min : value > max ? max : value;
+        }
+
+        static bool Finite(double x) => !double.IsNaN(x) && !double.IsInfinity(x);
+
+        struct HeapItem
+        {
+            public int Id;
+            public double Priority;
+            public HeapItem(int id, double priority) { Id = id; Priority = priority; }
+        }
+
+        sealed class MinHeap
+        {
+            readonly List<HeapItem> items = new List<HeapItem>();
+            public int Count => items.Count;
+            public void Push(int id, double priority)
+            {
+                var item = new HeapItem(id, priority);
+                int i = items.Count;
+                items.Add(item);
+                while (i > 0)
+                {
+                    int p = (i - 1) / 2;
+                    if (items[p].Priority <= priority) break;
+                    items[i] = items[p];
+                    i = p;
+                }
+                items[i] = item;
+            }
+            public HeapItem Pop()
+            {
+                HeapItem root = items[0];
+                HeapItem last = items[items.Count - 1];
+                items.RemoveAt(items.Count - 1);
+                if (items.Count == 0) return root;
+                int i = 0;
+                while (true)
+                {
+                    int left = i * 2 + 1;
+                    if (left >= items.Count) break;
+                    int right = left + 1;
+                    int child = right < items.Count && items[right].Priority < items[left].Priority ? right : left;
+                    if (items[child].Priority >= last.Priority) break;
+                    items[i] = items[child];
+                    i = child;
+                }
+                items[i] = last;
+                return root;
+            }
+        }
+    }
+}

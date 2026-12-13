@@ -50,15 +50,44 @@ jobs:
             8.0.x
             10.0.x
       - name: Build Core with permanent Bootstrap and Loader pins
+        id: build
         shell: pwsh
         env:
           PACKAGE_CANDIDATE: ${{ (github.event_name == 'workflow_dispatch' && inputs.package_candidate == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[package-candidate]')) }}
         run: |
+          $loaderVersion = (Get-Content src/Loader/VERSION.txt -Raw).Trim()
+          $pin = "tools/update3/components/Bootstrap-3.0.1/Loader-$loaderVersion/Revit${{ matrix.year }}/component.json"
+          if (!(Test-Path $pin -PathType Leaf)) {
+            if ($env:PACKAGE_CANDIDATE -eq 'true') { throw 'New Loader has no verified permanent component pin. Compile and verify it before packaging.' }
+            if ($loaderVersion -ne '4.7.10' -or '${{ matrix.year }}' -ne '2024') { throw 'Unexpected missing component pin' }
+            dotnet build src/Core/VKiPT.Utilities.Core.csproj -c Release -p:RevitVersion=2024 -p:DeployToRevit=false --no-incremental
+            if ($LASTEXITCODE -ne 0) { throw 'Core build failed' }
+            dotnet build src/Loader/VKiPT.Utilities.csproj -c Release -p:RevitVersion=2024 -p:DeployToRevit=false --no-incremental
+            if ($LASTEXITCODE -ne 0) { throw 'Loader build failed' }
+            python tools/update3/test_pack.py
+            if ($LASTEXITCODE -ne 0) { throw 'Update3 packer regression failed' }
+            $loader = 'src/Loader/bin/Release/2024/VKiPT.Utilities.dll'
+            $identity = [Reflection.AssemblyName]::GetAssemblyName((Resolve-Path $loader).Path)
+            if ($identity.Name -cne 'VKiPT.Utilities' -or $identity.Version.ToString(3) -cne $loaderVersion) { throw 'New Loader identity mismatch' }
+            $out = 'tasks-output/UPDATE3_LOADER_CANDIDATE'
+            New-Item -ItemType Directory -Force $out | Out-Null
+            Copy-Item $loader $out
+            @("Commit=$env:GITHUB_SHA","LoaderVersion=$loaderVersion","Revit=2024","LoaderSHA256=$((Get-FileHash $loader -Algorithm SHA256).Hash.ToLowerInvariant())") | Set-Content (Join-Path $out 'BUILD_INFO.txt') -Encoding ascii
+            "loader_candidate=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            return
+          }
           if ($env:PACKAGE_CANDIDATE -eq 'true') {
             ./tools/update3/build-first-install.ps1 -RevitVersion '${{ matrix.year }}'
           } else {
             ./tools/update3/build-first-install.ps1 -RevitVersion '${{ matrix.year }}' -CompileOnly
           }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.build.outputs.loader_candidate == 'true'
+        with:
+          name: WFAS_Tools-Loader-4.7.10-Revit2024-compile-candidate
+          path: tasks-output/UPDATE3_LOADER_CANDIDATE/
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ (github.event_name == 'workflow_dispatch' && inputs.package_candidate == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[package-candidate]')) }}
         with:

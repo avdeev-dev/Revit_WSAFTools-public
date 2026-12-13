@@ -192,5 +192,6 @@ static class Program
         QuickContextPolicyTests.Run(Check);
         TaskDateGroupTests.Run(Check);
         GitHubTransportTests.Run(Check);
+        GwsRoutePlannerTests.Run(Check);
     }
 }

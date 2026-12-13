@@ -59,6 +59,7 @@ namespace VKiPT.Utilities.Loader
             "VKiPT.Utilities.OpeningCheckCommand",
             "VKiPT.Utilities.OpeningCommand",
             "VKiPT.Utilities.PipeSpacingCommand",
+            "VKiPT.Utilities.GwsLength.GwsLengthCommand",
             "VKiPT.Utilities.PlanRegionTestCommand",
             "VKiPT.Utilities.RenameViewsCommand",
             "VKiPT.Utilities.RiserNumberingCommand",

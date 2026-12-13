@@ -10,7 +10,7 @@ namespace VKiPT.Utilities.Shared
     {
         private static readonly HashSet<string> Experimental = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "LinkSettings", "NetworkAnalysis", "RiserNumbering", "AutoInsulation", "MultiBuild", "MultiBuildSettings",
+            "LinkSettings", "NetworkAnalysis", "GwsLength", "RiserNumbering", "AutoInsulation", "MultiBuild", "MultiBuildSettings",
             "Opening", "OpeningCheck", "BoxCorrect", "BoxCorrectSettings", "DocumentationAudit", "AutoTag", "AutoDim",
             "TagAlignStack", "TagAlignRow", "TagAlignTogether", "TagAlignUpdate", "TagAlignSettings",
             "ViewsToSheet", "RenameViews", "Fish", "PlanRegionTest"

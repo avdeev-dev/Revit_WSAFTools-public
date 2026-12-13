@@ -45,6 +45,7 @@ namespace VKiPT.Utilities.Shared
             ["LinkSettings"] = "Связанные файлы",
             ["RiserNumbering"] = "Нумерация стояков",
             ["NetworkAnalysis"] = "Анализ сетей",
+            ["GwsLength"] = "Расчёт длины ГВС от шахты",
             ["CopyInsert"] = "Копировать с врезкой",
             ["PipeAlignQuick"] = "Выровнять выделенные",
             ["PipeAlign"] = "Выровнять по связи",
