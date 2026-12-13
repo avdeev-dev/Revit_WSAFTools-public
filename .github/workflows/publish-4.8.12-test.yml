@@ -1,0 +1,70 @@
+name: Publish WFAS Tools 4.8.12 test release
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-4.8.12-test.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-4.8.12-test]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Publish only the already verified packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = 'avdeev-dev/Revit_WSAFTools-public'
+          test "$(gh api "repos/$GH_REPO/actions/runs/49161463787" --jq .conclusion)" = success
+          test "$(gh api "repos/$GH_REPO/actions/runs/49161463787" --jq .head_sha)" = ebc5f8e7b2db5d58e0480c36901064f841fcfabe
+          test "$(gh api "repos/$GH_REPO/actions/artifacts/16696575704" --jq .workflow_run.head_sha)" = ebc5f8e7b2db5d58e0480c36901064f841fcfabe
+          test "$(gh api "repos/$GH_REPO/actions/artifacts/16696501034" --jq .workflow_run.head_sha)" = ebc5f8e7b2db5d58e0480c36901064f841fcfabe
+          mkdir -p "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          localzip=WFAS_Tools_4.8.12_LOCAL_UPDATE_Revit2024.zip
+          fullzip=WFAS_Tools_4.8.12_FullInstall_Revit2024.zip
+          gh api "repos/$GH_REPO/actions/artifacts/16696575704/zip" > "$localzip"
+          gh api "repos/$GH_REPO/actions/artifacts/16696501034/zip" > "$fullzip"
+          printf '%s  %s\n' f5a03af930c72561ea7d454985d8c61ff53bfd7adb15872424d2fc3f1efacea3 "$localzip" 873dffd53d1e6c0b28608948a1853d0f7549eea3134406e9ee71b94f06567fec "$fullzip" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          python3 - "$localzip" "$fullzip" <<'PY'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert z.testzip() is None
+              assert any(n.startswith('LOCAL_UPDATE/') for n in z.namelist())
+          with zipfile.ZipFile(sys.argv[2]) as z:
+              assert z.testzip() is None
+              assert any(n.startswith('PAYLOAD/') for n in z.namelist())
+              info=z.read('BUILD_INFO.txt').decode('utf-8-sig')
+              for expected in ('Version=4.8.12','Revit=2024','Commit=ebc5f8e7b2db5d58e0480c36901064f841fcfabe'):
+                  assert expected in info.splitlines()
+          PY
+          cat > RELEASE_NOTES.md <<'EOF'
+          ## WFAS_Tools 4.8.12 — тестовая сборка Revit 2024
+          - Расчёт длины ГВС: многоэтажные шахты, проверка фактических границ на текущем этаже.
+          - Мультилента: меню систем при наведении, группировка рабочих наборов 0_Связи, избранные команды опционально.
+          - Видимость систем: фильтры элементов основной модели без изменения связанных файлов; обновляются повторным применением.
+          - Мультипостроение: сохранение индивидуальных знаковых уклонов и межосевых смещений, отложенная обработка непрямых соединений.
+          - Core 4.8.12, Loader 4.7.11, Bootstrap 3.0.1.
+          - LOCAL_UPDATE и полный комплект CMD — исходные проверенные архивы CI, без пересборки. В полном архиве также находится внутренний ZIP для установки.
+          - Для обновления распаковать LOCAL_UPDATE и указать его в центре обновлений. После обновления перезапустить Revit.
+          - Практическая приёмка инженерных функций в Revit ещё не завершена. Не предназначено для массового развёртывания.
+          - CI: https://github.com/avdeev-dev/Revit_WSAFTools-public/actions/runs/49161463787
+          - Исходный commit пакетов: ebc5f8e7b2db5d58e0480c36901064f841fcfabe
+          EOF
+          # Never replace an already published version or overwrite existing assets.
+          if gh release view v4.8.12 >/dev/null 2>&1; then
+            echo 'Release already exists; refusing to overwrite' >&2
+            exit 1
+          fi
+          gh release create v4.8.12 "$localzip" "$fullzip" SHA256SUMS.txt --target ebc5f8e7b2db5d58e0480c36901064f841fcfabe --title 'WFAS_Tools 4.8.12 — Revit 2024 (тестовая сборка)' --notes-file RELEASE_NOTES.md --draft --prerelease --latest=false
+          gh release edit v4.8.12 --draft=false --prerelease --latest=false
+          gh release view v4.8.12 --json url,isPrerelease,isDraft,assets
