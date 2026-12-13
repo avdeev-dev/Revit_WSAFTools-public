@@ -776,8 +776,9 @@ namespace VKiPT.Utilities
         {
             var result=new QuickCommandData{Context=context,ExpectedSelectionIds=selected};
             bool pipes=elements.Any(IsQuickPipeNetworkElement);
-            var options=BoxCorrectOptions.Load();
-            int boxes=elements.OfType<FamilyInstance>().Count(x=>QuickBoxCandidate(x,options));
+            BoxCorrectOptions options=null;
+            try { options=BoxCorrectOptions.Load(); } catch(Exception ex) { CrashLog.Write(ex,"контекст: настройки боксов"); }
+            int boxes=options==null?0:elements.OfType<FamilyInstance>().Count(x=>QuickBoxCandidate(x,options));
             bool tags=elements.Any(IsQuickPipeTag);
             var allowed=new HashSet<string>(VKiPT.Utilities.Shared.QuickContextPolicy.ForSelection(pipes,boxes>0,boxes>=2,tags),StringComparer.Ordinal);
             if(allowed.Count==0)return result;

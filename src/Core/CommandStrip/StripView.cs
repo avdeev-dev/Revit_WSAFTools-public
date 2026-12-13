@@ -513,7 +513,9 @@ namespace VKiPT.Utilities
             var saveGroup=Button("Сохранить группу",Ink,Surface);
             var saveProfile=Button("Сохранить профиль",Accent,Surface);
             var extendedProfile=new CheckBox{Content=Label("В профиль добавить категории и фильтры",Ink),Foreground=Ink,Margin=new Thickness(3)};
-            extendedProfile.ToolTip="Сохраняются только флажки видимости, не настройки графики, шаблоны или рабочие наборы.";
+            extendedProfile.ToolTip="Сохраняются флажки видимости категорий и назначенных фильтров; не графика и не шаблоны.";
+            var includeWorksets=new CheckBox{Content=Label("В профиль добавить рабочие наборы",Ink),Foreground=Ink,Margin=new Thickness(3)};
+            includeWorksets.ToolTip="Сохраняется состояние на этом виде: видимый, скрытый или «Использовать глобальную настройку». Открытие и закрытие рабочих наборов не меняется.";
             var removePreset=Button("Удалить",Muted,Surface);
             var applyProfile=Button("Применить профиль",Accent,BlueBg);
             LinkVisibilityPreset chosenPreset=null;
@@ -522,6 +524,7 @@ namespace VKiPT.Utilities
                 presetPanel.Children.Add(Label("Сохранённые группы и профили видимости",Ink,true));
                 presetPanel.Children.Add(presetName);
                 presetPanel.Children.Add(extendedProfile);
+                presetPanel.Children.Add(includeWorksets);
                 presetActions.Children.Add(saveGroup);presetActions.Children.Add(saveProfile);
                 presetActions.Children.Add(removePreset);presetActions.Children.Add(applyProfile);
                 presetPanel.Children.Add(presetActions);
@@ -555,7 +558,10 @@ namespace VKiPT.Utilities
                 presetPanel.IsEnabled=scoped;
                 saveGroup.IsEnabled=scoped&&selected.Count>0;
                 extendedProfile.IsEnabled=scoped&&data.ExtraProfileStates!=null;
-                saveProfile.IsEnabled=scoped&&((extendedProfile.IsChecked==true&&data.ExtraProfileStates!=null&&data.ExtraProfileStates.Count>0)||data.Rows.Count>0);
+                includeWorksets.IsEnabled=scoped&&data.WorksetProfileStates!=null&&data.WorksetProfileStates.Count>0;
+                saveProfile.IsEnabled=scoped&&(data.Rows.Count>0||
+                    (extendedProfile.IsChecked==true&&data.ExtraProfileStates!=null&&data.ExtraProfileStates.Count>0)||
+                    (includeWorksets.IsChecked==true&&data.WorksetProfileStates!=null&&data.WorksetProfileStates.Count>0));
                 removePreset.IsEnabled=scoped&&chosenPreset!=null;
                 applyProfile.IsEnabled=scoped&&chosenPreset!=null&&chosenPreset.Profile;
             }
@@ -565,11 +571,12 @@ namespace VKiPT.Utilities
                 if(systems||data==null)return;
                 foreach(var preset in presets.Where(x=>x.Scope==data.ProjectScope).OrderBy(x=>x.Profile).ThenBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase))
                 {
-                    var b=Button((preset.Profile?"Профиль: ":"Группа: ")+preset.Name+" · "+preset.States.Count,Ink,ReferenceEquals(chosenPreset,preset)?BlueBg:Surface);
+                    var b=Button((preset.Profile?"Профиль: ":"Группа: ")+preset.Name+" · "+(preset.States.Count+preset.WorksetStates.Count),Ink,ReferenceEquals(chosenPreset,preset)?BlueBg:Surface);
                     b.Click+=(s,e)=>{
                         if(!Alive()||busy)return;
                         chosenPreset=preset;presetName.Text=preset.Name;
                         extendedProfile.IsChecked=preset.Profile&&preset.States.Keys.Any(x=>x.StartsWith("C:",StringComparison.Ordinal)||x.StartsWith("F:",StringComparison.Ordinal));
+                        includeWorksets.IsChecked=preset.Profile&&preset.WorksetStates.Count>0;
                         if(!preset.Profile)
                         {
                             if(!LinkVisibilityPresets.ExactMembers(preset,data.Rows.Select(x=>x.UniqueId)))
@@ -622,7 +629,7 @@ namespace VKiPT.Utilities
             void Load(string notice=null)
             {
                 if(!Alive()||busy)return;
-                busy=true;data=null;chosenPreset=null;selected.Clear();confirmReset.IsChecked=false;extendedProfile.IsChecked=false;Render();status.Text="Чтение активного вида…";
+                busy=true;data=null;chosenPreset=null;selected.Clear();confirmReset.IsChecked=false;extendedProfile.IsChecked=false;includeWorksets.IsChecked=false;Render();status.Text="Чтение активного вида…";
                 int ticket=++request;
                 visService.ReadQuickVisibility(systems,(value,error)=>Dispatcher.BeginInvoke(new Action(()=>{
                     if(!Alive()||ticket!=request)return;
@@ -657,7 +664,12 @@ namespace VKiPT.Utilities
                 if(!Alive()||busy||systems||data==null||string.IsNullOrEmpty(data.ProjectScope))return;
                 var rows=profile?data.Rows.AsEnumerable():selected.AsEnumerable();
                 var preset=new LinkVisibilityPreset{Scope=data.ProjectScope,Name=presetName.Text.Trim(),Profile=profile,
-                    States=rows.ToDictionary(x=>x.UniqueId,x=>profile?x.On:true,StringComparer.Ordinal)};
+                    States=rows.ToDictionary(x=>x.UniqueId,x=>profile?x.On:true,StringComparer.Ordinal),
+                    WorksetStates=profile&&includeWorksets.IsChecked==true&&data.WorksetProfileStates!=null
+                        ?new Dictionary<string,int>(data.WorksetProfileStates,StringComparer.Ordinal)
+                        :new Dictionary<string,int>(StringComparer.Ordinal)};
+                if(profile&&includeWorksets.IsChecked==true&&data.WorksetProfileStates==null)
+                {status.Text="Состояние рабочих наборов недоступно. Обновите список.";return;}
                 if(profile&&extendedProfile.IsChecked==true)
                 {
                     if(data.ExtraProfileStates==null){status.Text="Категории и фильтры недоступны; обновите список.";return;}
@@ -667,11 +679,12 @@ namespace VKiPT.Utilities
                 var same=presets.FirstOrDefault(x=>x.Scope==preset.Scope&&x.Profile==profile&&
                     string.Equals(x.Name,preset.Name,StringComparison.OrdinalIgnoreCase));
                 if(same!=null&&!ReferenceEquals(same,chosenPreset)){status.Text="Выберите существующую запись для замены.";return;}
-                if(!LinkVisibilityPresets.TrySave(presets,preset)){status.Text="Введите название (до 80 символов) и выберите связи. Проверьте лимит записей.";return;}
+                if(!LinkVisibilityPresets.TrySave(presets,preset)){status.Text="Введите название (до 80 символов) и выберите хотя бы один компонент профиля. Проверьте лимит записей.";return;}
                 StripLocal.Save(presetFile,LinkVisibilityPresets.Store(presets));chosenPreset=preset;
                 status.Text=profile?"Профиль видимости сохранён.":"Группа связей сохранена.";Render();
             }
             extendedProfile.Checked+=(s,e)=>UpdateButtons();extendedProfile.Unchecked+=(s,e)=>UpdateButtons();
+            includeWorksets.Checked+=(s,e)=>UpdateButtons();includeWorksets.Unchecked+=(s,e)=>UpdateButtons();
             saveGroup.Click+=(s,e)=>CrashLog.Safe(()=>SavePreset(false),"группы связей: сохранение");
             saveProfile.Click+=(s,e)=>CrashLog.Safe(()=>SavePreset(true),"профили связей: сохранение");
             removePreset.Click+=(s,e)=>CrashLog.Safe(()=>{
