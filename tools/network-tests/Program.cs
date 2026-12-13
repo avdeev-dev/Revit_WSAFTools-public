@@ -189,6 +189,7 @@ static class Program
         QuickCommandPreferencesTests.Run(Check);
         LinkVisibilityPresetsTests.Run(Check);
         QuickViewPreferencesTests.Run(Check);
+        QuickContextPolicyTests.Run(Check);
         TaskDateGroupTests.Run(Check);
         GitHubTransportTests.Run(Check);
     }

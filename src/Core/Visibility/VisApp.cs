@@ -383,6 +383,7 @@ namespace VKiPT.Utilities
             internal bool TemporaryActive;
             internal string ProjectScope;
             internal Dictionary<string,bool> ExtraProfileStates;
+            internal Dictionary<string,int> WorksetProfileStates;
             internal List<QuickVisibilityRow> Rows = new List<QuickVisibilityRow>();
         }
 
@@ -452,6 +453,8 @@ namespace VKiPT.Utilities
                             }).ToList();
                         try { data.ExtraProfileStates=ReadExtraProfileStates(doc,v); }
                         catch(Exception ex) { CrashLog.Write(ex,"профили: категории и фильтры недоступны"); }
+                        try { data.WorksetProfileStates=ReadWorksetProfileStates(doc,v); }
+                        catch(Exception ex) { data.WorksetProfileStates=null;CrashLog.Write(ex,"профили: рабочие наборы недоступны"); }
                     }
                 }
                 catch(Exception ex) { data=null; error=ex.Message; CrashLog.Write(ex,"быстрая видимость: чтение"); }
@@ -550,6 +553,36 @@ namespace VKiPT.Utilities
             return states;
         }
 
+
+        static int WorksetVisibilityCode(WorksetVisibility state)
+        {
+            switch(state)
+            {
+                case WorksetVisibility.Visible:return 0;
+                case WorksetVisibility.Hidden:return 1;
+                case WorksetVisibility.UseGlobalSetting:return 2;
+                default:throw new InvalidOperationException("Неизвестное состояние видимости рабочего набора.");
+            }
+        }
+        static WorksetVisibility WorksetVisibilityFromCode(int state)
+        {
+            switch(state)
+            {
+                case 0:return WorksetVisibility.Visible;
+                case 1:return WorksetVisibility.Hidden;
+                case 2:return WorksetVisibility.UseGlobalSetting;
+                default:throw new InvalidOperationException("Повреждено сохранённое состояние рабочего набора.");
+            }
+        }
+        static Dictionary<string,int> ReadWorksetProfileStates(Document doc,View v)
+        {
+            if(!doc.IsWorkshared)return null;
+            var result=new Dictionary<string,int>(StringComparer.Ordinal);
+            foreach(Workset ws in new FilteredWorksetCollector(doc).OfKind(WorksetKind.UserWorkset))
+                result.Add(ws.Id.IntegerValue.ToString(System.Globalization.CultureInfo.InvariantCulture),WorksetVisibilityCode(v.GetWorksetVisibility(ws.Id)));
+            return result;
+        }
+
         internal void ApplyLinkProfile(QuickVisibilityData expected, LinkVisibilityPreset profile, Func<bool> stillRequested, Action<string> completed)
         {
             if (_disposed) { completed("Служба видимости закрыта."); return; }
@@ -568,6 +601,15 @@ namespace VKiPT.Utilities
                     var extra=extended?ReadExtraProfileStates(doc,v):new Dictionary<string,bool>(StringComparer.Ordinal);
                     if(!LinkVisibilityPresets.ExactMembers(profile,links.Keys.Concat(extra.Keys)))
                         throw new InvalidOperationException("Часть сохранённых связей, категорий или фильтров недоступна на этом виде. Операция отменена.");
+                    var worksets=new Dictionary<string,WorksetId>(StringComparer.Ordinal);
+                    if(profile.WorksetStates.Count>0)
+                    {
+                        if(!doc.IsWorkshared)throw new InvalidOperationException("Профиль содержит рабочие наборы, но модель больше не является совместной.");
+                        foreach(Workset ws in new FilteredWorksetCollector(doc).OfKind(WorksetKind.UserWorkset))
+                            worksets.Add(ws.Id.IntegerValue.ToString(System.Globalization.CultureInfo.InvariantCulture),ws.Id);
+                        if(!LinkVisibilityPresets.ExactWorksets(profile,worksets.Keys))
+                            throw new InvalidOperationException("Часть сохранённых рабочих наборов отсутствует. Операция отменена.");
+                    }
                     // Unknown/new members are deliberately left unchanged.
                     var hide=new List<ElementId>();
                     var show=new List<ElementId>();
@@ -592,10 +634,18 @@ namespace VKiPT.Utilities
                     }
                     if(hide.Count>0)v.HideElements(hide);
                     if(show.Count>0)v.UnhideElements(show);
+                    foreach(var state in profile.WorksetStates)
+                    {
+                        var id=worksets[state.Key];
+                        var desired=WorksetVisibilityFromCode(state.Value);
+                        if(v.GetWorksetVisibility(id)!=desired)v.SetWorksetVisibility(id,desired);
+                    }
                     var verified=extended?ReadExtraProfileStates(doc,v):extra;
                     if(profile.States.Any(x=>links.TryGetValue(x.Key,out var link)?link.IsHidden(v)==x.Value:
                         !verified.TryGetValue(x.Key,out var actual)||actual!=x.Value))
                         throw new InvalidOperationException("Revit не применил профиль полностью. Операция отменена.");
+                    if(profile.WorksetStates.Any(x=>WorksetVisibilityCode(v.GetWorksetVisibility(worksets[x.Key]))!=x.Value))
+                        throw new InvalidOperationException("Revit не применил видимость рабочих наборов полностью. Операция отменена.");
                 });
             },completed);
         }
@@ -681,6 +731,7 @@ namespace VKiPT.Utilities
             internal string[] Systems=Array.Empty<string>();
             internal string[] Lines=Array.Empty<string>();
             internal bool CanSelectSystems;
+            internal QuickCommandData Commands;
         }
 
         static string QuickSystemName(Element e) =>
@@ -688,6 +739,56 @@ namespace VKiPT.Utilities
 
         static string FormatQuickMm(double value) =>
             UnitUtils.ConvertFromInternalUnits(value,UnitTypeId.Millimeters).ToString("0.#",System.Globalization.CultureInfo.CurrentCulture)+" мм";
+
+
+        static bool QuickBoxCandidate(FamilyInstance fi,BoxCorrectOptions options)
+        {
+            if(fi==null||fi.Category==null||fi.Category.Id.Value!=(long)BuiltInCategory.OST_GenericModel)return false;
+            if(!string.IsNullOrWhiteSpace(options.Symbol)&&
+                (fi.Symbol==null||fi.Symbol.FamilyName+" : "+fi.Symbol.Name!=options.Symbol))return false;
+            bool WritableLength(string name)
+            {
+                var p=string.IsNullOrWhiteSpace(name)?null:fi.LookupParameter(name.Trim());
+                return p!=null&&!p.IsReadOnly&&p.StorageType==StorageType.Double;
+            }
+            return WritableLength(options.PW)&&WritableLength(options.PD)&&WritableLength(options.PH);
+        }
+
+        static bool IsQuickPipeNetworkElement(Element e)
+        {
+            if(e?.Category==null)return false;
+            long id=e.Category.Id.Value;
+            return id==(long)BuiltInCategory.OST_PipeCurves||id==(long)BuiltInCategory.OST_PipeFitting||
+                id==(long)BuiltInCategory.OST_PipeAccessory;
+        }
+
+        static bool IsQuickPipeTag(Element e)
+        {
+            if(e?.Category==null)return false;
+            long id=e.Category.Id.Value;
+            return id==(long)BuiltInCategory.OST_PipeTags||id==(long)BuiltInCategory.OST_PipeFittingTags||
+                id==(long)BuiltInCategory.OST_PipeAccessoryTags||id==(long)BuiltInCategory.OST_MultiCategoryTags||
+                id==(long)BuiltInCategory.OST_GenericModelTags||id==(long)BuiltInCategory.OST_MechanicalEquipmentTags||
+                id==(long)BuiltInCategory.OST_PlumbingFixtureTags;
+        }
+
+        static QuickCommandData ReadContextCommands(UIApplication app,VisSnapshot context,long[] selected,Element[] elements)
+        {
+            var result=new QuickCommandData{Context=context,ExpectedSelectionIds=selected};
+            bool pipes=elements.Any(IsQuickPipeNetworkElement);
+            var options=BoxCorrectOptions.Load();
+            int boxes=elements.OfType<FamilyInstance>().Count(x=>QuickBoxCandidate(x,options));
+            bool tags=elements.Any(IsQuickPipeTag);
+            var allowed=new HashSet<string>(VKiPT.Utilities.Shared.QuickContextPolicy.ForSelection(pipes,boxes>0,boxes>=2,tags),StringComparer.Ordinal);
+            if(allowed.Count==0)return result;
+            foreach(var group in QuickCommandButtons(app).Where(x=>allowed.Contains(x.Item3.Name)).GroupBy(x=>x.Item3.Name,StringComparer.Ordinal))
+            {
+                if(group.Count()!=1)continue;
+                var row=DescribeQuickCommand(app,group.First());
+                if(row.Available)result.Rows.Add(row);
+            }
+            return result;
+        }
 
         internal void ReadQuickSelection(Action<QuickSelectionData,string> completed)
         {
@@ -709,6 +810,7 @@ namespace VKiPT.Utilities
                     else
                     {
                         var elements=ids.Select(doc.GetElement).Where(x=>x!=null).ToArray();
+                        data.Commands=ReadContextCommands(app,data.Context,data.Ids,elements);
                         foreach(var g in elements.GroupBy(x=>x.Category?.Name??"Без категории").OrderByDescending(x=>x.Count()).Take(12))
                             lines.Add(g.Key+": "+g.Count());
                         var pipes=elements.OfType<Autodesk.Revit.DB.Plumbing.Pipe>().ToArray();
@@ -783,6 +885,7 @@ namespace VKiPT.Utilities
         internal sealed class QuickCommandData
         {
             internal VisSnapshot Context;
+            internal long[] ExpectedSelectionIds;
             internal List<QuickCommandRow> Rows = new List<QuickCommandRow>();
         }
 
@@ -919,6 +1022,9 @@ namespace VKiPT.Utilities
                         expected.Context.SourceViewUid!=v.UniqueId)
                         throw new InvalidOperationException("Модель или вид изменились. Обновите список.");
                     if (row==null || !expected.Rows.Contains(row)) throw new InvalidOperationException("Команда не найдена.");
+                    if(expected.ExpectedSelectionIds!=null&&
+                        !app.ActiveUIDocument.Selection.GetElementIds().Select(x=>x.Value).OrderBy(x=>x).SequenceEqual(expected.ExpectedSelectionIds))
+                        throw new InvalidOperationException("Выделение изменилось. Обновите контекст перед запуском команды.");
                     var matches=QuickCommandButtons(app).Where(x=>x.Item3.Name==row.Id &&
                         x.Item1==row.Panel && x.Item2==row.Parent && x.Item3.ClassName==row.ClassName).ToList();
                     if (matches.Count!=1) throw new InvalidOperationException("Кнопка больше недоступна в текущем режиме.");

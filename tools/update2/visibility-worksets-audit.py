@@ -111,3 +111,14 @@ assert 'ReadExtraProfileStates(doc,v)' in app and 'v.SetCategoryHidden(new Eleme
 assert 'v.SetFilterVisibility(filter.Id,state.Value)' in app
 assert 'extendedProfile.IsChecked==true' in strip
 print("PASS: optional categories and attached filter visibility in temporary profiles")
+
+assert 'ReadWorksetProfileStates(doc,v)' in app
+assert 'WorksetVisibility.UseGlobalSetting:return 2' in app
+assert 'v.SetWorksetVisibility(id,desired)' in app and 'WorksetVisibilityCode(v.GetWorksetVisibility(worksets[x.Key]))' in app
+assert 'LinkVisibilityPresets.ExactWorksets(profile,worksets.Keys)' in app
+assert 'includeWorksets.IsChecked==true' in strip and 'WorksetProfileStates' in strip
+assert 'QuickContextPolicy.ForSelection(pipes,boxes>0,boxes>=2,tags)' in app
+assert 'ExpectedSelectionIds!=null' in app and 'SequenceEqual(expected.ExpectedSelectionIds)' in app
+assert 'PostQuickCommand(expected,row' in strip and 'Контекст ▾' in strip
+assert 'QuickContextPolicyTests.Run(Check);' in read("tools/network-tests/Program.cs")
+print("PASS: view-specific workset tri-state profiles and context-safe engineering commands")

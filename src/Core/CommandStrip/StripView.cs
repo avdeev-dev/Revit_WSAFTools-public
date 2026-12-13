@@ -327,7 +327,7 @@ namespace VKiPT.Utilities
                 if(!hiddenButtons.Contains("quick-commands"))AddMenu(row,"Команды ▾",Accent,Surface,()=>QuickCommandsMenu(false),false);
                 if(!hiddenButtons.Contains("quick-favorites"))AddMenu(row,"★ Избранное ▾",Accent,Surface,()=>QuickCommandsMenu(true),false);
                 if(!hiddenButtons.Contains("quick-views"))AddMenu(row,"Виды ▾",Accent,Surface,QuickViewsMenu,false);
-                if(!hiddenButtons.Contains("quick-context"))AddMenu(row,"Выделение ▾",Accent,Surface,QuickSelectionMenu,false);
+                if(!hiddenButtons.Contains("quick-context"))AddMenu(row,"Контекст ▾",Accent,Surface,QuickSelectionMenu,false);
             }
             if(!hiddenButtons.Contains("temporary-view"))
             {
@@ -879,6 +879,7 @@ namespace VKiPT.Utilities
             stack.Children.Add(Label("Сведения о текущем выделении. Обновите после его изменения. Отметки Z — относительно внутреннего начала модели.",Muted));
             var status=Label("Чтение выделения…",Muted);stack.Children.Add(status);
             var list=new StackPanel();stack.Children.Add(FluentScroll.Create(list,PopupSurface,BorderBrushSoft,Accent,300));
+            var commandPanel=new StackPanel();stack.Children.Add(Label("Подходящие инструменты",Ink,true));stack.Children.Add(commandPanel);
             var tools=new WrapPanel();stack.Children.Add(tools);
             var refresh=Button("Обновить",Ink,Surface);
             var expand=Button("Выделить системы на виде",Accent,BlueBg);
@@ -889,8 +890,37 @@ namespace VKiPT.Utilities
             bool Alive()=>loaded&&!closed&&ExperimentalMode.Enabled;
             void Render()
             {
-                list.Children.Clear();
+                list.Children.Clear();commandPanel.Children.Clear();
                 if(data!=null)foreach(var line in data.Lines)list.Children.Add(Label(line,Ink));
+                var commands=data?.Commands?.Rows??new List<VisApp.QuickCommandRow>();
+                foreach(var group in commands.GroupBy(x=>VKiPT.Utilities.Shared.QuickContextPolicy.Group(x.Id)))
+                {
+                    commandPanel.Children.Add(Label(group.Key,Muted,true));
+                    foreach(var row in group)
+                    {
+                        var run=Button(row.Caption,Ink,Surface);run.IsEnabled=!busy;run.ToolTip=row.Description;
+                        run.HorizontalContentAlignment=HorizontalAlignment.Left;
+                        run.Click+=(s,e)=>CrashLog.Safe(()=>{
+                            if(!Alive()||busy||data?.Commands==null)return;
+                            var expected=data.Commands;busy=true;status.Text="Запрос команды: "+row.Caption;Render();int ticket=++request;
+                            visService.PostQuickCommand(expected,row,()=>Alive()&&ticket==request,error=>{
+                                if(error==null)
+                                {
+                                    const string recentFile="command-strip-command-recent.txt";
+                                    var recent=QuickCommandPreferences.Parse(StripLocal.Read(recentFile),12);
+                                    recent=QuickCommandPreferences.Remember(recent,row.Id,12);
+                                    StripLocal.Save(recentFile,QuickCommandPreferences.Store(recent));
+                                }
+                                Dispatcher.BeginInvoke(new Action(()=>{
+                                    if(!Alive()||ticket!=request)return;
+                                    busy=false;if(error==null)CloseMenu();else{status.Text=error;Render();}
+                                }));
+                            });
+                        },"контекстные команды: запуск");
+                        commandPanel.Children.Add(run);
+                    }
+                }
+                if(commands.Count==0)commandPanel.Children.Add(Label(data==null?"Загрузите выделение.":"Для текущего выделения нет доступных команд в режиме «Тест».",Muted));
                 refresh.IsEnabled=!busy;expand.IsEnabled=!busy&&data!=null&&data.CanSelectSystems;
             }
             void Load(string notice=null)
