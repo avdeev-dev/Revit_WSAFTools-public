@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Verify exact CI artifact and pin immutable components
         id: pin
         shell: bash
@@ -27,8 +27,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 'f10dcbdae4cb780a7b5e19f2c80830eb1b601655'
-          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/pin-loader-4.7.10-revit2024.yml'
+          git merge-base --is-ancestor f10dcbdae4cb780a7b5e19f2c80830eb1b601655 HEAD
+          test "$(git diff --name-only f10dcbdae4cb780a7b5e19f2c80830eb1b601655 HEAD)" = '.github/workflows/pin-loader-4.7.10-revit2024.yml'
           test "$(cat VERSION.txt)" = '4.8.8'
           test "$(cat src/Loader/VERSION.txt)" = '4.7.10'
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/49123064843" --jq .conclusion)" = 'success'
@@ -54,7 +54,10 @@ jobs:
           bootname='VKiPT.Utilities.Bootstrap.Update3.dll'
           bootstrap=(old/bootname).read_bytes()
           assert sha(bootstrap)==meta['bootstrap_sha256']=='975ecd90195268d45564c82d023ed5ecca206ccbcdfa50e472557fae0daed40f'
-          addin=sha(Path('tools/update3/WFAS_Tools.addin').read_bytes())
+          # The accepted Windows package has CRLF .addin bytes. Verify that exact
+          # content here; the Windows packer independently checks actual staged bytes.
+          addin=sha(Path('tools/update3/WFAS_Tools.addin').read_bytes().replace(b'\r\n',b'\n').replace(b'\n',b'\r\n'))
+          assert addin=='cced73d697b335d5107263e3af679cdf2dee857fc61e77816daa2c6b5a6e2c0f'
           assert sha((addin+'|WFAS_Tools.addin\n').encode('ascii'))==meta['non_hot_sha256']
           target=old.parent.parent/'Loader-4.7.10'/'Revit2024'
           assert not target.exists(), 'Refusing to overwrite immutable pin'
