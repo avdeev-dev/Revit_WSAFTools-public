@@ -86,9 +86,11 @@ print("PASS: experimental command catalog, guarded native dispatch and preferenc
 workflow = read(".github/workflows/unified-candidate.yml")
 build = read("tools/update3/build-first-install.ps1")
 assert "-CompileOnly" in workflow and "default: false" in workflow
-assert workflow.count("inputs.package_candidate == true") == 2
+assert workflow.count("inputs.package_candidate == true") == 3
+assert workflow.count("contains(github.event.head_commit.message, '[package-candidate]')") == 3
+assert "github.event_name == 'workflow_dispatch'" in workflow
 assert "if($CompileOnly)" in build and build.index("if($CompileOnly)") < build.index("$stage=")
-print("PASS: intermediate builds do not generate installation packages")
+print("PASS: ordinary pushes remain compile-only; package candidates require explicit dispatch or commit marker")
 
 assert 'new Dictionary<uint,RevitCommandId>()' in app
 assert 'LoadHiddenButtons()' in strip and 'SaveHiddenButtons(saved,choices.ContainsKey("quick-commands"))' in strip
