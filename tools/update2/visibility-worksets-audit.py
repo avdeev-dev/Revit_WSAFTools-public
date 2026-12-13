@@ -100,6 +100,7 @@ assert 'LinkVisibilityPresetsTests.Run(Check);' in read("tools/network-tests/Pro
 print("PASS: opt-in search, project-scoped groups and temporary link profiles")
 
 assert 'QuickToolsMenu,false' in strip and 'Add("quick-views","Виды",QuickViewsMenu)' in strip
+assert 'AddMenu(row,"Команды ▾"' not in strip
 assert 'Add("quick-context","Контекст",QuickSelectionMenu)' in strip and 'Add("quick-favorites","★ Избранное"' in strip
 assert 'ui.RequestViewChange(target)' in app and 'doc.GetElement(row.UniqueId) as View' in app
 assert 'expected.Context.SourceViewUid!=active.UniqueId' in app

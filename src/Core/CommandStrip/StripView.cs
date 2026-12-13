@@ -324,7 +324,6 @@ namespace VKiPT.Utilities
             {
                 if(!hiddenButtons.Contains("quick-systems"))AddMenu(row,"Системы ▾",Accent,Surface,()=>QuickVisibilityMenu(true),false);
                 if(!hiddenButtons.Contains("quick-links"))AddMenu(row,"Группы связей ▾",Accent,Surface,()=>QuickVisibilityMenu(false),false);
-                if(!hiddenButtons.Contains("quick-commands"))AddMenu(row,"Команды ▾",Accent,Surface,()=>QuickCommandsMenu(false),false);
                 if(new[]{"quick-favorites","quick-views","quick-context","quick-commands"}.Any(x=>!hiddenButtons.Contains(x)))
                     AddMenu(row,"Инструменты ▾",Accent,Surface,QuickToolsMenu,false);
             }
@@ -817,7 +816,7 @@ namespace VKiPT.Utilities
         private FrameworkElement QuickToolsMenu()
         {
             var stack=MenuHeader("Инструменты · Тест");
-            stack.Children.Add(Label("Быстрый доступ к избранному, видам и контекстным командам.",Muted));
+            stack.Children.Add(Label("Быстрый доступ к избранному, видам, контекстным командам и поиску.",Muted));
             var tabs=new WrapPanel();stack.Children.Add(tabs);
             var content=new ContentControl();stack.Children.Add(content);
             var choices=new List<Tuple<string,string,Func<FrameworkElement>,Button>>();
