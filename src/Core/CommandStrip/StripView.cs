@@ -325,9 +325,8 @@ namespace VKiPT.Utilities
                 if(!hiddenButtons.Contains("quick-systems"))AddMenu(row,"Системы ▾",Accent,Surface,()=>QuickVisibilityMenu(true),false);
                 if(!hiddenButtons.Contains("quick-links"))AddMenu(row,"Группы связей ▾",Accent,Surface,()=>QuickVisibilityMenu(false),false);
                 if(!hiddenButtons.Contains("quick-commands"))AddMenu(row,"Команды ▾",Accent,Surface,()=>QuickCommandsMenu(false),false);
-                if(!hiddenButtons.Contains("quick-favorites"))AddMenu(row,"★ Избранное ▾",Accent,Surface,()=>QuickCommandsMenu(true),false);
-                if(!hiddenButtons.Contains("quick-views"))AddMenu(row,"Виды ▾",Accent,Surface,QuickViewsMenu,false);
-                if(!hiddenButtons.Contains("quick-context"))AddMenu(row,"Контекст ▾",Accent,Surface,QuickSelectionMenu,false);
+                if(new[]{"quick-favorites","quick-views","quick-context","quick-commands"}.Any(x=>!hiddenButtons.Contains(x)))
+                    AddMenu(row,"Инструменты ▾",Accent,Surface,QuickToolsMenu,false);
             }
             if(!hiddenButtons.Contains("temporary-view"))
             {
@@ -813,6 +812,36 @@ namespace VKiPT.Utilities
             return stack;
         }
 
+
+
+        private FrameworkElement QuickToolsMenu()
+        {
+            var stack=MenuHeader("Инструменты · Тест");
+            stack.Children.Add(Label("Быстрый доступ к избранному, видам и контекстным командам.",Muted));
+            var tabs=new WrapPanel();stack.Children.Add(tabs);
+            var content=new ContentControl();stack.Children.Add(content);
+            var choices=new List<Tuple<string,string,Func<FrameworkElement>,Button>>();
+            void Add(string key,string label,Func<FrameworkElement> build)
+            {
+                if(hiddenButtons.Contains(key))return;
+                var button=Button(label,Ink,Surface);button.MinWidth=84;button.ToolTip=label;
+                var choice=Tuple.Create(key,label,build,button);choices.Add(choice);
+                button.Click+=(s,e)=>Select(choice);
+                tabs.Children.Add(button);
+            }
+            void Select(Tuple<string,string,Func<FrameworkElement>,Button> choice)
+            {
+                foreach(var item in choices)item.Item4.Background=ReferenceEquals(item,choice)?BlueBg:ButtonFill;
+                content.Content=choice.Item3();
+            }
+            Add("quick-favorites","★ Избранное",()=>QuickCommandsMenu(true));
+            Add("quick-views","Виды",QuickViewsMenu);
+            Add("quick-context","Контекст",QuickSelectionMenu);
+            Add("quick-commands","Поиск команд",()=>QuickCommandsMenu(false));
+            if(choices.Count==0)content.Content=Label("Нет включённых инструментов. Измените настройки мультиленты.",Muted);
+            else Select(choices[0]);
+            return stack;
+        }
 
         private FrameworkElement QuickViewsMenu()
         {
