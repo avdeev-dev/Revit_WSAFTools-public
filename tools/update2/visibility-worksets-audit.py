@@ -71,7 +71,8 @@ assert 'CollectQuickSystems(doc,v)' in app and 'e.GroupId!=ElementId.InvalidElem
 print("PASS: experimental quick system and link visibility source guards")
 
 # Multi-ribbon command palette: only current mode and exact native dispatch.
-assert 'QuickCommandsMenu(false),false' in strip and 'QuickCommandsMenu(true),false' in strip
+assert '()=>QuickCommandsMenu(false)' in strip and '()=>QuickCommandsMenu(true)' in strip
+assert 'QuickToolsMenu,false' in strip
 assert 'if (!panel.Visible) continue;' in app
 assert 'QuickCommandAllowed(child)' in app and 'VKiPT.ButtonAllowed' in app
 assert 'RevitCommandId.LookupCommandId(candidate)' in app and 'found.Count==1' in app
