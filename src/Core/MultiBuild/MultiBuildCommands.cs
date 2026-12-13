@@ -77,7 +77,7 @@ namespace VKiPT.Utilities
             var cbCon=d.Check("",o.Connect);cbCon.Content=d.Text("Подключать новые трубы к прежним (отвод; при смене отметки — вертикальный участок)");body.Children.Add(cbCon);
             var num=new FluentNumberField(d,body,"Искать начало нового участка у конца трубы пучка не дальше, мм",o.SearchMm,50,5000);
             var cbHint=d.Check("Показывать подсказку при включении",!o.HideHint);body.Children.Add(cbHint);
-            body.Children.Add(d.Text("Включите «Мультипостроение», выберите пучок параллельных труб и чертите продолжение любой из них. Достраиваются горизонтальные участки; после каждого участка пучок переносится на новые трубы. Журнал: %AppData%\\VKiPT_Utilities\\multibuild_log.txt.",12,d.Muted));
+            body.Children.Add(d.Text("Включите «Мультипостроение», выберите пучок параллельных труб и чертите продолжение любой из них. Достраиваются горизонтальные участки; после каждого участка пучок переносится на новые трубы. Прямое удлинение свободного конца выбранной трубы также продолжает пучок. Журнал: %AppData%\\VKiPT_Utilities\\multibuild_log.txt.",12,d.Muted));
             d.SetBody(d.Scroll(body));d.SetActions("Сохранить",()=>{
                 if(!num.Validate(d,out var distance))return false;
                 o.KeepDz=cmb.SelectedIndex==1;o.Connect=cbCon.IsChecked==true;o.SearchMm=distance;o.HideHint=cbHint.IsChecked!=true;return true;

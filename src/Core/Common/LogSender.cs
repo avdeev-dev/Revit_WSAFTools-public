@@ -14,9 +14,14 @@ namespace VKiPT.Utilities
         {
             files = 0; bytes = 0;
             return "WFAS_Tools diagnostics" + Environment.NewLine +
-                "Core: " + UpdateService.Show(UpdateService.Current) + Environment.NewLine +
+                "Session Core: " + VersionInfo.Version + Environment.NewLine +
+                "Latest command Core: " + (AppDomain.CurrentDomain.GetData("VKiPT.ActiveCoreVersion") as string ?? "unknown") + Environment.NewLine +
+                "Assembly version: " + typeof(LogSender).Assembly.GetName().Version + Environment.NewLine +
                 "Revit: " + PackageSafety.RevitYear + Environment.NewLine +
-                "Channel: " + GitHubOptions.Load().Branch + Environment.NewLine;
+                "Ribbon mode: " + ((AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.TestMode") is bool test&&test)?"Test":"Work") + Environment.NewLine +
+                "Experimental ready: " + ExperimentalMode.Enabled + Environment.NewLine +
+                "MultiBuild active: " + MultiBuild.Active + "; bundle: " + MultiBuild.BundleCount + "; built: " + MultiBuild.Built + Environment.NewLine +
+                "Session services (multi-ribbon, multibuild) require Revit restart after update." + Environment.NewLine;
         }
         public static string SavePreview(string text)
         {

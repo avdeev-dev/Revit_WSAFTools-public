@@ -66,6 +66,24 @@ namespace VKiPT.Utilities
                 Start=new Point(exact.X,exact.Y,startZ),
                 End=new Point(endXY.X,endXY.Y,newEnd.Z+dz),Offset=offset,Turn=turn};
         }
+        // Native straight continuation can lengthen the existing pipe (or replace its ID).
+        // Accept only a one-sided, collinear extension with the opposite end unchanged.
+        internal static bool TryExtension(Point oldA,Point oldB,Point a,Point b,double tol,double minLength,
+            out bool atB,out Point end)
+        {
+            atB=false;end=default(Point);
+            var axis=oldB-oldA;double len=axis.Length;
+            if(len<=minLength||axis.PlanLength<=minLength)return false;
+            if((a-oldA).Length<=tol&&(b-oldB).Length>tol){atB=true;end=b;}
+            else if((b-oldA).Length<=tol&&(a-oldB).Length>tol){atB=true;end=a;}
+            else if((a-oldB).Length<=tol&&(b-oldA).Length>tol){end=b;}
+            else if((b-oldB).Length<=tol&&(a-oldA).Length>tol){end=a;}
+            else return false;
+            var oldEnd=atB?oldB:oldA;var d=atB?axis:axis*(-1);
+            var delta=end-oldEnd;
+            return OnAxis(end,oldA,oldB,tol)&&
+                (delta.X*d.X+delta.Y*d.Y+delta.Z*d.Z)/len>=minLength;
+        }
         internal static bool OnAxis(Point p,Point a,Point b,double tolerance)
         {
             var d=b-a; double len=d.Length;

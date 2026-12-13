@@ -33,5 +33,13 @@ internal static class MultiBuildGeometryTests
             At(0,200),At(750,200),false,30,2000);}catch(InvalidOperationException){fail=true;}
         check(fail,"MultiBuild rejects reversal");
         check(!MultiBuildGeometry.OnAxis(At(20,0,15),At(0,0),At(100,0),1),"MultiBuild rejects fitting-induced 3D deviation");
+        check(MultiBuildGeometry.TryExtension(At(0,0),At(1000,0),At(0,0),At(1800,0),1,30,out bool atB,out var end)&&atB&&Near(end.X,1800),"MultiBuild native extension on same axis");
+        check(MultiBuildGeometry.TryExtension(At(0,0),At(1000,0),At(1000,0),At(-800,0),1,30,out atB,out end)&&!atB&&Near(end.X,-800),"MultiBuild reverse endpoint order");
+        check(MultiBuildGeometry.TryExtension(At(0,0,100),At(1000,0,200),At(0,0,100),At(2000,0,300),1,30,out atB,out end)&&atB,"MultiBuild native sloped extension");
+        check(!MultiBuildGeometry.TryExtension(At(0,0),At(1000,0),At(100,0),At(1800,0),1,30,out atB,out end),"MultiBuild refuses moved opposite endpoint");
+        check(!MultiBuildGeometry.TryExtension(At(0,0),At(1000,0),At(0,0),At(1800,40),1,30,out atB,out end),"MultiBuild refuses rotated replacement");
+        check(!MultiBuildGeometry.TryExtension(At(0,0),At(1000,0),At(0,0),At(800,0),1,30,out atB,out end),"MultiBuild ignores native trim");
+        check(!MultiBuildGeometry.TryExtension(At(0,0),At(1000,0),At(0,0),At(1000,0),1,30,out atB,out end),"MultiBuild ignores repeated notification");
+        check(!MultiBuildGeometry.TryExtension(At(0,0),At(1000,0),At(0,0),At(1020,0),1,30,out atB,out end),"MultiBuild ignores too short native extension");
     }
 }

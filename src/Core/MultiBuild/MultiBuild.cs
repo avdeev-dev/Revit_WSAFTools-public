@@ -70,10 +70,17 @@ namespace VKiPT.Utilities
         {
             try
             {
-                if (!ExperimentalMode.Enabled || !MultiBuild.Active) return;
+                if (!ExperimentalMode.Enabled || !MultiBuild.Active || MultiBuild.Replaying) return;
                 var doc = data.GetDocument();
-                foreach (var id in data.GetAddedElementIds())
-                    try { if (doc.GetElement(id) is Pipe p) MultiBuild.OnPipeAdded(doc, p); }
+                // Snapshot the IDs only. Native drawing may add and/or lengthen a pipe,
+                // and an updater can be called several times in one native transaction.
+                var added=new HashSet<ElementId>(data.GetAddedElementIds());
+                foreach(var id in added.Concat(data.GetModifiedElementIds()).Distinct())
+                    try
+                    {
+                        if(!MultiBuild.Active)break;
+                        if(doc.GetElement(id) is Pipe p)MultiBuild.OnPipeChanged(doc,p,added.Contains(id));
+                    }
                     catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
                     catch (Exception ex) { MultiBuild.Fail(ex.Message); CrashLog.Write(ex, "мультипостроение"); }
             }
@@ -97,6 +104,73 @@ namespace VKiPT.Utilities
         static string _pendingFailure;
         static bool _building;
         static List<ElementId> _previousBundle = new List<ElementId>();
+        static List<BundleMember> _members=new List<BundleMember>();
+        static List<BundleMember> _previousMembers=new List<BundleMember>();
+        static bool _needsCheck,_tentative;
+        static UpdaterId _registeredId;
+        static ElementId _deferredId;
+        static string _deferredUnique;
+        static XYZ _deferredA,_deferredB;
+        static bool _deferredAmbiguous;
+        internal static bool Replaying{get;private set;}
+        static void ClearDeferred()
+        {
+            _deferredId=null;_deferredUnique=null;_deferredA=_deferredB=null;
+            _deferredAmbiguous=false;
+        }
+        static void Defer(Pipe n,XYZ a,XYZ b)
+        {
+            if(_deferredId!=null&&(_deferredId!=n.Id||_deferredUnique!=n.UniqueId))
+            { _deferredAmbiguous=true;return; }
+            _deferredId=n.Id;_deferredUnique=n.UniqueId;_deferredA=a;_deferredB=b;
+        }
+
+        sealed class BundleMember
+        {
+            public ElementId Id,Type,System;
+            public string Unique;
+            public XYZ A,B;
+            public bool FreeA,FreeB;
+            public double Diameter;
+        }
+        static ElementId SystemType(Pipe p)=>p.get_Parameter(BuiltInParameter.RBS_PIPING_SYSTEM_TYPE_PARAM)?.AsElementId()??ElementId.InvalidElementId;
+        static BundleMember Capture(Pipe p)
+        {
+            var line=LineOf(p);
+            if(line==null)throw new InvalidOperationException("Не найдена прямая ось ID "+p.Id.Value);
+            var a=line.GetEndPoint(0);var b=line.GetEndPoint(1);
+            var ca=Nearest(p,a);var cb=Nearest(p,b);
+            if(ca==null||cb==null)throw new InvalidOperationException("Не найдены коннекторы ID "+p.Id.Value);
+            return new BundleMember{Id=p.Id,Unique=p.UniqueId,A=a,B=b,Type=p.GetTypeId(),System=SystemType(p),
+                Diameter=p.Diameter,FreeA=!ca.IsConnected,FreeB=!cb.IsConnected};
+        }
+        static Pipe Resolve(Document doc,BundleMember member)
+        {
+            var p=doc.GetElement(member.Id) as Pipe;
+            return p!=null&&p.IsValidObject&&p.UniqueId==member.Unique&&LineOf(p)!=null?p:null;
+        }
+        static bool AllPresent(Document doc,List<BundleMember> members)=>members.Count>=2&&members.All(m=>Resolve(doc,m)!=null);
+        static void RestorePreviousIfRolledBack(Document doc)
+        {
+            // Previous members are a rollback checkpoint, not a way to silently
+            // substitute a different bundle after arbitrary edits/deletions.
+            if(!_tentative||AllPresent(doc,_members)||!AllPresent(doc,_previousMembers))return;
+            var previousIds=new HashSet<ElementId>(_previousBundle);
+            if(_members.Any(m=>!previousIds.Contains(m.Id)&&Resolve(doc,m)!=null))return;
+            _members=new List<BundleMember>(_previousMembers);
+            _bundle=new List<ElementId>(_previousBundle);
+            _tentative=false;
+            L("RESTORE previous complete bundle after rollback: "+string.Join(",",_bundle.Select(x=>x.Value)));
+        }
+        static bool Extension(BundleMember m,Pipe p,XYZ a,XYZ b,double tol,double min,out XYZ far,out XYZ oldEnd,out XYZ newEnd)
+        {
+            far=oldEnd=newEnd=null;
+            if(p.GetTypeId()!=m.Type||SystemType(p)!=m.System||Math.Abs(p.Diameter-m.Diameter)>U.Mm(0.01))return false;
+            if(!MultiBuildGeometry.TryExtension(Point(m.A),Point(m.B),Point(a),Point(b),tol,min,out bool atB,out var end)||
+                !(atB?m.FreeB:m.FreeA))return false;
+            far=atB?m.A:m.B;oldEnd=atB?m.B:m.A;newEnd=Xyz(end);
+            return true;
+        }
 
         static UpdaterId Id(UIApplication app) => new UpdaterId(app.ActiveAddInId, UpdaterGuid);
 
@@ -120,26 +194,49 @@ namespace VKiPT.Utilities
             var d0 = Flat(LineOf(pipes[0]).Direction).Normalize();
             if (pipes.Any(p => Math.Abs(Dot2(Flat(LineOf(p).Direction).Normalize(), d0)) < 0.999999))
                 return "Трубы пучка должны быть параллельны друг другу в плане.";
+            var initial=pipes.Select(Capture).ToList();
+            Stop(app);
+            _members=initial;
             _bundle = pipes.Select(p => p.Id).ToList();
             _docIdentity = doc.GetHashCode();
-            _previousBundle.Clear();
             _pendingFailure = null;
             Built = 0;
             var id = Id(app);
-            try { if (UpdaterRegistry.IsUpdaterRegistered(id)) UpdaterRegistry.UnregisterUpdater(id); } catch { }
-            UpdaterRegistry.RegisterUpdater(new MultiBuildUpdater(id), true);
-            UpdaterRegistry.AddTrigger(id, new ElementCategoryFilter(BuiltInCategory.OST_PipeCurves), Element.GetChangeTypeElementAddition());
+            try
+            {
+                if(UpdaterRegistry.IsUpdaterRegistered(id))UpdaterRegistry.UnregisterUpdater(id);
+                UpdaterRegistry.RegisterUpdater(new MultiBuildUpdater(id),doc,true);
+                _registeredId=id;
+                var filter=new ElementCategoryFilter(BuiltInCategory.OST_PipeCurves);
+                UpdaterRegistry.AddTrigger(id,doc,filter,Element.GetChangeTypeElementAddition());
+                UpdaterRegistry.AddTrigger(id,doc,filter,Element.GetChangeTypeGeometry());
+            }
+            catch { Stop(app);throw; }
             Active = true;
+            _log.Clear();
+            try{File.Delete(LogPath);}catch{}
+            L("START core="+VersionInfo.Version+"; mode=Test; bundle="+string.Join(",",_bundle.Select(x=>x.Value)));
+            foreach(var m in _members)L($"Source ID {m.Id.Value}: {P(m.A)} -> {P(m.B)}; free={m.FreeA}/{m.FreeB}");
+            FlushLog();
             UpdateButton();
             return null;
         }
 
         public static void Stop(UIApplication app)
         {
-            try { var id = Id(app); if (UpdaterRegistry.IsUpdaterRegistered(id)) UpdaterRegistry.UnregisterUpdater(id); } catch { }
+            try
+            {
+                var id=_registeredId??Id(app);
+                if(UpdaterRegistry.IsUpdaterRegistered(id))UpdaterRegistry.UnregisterUpdater(id);
+            }
+            catch(Exception ex){L("Unregister: "+ex.Message);FlushLog();}
+            _registeredId=null;
             Active = false;
             _bundle = new List<ElementId>();
             _previousBundle.Clear();
+            _members.Clear();_previousMembers.Clear();
+            _needsCheck=_tentative=false;
+            ClearDeferred();
             _pendingFailure = null;
             UpdateButton();
         }
@@ -164,7 +261,13 @@ namespace VKiPT.Utilities
         static string P(XYZ p) => p == null ? "—" : $"({U.ToMm(p.X):0},{U.ToMm(p.Y):0},{U.ToMm(p.Z):0})";
         static void FlushLog()
         {
-            try { Directory.CreateDirectory(Path.GetDirectoryName(LogPath)); File.WriteAllLines(LogPath, _log); } catch { }
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(LogPath));
+                if(File.Exists(LogPath)&&new FileInfo(LogPath).Length>1024*1024)File.Delete(LogPath);
+                if(_log.Count>0)File.AppendAllLines(LogPath,_log.Select(x=>DateTime.Now.ToString("HH:mm:ss.fff")+" "+x));
+            }
+            catch { }
             _log.Clear();
         }
 
@@ -217,6 +320,28 @@ namespace VKiPT.Utilities
         // Called from the existing Loader Idling callback, never from IUpdater.
         internal static void ReportPendingFailure(UIApplication app)
         {
+            if(Active)
+            {
+                var doc=app.ActiveUIDocument?.Document;
+                if(doc==null||doc.GetHashCode()!=_docIdentity||!ExperimentalMode.Enabled)
+                {
+                    Stop(app);return;
+                }
+                if(_needsCheck||_tentative)
+                {
+                    if(doc.IsModifiable)return;
+                    RestorePreviousIfRolledBack(doc);
+                    if(_needsCheck)ReplayDeferred(doc);
+                    if(Active&&!AllPresent(doc,_members))
+                    {
+                        var missing=_members.Where(m=>Resolve(doc,m)==null).Select(m=>m.Id.Value);
+                        Fail("После завершения операции Revit недоступны трубы пучка: "+string.Join(", ",missing)+
+                            ". Безопасная замена ведущей не определена.");
+                    }
+                    _needsCheck=_tentative=false;
+                    FlushLog();
+                }
+            }
             string reason=_pendingFailure;
             if(reason==null)return;
             Stop(app);
@@ -224,6 +349,69 @@ namespace VKiPT.Utilities
                 "Не удалось корректно достроить весь пучок. Созданные инструментом участки отменены; начерченная вручную труба остаётся. "+
                 "Проверьте длину участка, отметки и типы фитингов. Для продолжения снова выберите полный пучок.\n\n"+reason+
                 "\n\nЖурнал: "+LogPath);
+        }
+
+        // Only the exceptional missing-ID path reaches this method. Normal
+        // construction remains in DMU, with the original native undo step.
+        static void ReplayDeferred(Document doc)
+        {
+            if(_deferredAmbiguous)
+            {
+                ClearDeferred();
+                Fail("Несколько отложенных участков; нельзя однозначно определить продолжение. Повторно выберите пучок.");
+                return;
+            }
+            if(_deferredId==null)return;
+            var id=_deferredId;var uid=_deferredUnique;var a=_deferredA;var b=_deferredB;
+            ClearDeferred();
+            var n=doc.GetElement(id) as Pipe;
+            if(n==null||!n.IsValidObject||n.UniqueId!=uid||LineOf(n)==null)
+            {L("DROP deferred candidate "+id.Value+": not committed or deleted");return;}
+            var line=LineOf(n);double tol=U.Mm(1);
+            var p=line.GetEndPoint(0);var q=line.GetEndPoint(1);
+            if(!((p.DistanceTo(a)<=tol&&q.DistanceTo(b)<=tol)||(p.DistanceTo(b)<=tol&&q.DistanceTo(a)<=tol)))
+            {Fail("Отложенный участок изменён после создания; повторно выберите пучок.");return;}
+            if(doc.IsReadOnly){Fail("Модель недоступна для записи.");return;}
+            var beforeMembers=new List<BundleMember>(_members);
+            var beforePrevious=new List<BundleMember>(_previousMembers);
+            var beforeBundle=new List<ElementId>(_bundle);
+            var beforePreviousBundle=new List<ElementId>(_previousBundle);
+            int beforeBuilt=Built;
+            bool beforeTentative=_tentative;
+            Replaying=true;
+            bool committed=false;
+            try
+            {
+                using(var tx=new Transaction(doc,"Мультипостроение — восстановление"))
+                {
+                    Require(tx.Start()==TransactionStatus.Started,"Не удалось открыть транзакцию восстановления.");
+                    // No distance-only association on a delayed callback.
+                    OnPipeChanged(doc,n,true,false);
+                    if(Active&&Built>beforeBuilt)
+                    {
+                        committed=tx.Commit()==TransactionStatus.Committed;
+                        Require(committed,"Revit не подтвердил восстановление пучка.");
+                    }
+                    else tx.RollBack();
+                }
+                if(committed)L("RECOVERED committed candidate "+id.Value);
+                else if(Active)Fail("Не подтверждена связь отложенного участка с исходным пучком. Повторно выберите пучок.");
+            }
+            catch(Exception ex)
+            {
+                Fail("Восстановление: "+ex.Message);
+                CrashLog.Write(ex,"мультипостроение: восстановление");
+            }
+            finally
+            {
+                if(!committed)
+                {
+                    _members=beforeMembers;_previousMembers=beforePrevious;
+                    _bundle=beforeBundle;_previousBundle=beforePreviousBundle;
+                    Built=beforeBuilt;_tentative=beforeTentative;
+                }
+                Replaying=false;ClearDeferred();FlushLog();
+            }
         }
 
         static MultiBuildGeometry.Point Point(XYZ p)=>new MultiBuildGeometry.Point(p.X,p.Y,p.Z);
@@ -236,7 +424,7 @@ namespace VKiPT.Utilities
         {
             public Pipe Pipe;
             public XYZ Far,OldEnd,Corner,Start,End;
-            public bool EndFirst;
+            public bool EndFirst,DirectExtend;
             public ElementId System,Level,Type;
             public double Diameter;
             public Pipe NewPipe,Vertical;
@@ -296,70 +484,100 @@ namespace VKiPT.Utilities
             return false;
         }
 
-        internal static void OnPipeAdded(Document doc, Pipe n)
+        internal static void OnPipeChanged(Document doc,Pipe n,bool added,bool allowProximity=true)
         {
-            if(!Active||_building||doc.GetHashCode()!=_docIdentity||_bundle.Contains(n.Id))return;
-            // If Revit rolled back/undid the previous native transaction, restore the previous complete bundle.
-            if(_bundle.Any(id=>!(doc.GetElement(id) is Pipe))&&_previousBundle.Count==_bundle.Count&&
-                _previousBundle.All(id=>doc.GetElement(id) is Pipe))
-                _bundle=new List<ElementId>(_previousBundle);
-            var bundle=_bundle.Select(doc.GetElement).OfType<Pipe>().Where(p=>p.IsValidObject&&LineOf(p)!=null).ToList();
-            if(bundle.Count!=_bundle.Count||bundle.Count<2){Fail("Исходный пучок изменён или удалён.");return;}
+            if(!Active||_building||doc.GetHashCode()!=_docIdentity||!n.IsValidObject)return;
             var nl=LineOf(n);if(nl==null)return;
             XYZ a=nl.GetEndPoint(0),b=nl.GetEndPoint(1);
             if(Flat(b-a).GetLength()<U.Mm(20))return;
+            var member=_members.FirstOrDefault(m=>m.Id==n.Id&&m.Unique==n.UniqueId);
+            if(!added&&member==null)return;
+            if(added&&member!=null)return; // our own added pipes / repeated notification
+            RestorePreviousIfRolledBack(doc);
+            member=_members.FirstOrDefault(m=>m.Id==n.Id&&m.Unique==n.UniqueId);
+            if(!added&&member==null)return;
+            var bundle=_members.Select(m=>Resolve(doc,m)).Where(p=>p!=null).ToList();
+            var missing=_members.Where(m=>Resolve(doc,m)==null).ToList();
             var o=MultiBuildOptions.Load();
-            _log.Clear();
-            L($"{DateTime.Now:HH:mm:ss} новая ID {n.Id.Value}: {P(a)} → {P(b)}; пучок: {string.Join(", ",_bundle.Select(x=>x.Value))}");
-            Pipe lead=LeadByConnection(n,new HashSet<ElementId>(_bundle),out var lc,out var nc);
-            XYZ le=null,ns=null;
-            if(lead!=null)
+            double min=Math.Max(U.Mm(30),doc.Application.ShortCurveTolerance*2),tol=U.Mm(1);
+            Pipe lead=null;
+            ElementId leadId=null;
+            XYZ le=null,ns=null,lf=null,neEnd=null;
+            bool extended=false;
+            // Accept the two forms of a native collinear continuation: same ID
+            // lengthened, or exactly one former member replaced with a longer pipe.
+            var oldMember=member??(added&&missing.Count==1?missing[0]:null);
+            if(oldMember!=null&&Extension(oldMember,n,a,b,tol,min,out lf,out le,out neEnd))
             {
-                var line=LineOf(lead);
-                le=lc.Origin.DistanceTo(line.GetEndPoint(0))<=lc.Origin.DistanceTo(line.GetEndPoint(1))?line.GetEndPoint(0):line.GetEndPoint(1);
-                ns=nc.Origin.DistanceTo(a)<=nc.Origin.DistanceTo(b)?a:b;
-                L($"Ведущая по соединению: {lead.Id.Value}");
+                extended=true;leadId=oldMember.Id;ns=le;
+                L($"EXTENSION old={oldMember.Id.Value} current={n.Id.Value}: {P(ns)} -> {P(neEnd)}");
             }
-            else
+            else if(!added)return; // trim, diameter change, fitting adjustment etc.
+            if(missing.Count>(extended&&member==null?1:0)||_members.Count<2)
             {
-                // Proximity is permitted only for free connectors, never for a pipe connected to an unrelated network.
-                if(n.ConnectorManager.Connectors.Cast<Connector>().Any(c=>c.ConnectorType==ConnectorType.End&&c.IsConnected))
-                {L("Нет физической связи с пучком; новая труба подключена к другой сети.");FlushLog();return;}
-                var choices=new List<Tuple<double,Pipe,XYZ,XYZ>>();
-                double search=U.Mm(Math.Max(50,Math.Min(5000,double.IsNaN(o.SearchMm)?600:o.SearchMm)));
-                foreach(var p in bundle)
+                // In DMU the native transaction may still replace elements. Do not
+                // permanently stop or truncate the bundle on this transient state.
+                _needsCheck=true;
+                Defer(n,a,b);
+                L("DEFER missing="+string.Join(",",missing.Select(m=>m.Id.Value))+" candidate="+n.Id.Value);
+                FlushLog();return;
+            }
+            L($"{(added?"ADD":"MODIFY")} ID {n.Id.Value}: {P(a)} → {P(b)}; пучок: {string.Join(", ",_bundle.Select(x=>x.Value))}");
+            if(!extended)
+            {
+                lead=LeadByConnection(n,new HashSet<ElementId>(_bundle),out var lc,out var nc);
+                if(lead!=null)
                 {
-                    var line=LineOf(p);
-                    foreach(var pe in new[]{line.GetEndPoint(0),line.GetEndPoint(1)})
+                    var line=LineOf(lead);
+                    le=lc.Origin.DistanceTo(line.GetEndPoint(0))<=lc.Origin.DistanceTo(line.GetEndPoint(1))?line.GetEndPoint(0):line.GetEndPoint(1);
+                    ns=nc.Origin.DistanceTo(a)<=nc.Origin.DistanceTo(b)?a:b;
+                    L($"Ведущая по соединению: {lead.Id.Value}");
+                }
+                else
+                {
+                    if(!allowProximity){L("Delayed candidate has no confirmed physical connection.");return;}
+                    // Proximity is permitted only for free connectors, never for a pipe connected to an unrelated network.
+                    if(n.ConnectorManager.Connectors.Cast<Connector>().Any(c=>c.ConnectorType==ConnectorType.End&&c.IsConnected))
+                    {L("Нет физической связи с пучком; новая труба подключена к другой сети.");FlushLog();return;}
+                    var choices=new List<Tuple<double,Pipe,XYZ,XYZ>>();
+                    double search=U.Mm(Math.Max(50,Math.Min(5000,double.IsNaN(o.SearchMm)?600:o.SearchMm)));
+                    foreach(var p in bundle)
                     {
-                        var connector=Nearest(p,pe);
-                        if(connector==null||connector.IsConnected)continue;
-                        foreach(var ne in new[]{a,b})
+                        var line=LineOf(p);
+                        foreach(var pe in new[]{line.GetEndPoint(0),line.GetEndPoint(1)})
                         {
-                            double dist=pe.DistanceTo(ne);
-                            if(dist<=search)choices.Add(Tuple.Create(dist,p,pe,ne));
+                            var connector=Nearest(p,pe);
+                            if(connector==null||connector.IsConnected)continue;
+                            foreach(var ne in new[]{a,b})
+                            {
+                                double dist=pe.DistanceTo(ne);
+                                if(dist<=search)choices.Add(Tuple.Create(dist,p,pe,ne));
+                            }
                         }
                     }
+                    var ordered=choices.OrderBy(x=>x.Item1).ToList();
+                    if(ordered.Count==0){L("Нет свободного конца пучка в радиусе поиска.");FlushLog();return;}
+                    if(ordered.Count>1&&ordered[1].Item1-ordered[0].Item1<U.Mm(10))
+                    {L("Неоднозначный выбор ведущей.");Fail("Не удалось однозначно определить ведущую трубу.");FlushLog();return;}
+                    lead=ordered[0].Item2;le=ordered[0].Item3;ns=ordered[0].Item4;
+                    L($"Ведущая по близости: {lead.Id.Value}");
                 }
-                var ordered=choices.OrderBy(x=>x.Item1).ToList();
-                if(ordered.Count==0){L("Нет свободного конца пучка в радиусе поиска.");FlushLog();return;}
-                if(ordered.Count>1&&ordered[1].Item1-ordered[0].Item1<U.Mm(10))
-                {L("Неоднозначный выбор ведущей.");Fail("Не удалось однозначно определить ведущую трубу.");FlushLog();return;}
-                lead=ordered[0].Item2;le=ordered[0].Item3;ns=ordered[0].Item4;
-                L($"Ведущая по близости: {lead.Id.Value}");
+    
+                    neEnd=ns.IsAlmostEqualTo(a)?b:a;
+                var ll=LineOf(lead);
+                lf=le.IsAlmostEqualTo(ll.GetEndPoint(0))?ll.GetEndPoint(1):ll.GetEndPoint(0);
+                leadId=lead.Id;
             }
-
-            XYZ neEnd=ns.IsAlmostEqualTo(a)?b:a;
-            var ll=LineOf(lead);
-            XYZ lf=le.IsAlmostEqualTo(ll.GetEndPoint(0))?ll.GetEndPoint(1):ll.GetEndPoint(0);
+            _needsCheck=false;
+            ClearDeferred();
             XYZ d0=Flat(le-lf).Normalize();
-            double min=Math.Max(U.Mm(30),doc.Application.ShortCurveTolerance*2),tol=U.Mm(1);
             var plans=new List<Follower>();
+            List<BundleMember> nextMembers=null;
             _building=true;
             try
             {
                 // Plan every follower before touching the document.
-                foreach(var f in bundle.Where(p=>p.Id!=lead.Id))
+                foreach(var f in bundle.Where(p=>p.Id!=leadId&&p.Id!=n.Id))
                 {
                     var fl=LineOf(f);XYZ f0=fl.GetEndPoint(0),f1=fl.GetEndPoint(1);
                     bool first=Dot2(f0,d0)>Dot2(f1,d0);
@@ -377,6 +595,16 @@ namespace VKiPT.Utilities
                     Require(plan.System!=ElementId.InvalidElementId&&plan.Level!=ElementId.InvalidElementId,"Не определены система или уровень ведомой трубы.");
                     if(o.Connect&&Math.Abs(plan.Corner.Z-plan.Start.Z)>tol)
                         Require(Math.Abs(plan.Corner.Z-plan.Start.Z)>=min,"Перепад отметок слишком мал для вертикального участка без перекоса.");
+                    if(o.Connect&&plan.Corner.DistanceTo(plan.Start)<=tol&&
+                        (plan.Corner-plan.Far).Normalize().DotProduct((plan.End-plan.Start).Normalize())>0.999999&&
+                        OnAxis(plan.End,plan.Far,plan.OldEnd,tol))
+                    {
+                        // Native Revit can merge coincident collinear pipes and invalidate
+                        // the just-created ID. Extend the existing pipe instead.
+                        Require((plan.End-plan.OldEnd).DotProduct((plan.OldEnd-plan.Far).Normalize())>=min,
+                            "Прямое продолжение ведомой слишком короткое.");
+                        plan.DirectExtend=true;
+                    }
                     plans.Add(plan);
                     L($"План ID {f.Id.Value}: смещение {U.ToMm(g.Offset):0}; угол {P(plan.Corner)}; новая {P(plan.Start)} → {P(plan.End)}");
                 }
@@ -389,6 +617,14 @@ namespace VKiPT.Utilities
                     {
                         foreach(var f in plans)
                         {
+                            if(f.DirectExtend)
+                            {
+                                (f.Pipe.Location as LocationCurve).Curve=f.EndFirst?Line.CreateBound(f.End,f.Far):Line.CreateBound(f.Far,f.End);
+                                f.NewPipe=f.Pipe;
+                                doc.Regenerate();
+                                L("EXTEND follower in place ID "+f.Pipe.Id.Value);
+                                continue;
+                            }
                             f.NewPipe=Pipe.Create(doc,f.System,f.Type,f.Level,f.Start,f.End);
                             CopyPipeProperties(doc,f.Pipe,f.NewPipe,f.Diameter);
                             if(!o.Connect)continue;
@@ -438,12 +674,14 @@ namespace VKiPT.Utilities
                                 Require(refs.Count==f.FarRefs.Count&&f.FarRefs.All(x=>refs.Any(y=>x.Item1==y.Item1&&x.Item2==y.Item2&&x.Item3.DistanceTo(y.Item3)<=tol)),
                                     "Изменилось исходное подключение.");
                                 var allowed=f.JoinIds.Concat(f.Vertical==null?new ElementId[0]:new[]{f.Vertical.Id});
-                                Require(HasPath(f.Pipe,f.NewPipe,allowed),"Не подтверждено подключение новой трубы.");
+                                Require(f.DirectExtend||HasPath(f.Pipe,f.NewPipe,allowed),"Не подтверждено подключение новой трубы.");
                             }
                         }
-                        Require(Nearest(n,ns).Origin.DistanceTo(ns)<=tol&&Nearest(n,neEnd).Origin.DistanceTo(neEnd)<=tol,
+                        Require(Nearest(n,a).Origin.DistanceTo(a)<=tol&&Nearest(n,b).Origin.DistanceTo(b)<=tol,
                             "Изменилась начерченная ведущая труба.");
-                        Require(plans.Count+1==bundle.Count,"Неполный пучок.");
+                        Require(plans.Count+1==_members.Count,"Неполный пучок.");
+                        nextMembers=new List<BundleMember>{Capture(n)};
+                        nextMembers.AddRange(plans.Select(f=>Capture(f.NewPipe)));
                         Require(tx.Commit()==TransactionStatus.Committed,"Revit не подтвердил построение.");
                     }
                     catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
@@ -455,8 +693,10 @@ namespace VKiPT.Utilities
                     }
                 }
                 _previousBundle=new List<ElementId>(_bundle);
-                _bundle=new List<ElementId>{n.Id};
-                _bundle.AddRange(plans.Select(f=>f.NewPipe.Id));
+                _previousMembers=new List<BundleMember>(_members);
+                _members=nextMembers;
+                _bundle=_members.Select(m=>m.Id).ToList();
+                _tentative=true;
                 Built+=plans.Count;
                 L($"SUCCESS: пучок {string.Join(", ",_bundle.Select(id=>id.Value))}");
             }

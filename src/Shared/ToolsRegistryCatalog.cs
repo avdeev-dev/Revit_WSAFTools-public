@@ -39,7 +39,7 @@ namespace VKiPT.Utilities.Shared
         private static ToolKind ResolveKind(string id)
         {
             if (Retired.Contains(id)) return ToolKind.Retired;
-            if (FeatureKeys.Service.Contains(id)) return ToolKind.Service;
+            if (FeatureKeys.Service.Contains(id) || id == "Tasks" || id == "VisPane" || id == "MultiStripSettings") return ToolKind.Service;
             if (Experimental.Contains(id)) return ToolKind.Experimental;
             return ToolKind.Stable;
         }

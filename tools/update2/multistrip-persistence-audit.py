@@ -57,3 +57,26 @@ if "internal static CommandStripState Parse(string value)" not in state or "v1|"
 if "CommandStripStateTests.Run(Check);" not in program or "unknown state version fails closed" not in tests:
     raise SystemExit("Command-strip persistence regression tests are not wired")
 print("PASS: versioned state codec and regression tests are wired")
+
+
+# Shared launch panel, not a second modeless host.
+registry=read("src/Shared/ToolsRegistryCatalog.cs")
+multi=read("src/Core/MultiBuild/MultiBuild.cs")
+diag=read("src/Core/Common/LogSender.cs")
+for token in ('bool stripPanel=p.Name=="Мультилента"', '(stripPanel||TestPanels.Contains(p.Name)==TestMode)', 'TestMode?"Мультилента 2.0":"Мультилента"'):
+    if token not in loader:
+        raise SystemExit("Shared ribbon launch regression: "+token)
+for token in ('id == "Tasks"', 'id == "VisPane"', 'id == "MultiStripSettings"'):
+    if token not in registry:
+        raise SystemExit("Shared service entry point missing: "+token)
+for token in ('GetModifiedElementIds()', 'Element.GetChangeTypeGeometry()', 'RegisterUpdater(new MultiBuildUpdater(id),doc,true)', 'TryExtension(', 'RestorePreviousIfRolledBack', 'nextMembers.AddRange', 'File.AppendAllLines', 'DEFER missing='):
+    if token not in multi:
+        raise SystemExit("MultiBuild native continuation/state regression: "+token)
+if '"Session Core: " + VersionInfo.Version' not in diag or '"Channel: "' in diag:
+    raise SystemExit("Diagnostics must distinguish session core from latest command core")
+print("PASS: shared multi-ribbon launch and multibuild continuation/state contracts")
+
+for token in ('if(f.DirectExtend)', 'f.NewPipe=f.Pipe;', 'OnPipeChanged(doc,n,true,false)', 'if(_deferredAmbiguous)'):
+    if token not in multi:
+        raise SystemExit("MultiBuild merge/recovery regression: "+token)
+print("PASS: direct follower extension and constrained deferred replay")

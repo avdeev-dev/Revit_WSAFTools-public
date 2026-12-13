@@ -59,7 +59,7 @@ jobs:
           $pin = "tools/update3/components/Bootstrap-3.0.1/Loader-$loaderVersion/Revit${{ matrix.year }}/component.json"
           if (!(Test-Path $pin -PathType Leaf)) {
             if ($env:PACKAGE_CANDIDATE -eq 'true') { throw 'New Loader has no verified permanent component pin. Compile and verify it before packaging.' }
-            if ($loaderVersion -ne '4.7.10' -or '${{ matrix.year }}' -ne '2024') { throw 'Unexpected missing component pin' }
+            if ($loaderVersion -ne '4.7.11' -or '${{ matrix.year }}' -ne '2024') { throw 'Unexpected missing component pin' }
             dotnet build src/Core/VKiPT.Utilities.Core.csproj -c Release -p:RevitVersion=2024 -p:DeployToRevit=false --no-incremental
             if ($LASTEXITCODE -ne 0) { throw 'Core build failed' }
             dotnet build src/Loader/VKiPT.Utilities.csproj -c Release -p:RevitVersion=2024 -p:DeployToRevit=false --no-incremental
@@ -84,7 +84,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: steps.build.outputs.loader_candidate == 'true'
         with:
-          name: WFAS_Tools-Loader-4.7.10-Revit2024-compile-candidate
+          name: WFAS_Tools-Loader-4.7.11-Revit2024-compile-candidate
           path: tasks-output/UPDATE3_LOADER_CANDIDATE/
           if-no-files-found: error
           retention-days: 7

@@ -550,10 +550,18 @@ namespace VKiPT.Utilities.Loader
             foreach(var p in app.GetRibbonPanels(TabName))
             {
                 if(p.Name==SettingsPanel)continue;
-                try{p.Visible=TestPanels.Contains(p.Name)==TestMode&&!hidden.Contains(p.Name);}catch{}
+                // The shared entry point must be present in both modes. Its
+                // experimental controls are gated by ExperimentalReady in Core.
+                bool stripPanel=p.Name=="Мультилента";
+                try{p.Visible=(stripPanel||TestPanels.Contains(p.Name)==TestMode)&&!hidden.Contains(p.Name);}catch{}
                 foreach(var it in p.GetItems())
                 {
-                    try{it.Visible=!items.Contains(it.Name);}catch{}
+                    try
+                    {
+                        it.Visible=!items.Contains(it.Name);
+                        if(stripPanel&&it.Name=="VKiPT_MultiStrip")
+                            it.ItemText=TestMode?"Мультилента 2.0":"Мультилента";
+                    }catch{}
                     if(it is PulldownButton pd)
                         foreach(var c in pd.GetItems())try{c.Visible=!items.Contains(c.Name);}catch{}
                 }
