@@ -51,21 +51,23 @@ jobs:
             10.0.x
       - name: Build Core with permanent Bootstrap and Loader pins
         shell: pwsh
+        env:
+          PACKAGE_CANDIDATE: ${{ (github.event_name == 'workflow_dispatch' && inputs.package_candidate == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[package-candidate]')) }}
         run: |
-          if ('${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.package_candidate }}' -eq 'true') {
+          if ($env:PACKAGE_CANDIDATE -eq 'true') {
             ./tools/update3/build-first-install.ps1 -RevitVersion '${{ matrix.year }}'
           } else {
             ./tools/update3/build-first-install.ps1 -RevitVersion '${{ matrix.year }}' -CompileOnly
           }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.package_candidate == true }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.package_candidate == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[package-candidate]')) }}
         with:
           name: Tools-Update3-CMD-FirstInstall-Revit${{ matrix.year }}
           path: tasks-output/UPDATE3_CMD_INITIAL_INSTALL/Revit${{ matrix.year }}/
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.package_candidate == true }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.package_candidate == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[package-candidate]')) }}
         with:
           name: WFAS_Tools-LOCAL_UPDATE-CANDIDATE-Revit${{ matrix.year }}-attempt${{ github.run_attempt }}
           path: tasks-output/UPDATE3_LOCAL_UPDATE/Revit${{ matrix.year }}/
