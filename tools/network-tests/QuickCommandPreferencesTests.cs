@@ -6,6 +6,10 @@ internal static class QuickCommandPreferencesTests
 {
     internal static void Run(Action<bool,string> check)
     {
+        check(QuickCommandPreferences.HiddenButtons("",false).Contains("quick-commands"),"command search hidden by default");
+        check(!QuickCommandPreferences.HiddenButtons("mine",true).Contains("quick-commands"),"explicit command search opt-in");
+        check(QuickCommandPreferences.HiddenButtons("mine|quick-commands",true).Contains("quick-commands"),"explicit hidden search stays hidden");
+        check(!QuickCommandPreferences.HiddenButtons("",false).Contains("quick-favorites"),"favorites remain visible by default");
         var ids=QuickCommandPreferences.Parse("VKiPT_Section\r\nVKiPT_AutoTag\nVKiPT_Section\nforeign\nVKiPT_bad|id",64);
         check(ids.SequenceEqual(new[]{"VKiPT_Section","VKiPT_AutoTag"}),"quick commands deduplicate and reject malformed names");
         check(QuickCommandPreferences.Parse(QuickCommandPreferences.Store(ids),64).SequenceEqual(ids),"quick commands preserve favorite order");

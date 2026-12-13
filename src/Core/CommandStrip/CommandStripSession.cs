@@ -26,6 +26,12 @@ namespace VKiPT.Utilities
         }
         internal static string Read(string name){try{return File.ReadAllText(Path.Combine(Folder,name)).Trim();}catch{return "";}}
         internal static void Save(string name,string value){try{Directory.CreateDirectory(Folder);File.WriteAllText(Path.Combine(Folder,name),value);}catch(Exception ex){Log("Settings: "+ex.GetType().Name);}}
+        internal static HashSet<string> LoadHiddenButtons() => QuickCommandPreferences.HiddenButtons(Read("command-strip-hidden.txt"),Read("command-strip-search-enabled.txt")=="1");
+        internal static void SaveHiddenButtons(HashSet<string> hidden,bool searchEdited)
+        {
+            Save("command-strip-hidden.txt",string.Join("|",hidden.OrderBy(x=>x)));
+            if(searchEdited)Save("command-strip-search-enabled.txt",hidden.Contains("quick-commands")?"0":"1");
+        }
         internal static StripDensity LoadDensity()
         {
             var value=Read("command-strip-density.txt");

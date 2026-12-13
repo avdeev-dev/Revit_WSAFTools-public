@@ -371,7 +371,7 @@ namespace VKiPT.Utilities
         // Experimental quick visibility. Collect only on explicit popup refresh/action, never on Idling.
         internal sealed class QuickVisibilityRow
         {
-            internal string Name;
+            internal string Name, UniqueId;
             internal long Id;
             internal int Count;
             internal bool On;
@@ -381,6 +381,7 @@ namespace VKiPT.Utilities
         {
             internal VisSnapshot Context;
             internal bool TemporaryActive;
+            internal string ProjectScope;
             internal List<QuickVisibilityRow> Rows = new List<QuickVisibilityRow>();
         }
 
@@ -441,11 +442,14 @@ namespace VKiPT.Utilities
                             }).OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
                     }
                     else
+                    {
+                        data.ProjectScope=doc.ProjectInformation?.UniqueId;
                         data.Rows=new FilteredElementCollector(doc).OfClass(typeof(RevitLinkType)).Cast<RevitLinkType>()
                             .Where(x=>!x.IsNestedLink).OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase)
                             .ThenBy(x=>x.Id.Value).Select(x=>new QuickVisibilityRow {
-                                Name=x.Name, Id=x.Id.Value, On=!x.IsHidden(v)
+                                Name=x.Name, Id=x.Id.Value, UniqueId=x.UniqueId, On=!x.IsHidden(v)
                             }).ToList();
+                    }
                 }
                 catch(Exception ex) { data=null; error=ex.Message; CrashLog.Write(ex,"быстрая видимость: чтение"); }
                 completed(data,error);
@@ -502,7 +506,7 @@ namespace VKiPT.Utilities
                     {
                         var id=new ElementId(key);
                         var link=doc.GetElement(id) as RevitLinkType;
-                        if (link==null || link.IsNestedLink) throw new InvalidOperationException("Связанный файл больше недоступен. Обновите список.");
+                        if (link==null || link.IsNestedLink || !expected.Rows.Any(x=>x.Id==key&&x.UniqueId==link.UniqueId)) throw new InvalidOperationException("Связанный файл больше недоступен. Обновите список.");
                         if (link.IsHidden(v)==visible) ids.Add(id);
                     }
                     if (ids.Count>0)
@@ -519,6 +523,39 @@ namespace VKiPT.Utilities
             },completed);
         }
 
+
+
+        internal void ApplyLinkProfile(QuickVisibilityData expected, LinkVisibilityPreset profile, Func<bool> stillRequested, Action<string> completed)
+        {
+            if (_disposed) { completed("Служба видимости закрыта."); return; }
+            Do(expected?.Context,app=>{
+                RequireQuickVisibility();
+                if(!stillRequested())return "Запрос отменён.";
+                return InView(app,"WFAS: профиль видимости связей",(doc,v)=>{
+                    if(profile==null || !profile.Profile || string.IsNullOrEmpty(profile.Scope) ||
+                        profile.Scope!=expected.ProjectScope || profile.Scope!=doc.ProjectInformation?.UniqueId)
+                        throw new InvalidOperationException("Профиль относится к другой модели.");
+                    if(!v.IsTemporaryViewPropertiesModeEnabled())
+                        throw new InvalidOperationException("Включите «Временный вид» перед применением профиля.");
+                    var links=new FilteredElementCollector(doc).OfClass(typeof(RevitLinkType)).Cast<RevitLinkType>()
+                        .Where(x=>!x.IsNestedLink).ToDictionary(x=>x.UniqueId,StringComparer.Ordinal);
+                    if(!LinkVisibilityPresets.ExactMembers(profile,links.Keys))
+                        throw new InvalidOperationException("Состав связей изменился. Сохраните новый профиль.");
+                    // Unknown/new links are deliberately left unchanged.
+                    var hide=new List<ElementId>();
+                    var show=new List<ElementId>();
+                    foreach(var state in profile.States)
+                    {
+                        var link=links[state.Key];
+                        if(link.IsHidden(v)==state.Value)(state.Value?show:hide).Add(link.Id);
+                    }
+                    if(hide.Count>0)v.HideElements(hide);
+                    if(show.Count>0)v.UnhideElements(show);
+                    if(profile.States.Any(x=>links[x.Key].IsHidden(v)==x.Value))
+                        throw new InvalidOperationException("Revit не применил профиль полностью. Операция отменена.");
+                });
+            },completed);
+        }
 
         internal sealed class QuickCommandRow
         {
@@ -580,7 +617,7 @@ namespace VKiPT.Utilities
             var tail=row.Id+":"+row.ClassName;
             var candidates=new List<string>{prefix+tail};
             if (!string.IsNullOrEmpty(row.Parent)) candidates.Add(prefix+row.Parent+"%"+tail);
-            var found=new Dictionary<int,RevitCommandId>();
+            var found=new Dictionary<uint,RevitCommandId>();
             foreach (var candidate in candidates.Distinct(StringComparer.Ordinal))
             {
                 try

@@ -65,7 +65,7 @@ namespace VKiPT.Utilities
             this.owner=owner; this.taskService=taskService; this.visService=visService; top=atTop??StripLocal.LoadTop(); density=StripLocal.LoadDensity();darkTheme=dark;
             this.showTasks=showTasks;this.showVisibility=showVisibility;
             fullLists=StripLocal.Read("command-strip-list.txt")!="compact";
-            hiddenButtons=new HashSet<string>(StripLocal.Read("command-strip-hidden.txt").Split(new[]{'|'},StringSplitOptions.RemoveEmptyEntries),StringComparer.Ordinal);
+            hiddenButtons=StripLocal.LoadHiddenButtons();
             if (dark)
             {
                 Surface=B("#303947");Ink=B("#E6EDF5");Muted=B("#B7C4D3");
@@ -204,7 +204,7 @@ namespace VKiPT.Utilities
             CloseMenu();top=StripLocal.LoadTop();density=StripLocal.LoadDensity();
             fullLists=StripLocal.Read("command-strip-list.txt")!="compact";
             hiddenButtons.Clear();
-            hiddenButtons.UnionWith(StripLocal.Read("command-strip-hidden.txt").Split(new[]{'|'},StringSplitOptions.RemoveEmptyEntries));
+            hiddenButtons.UnionWith(StripLocal.LoadHiddenButtons());
             ApplyDensity();
         }
         internal void SetSections(bool tasks,bool visibility)
@@ -438,9 +438,9 @@ namespace VKiPT.Utilities
             }
             var apply=Button("Применить",Accent,BlueBg);
             apply.Click+=(s,e)=>{
-                var saved=new HashSet<string>(StripLocal.Read("command-strip-hidden.txt").Split(new[]{'|'},StringSplitOptions.RemoveEmptyEntries),StringComparer.Ordinal);
+                var saved=StripLocal.LoadHiddenButtons();
                 foreach(var key in choices.Keys){if(draft.Contains(key))saved.Add(key);else saved.Remove(key);}
-                StripLocal.Save("command-strip-hidden.txt",string.Join("|",saved.OrderBy(x=>x)));
+                StripLocal.SaveHiddenButtons(saved,choices.ContainsKey("quick-commands"));
                 CloseMenu();CommandStripSession.ReloadSettings();
             };
             stack.Children.Add(apply);
@@ -501,6 +501,28 @@ namespace VKiPT.Utilities
             var favorites=new HashSet<string>(StripLocal.Read("command-strip-systems-favorites.txt")
                 .Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries),StringComparer.CurrentCultureIgnoreCase);
             var selected=new HashSet<VisApp.QuickVisibilityRow>();
+            const string presetFile="command-strip-link-presets.txt";
+            var presets=LinkVisibilityPresets.Parse(StripLocal.Read(presetFile));
+            var presetPanel=new StackPanel();
+            var presetName=new TextBox{Margin=new Thickness(3),MinHeight=26,ToolTip="Название группы или профиля"};
+            StripFluentStyle.StyleSearch(presetName,PopupSurface,Ink,BorderBrushSoft,Accent);
+            var presetChoices=new StackPanel();
+            var presetActions=new WrapPanel();
+            var saveGroup=Button("Сохранить группу",Ink,Surface);
+            var saveProfile=Button("Сохранить профиль",Accent,Surface);
+            var removePreset=Button("Удалить",Muted,Surface);
+            var applyProfile=Button("Применить профиль",Accent,BlueBg);
+            LinkVisibilityPreset chosenPreset=null;
+            if(!systems)
+            {
+                presetPanel.Children.Add(Label("Сохранённые группы и профили связей",Ink,true));
+                presetPanel.Children.Add(presetName);
+                presetActions.Children.Add(saveGroup);presetActions.Children.Add(saveProfile);
+                presetActions.Children.Add(removePreset);presetActions.Children.Add(applyProfile);
+                presetPanel.Children.Add(presetActions);
+                presetPanel.Children.Add(FluentScroll.Create(presetChoices,PopupSurface,BorderBrushSoft,Accent,104));
+                stack.Children.Add(presetPanel);
+            }
             VisApp.QuickVisibilityData data=null;
             bool busy=false,loaded=false;
             int request=0;
@@ -524,6 +546,40 @@ namespace VKiPT.Utilities
                 confirmReset.Visibility=systems&&data!=null&&data.TemporaryActive?Visibility.Visible:Visibility.Collapsed;
                 confirmReset.IsEnabled=available;
                 reset.IsEnabled=available&&systems&&data.TemporaryActive&&confirmReset.IsChecked==true;
+                bool scoped=editable&&!systems&&!string.IsNullOrEmpty(data.ProjectScope);
+                presetPanel.IsEnabled=scoped;
+                saveGroup.IsEnabled=scoped&&selected.Count>0;
+                saveProfile.IsEnabled=scoped&&data.Rows.Count>0;
+                removePreset.IsEnabled=scoped&&chosenPreset!=null;
+                applyProfile.IsEnabled=scoped&&chosenPreset!=null&&chosenPreset.Profile;
+            }
+            void RenderPresets()
+            {
+                presetChoices.Children.Clear();
+                if(systems||data==null)return;
+                foreach(var preset in presets.Where(x=>x.Scope==data.ProjectScope).OrderBy(x=>x.Profile).ThenBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase))
+                {
+                    var b=Button((preset.Profile?"Профиль: ":"Группа: ")+preset.Name+" · "+preset.States.Count,Ink,ReferenceEquals(chosenPreset,preset)?BlueBg:Surface);
+                    b.Click+=(s,e)=>{
+                        if(!Alive()||busy)return;
+                        chosenPreset=preset;presetName.Text=preset.Name;
+                        if(!preset.Profile)
+                        {
+                            if(!LinkVisibilityPresets.ExactMembers(preset,data.Rows.Select(x=>x.UniqueId)))
+                            {status.Text="Часть связей группы отсутствует. Группа не выбрана.";selected.Clear();}
+                            else
+                            {
+                                selected.Clear();
+                                foreach(var row in data.Rows.Where(x=>preset.States.ContainsKey(x.UniqueId)))selected.Add(row);
+                                search.Text="";
+                                status.Text="Группа выбрана: "+preset.Name;
+                            }
+                        }
+                        else status.Text="Профиль выбран. Для применения включите «Временный вид».";
+                        Render();
+                    };
+                    presetChoices.Children.Add(b);
+                }
             }
             void Render()
             {
@@ -554,12 +610,12 @@ namespace VKiPT.Utilities
                     }
                     if(rows.Length==0)list.Children.Add(Label(systems&&data.TemporaryActive?"Сначала сбросьте временное скрытие/изоляцию.":"Нет подходящих элементов.",Muted));
                 }
-                UpdateButtons();
+                RenderPresets();UpdateButtons();
             }
             void Load(string notice=null)
             {
                 if(!Alive()||busy)return;
-                busy=true;data=null;selected.Clear();confirmReset.IsChecked=false;Render();status.Text="Чтение активного вида…";
+                busy=true;data=null;chosenPreset=null;selected.Clear();confirmReset.IsChecked=false;Render();status.Text="Чтение активного вида…";
                 int ticket=++request;
                 visService.ReadQuickVisibility(systems,(value,error)=>Dispatcher.BeginInvoke(new Action(()=>{
                     if(!Alive()||ticket!=request)return;
@@ -589,6 +645,36 @@ namespace VKiPT.Utilities
                 if(systems)visService.ApplyQuickSystems(expected,names,positive,resetMode,done);
                 else visService.ApplyQuickLinks(expected,ids,positive,done);
             }
+            void SavePreset(bool profile)
+            {
+                if(!Alive()||busy||systems||data==null||string.IsNullOrEmpty(data.ProjectScope))return;
+                var rows=profile?data.Rows.AsEnumerable():selected.AsEnumerable();
+                var preset=new LinkVisibilityPreset{Scope=data.ProjectScope,Name=presetName.Text.Trim(),Profile=profile,
+                    States=rows.ToDictionary(x=>x.UniqueId,x=>profile?x.On:true,StringComparer.Ordinal)};
+                // Refuse accidental overwrite unless the user has selected the exact preset.
+                var same=presets.FirstOrDefault(x=>x.Scope==preset.Scope&&x.Profile==profile&&
+                    string.Equals(x.Name,preset.Name,StringComparison.OrdinalIgnoreCase));
+                if(same!=null&&!ReferenceEquals(same,chosenPreset)){status.Text="Выберите существующую запись для замены.";return;}
+                if(!LinkVisibilityPresets.TrySave(presets,preset)){status.Text="Введите название (до 80 символов) и выберите связи. Проверьте лимит записей.";return;}
+                StripLocal.Save(presetFile,LinkVisibilityPresets.Store(presets));chosenPreset=preset;
+                status.Text=profile?"Профиль связей сохранён.":"Группа связей сохранена.";Render();
+            }
+            saveGroup.Click+=(s,e)=>CrashLog.Safe(()=>SavePreset(false),"группы связей: сохранение");
+            saveProfile.Click+=(s,e)=>CrashLog.Safe(()=>SavePreset(true),"профили связей: сохранение");
+            removePreset.Click+=(s,e)=>CrashLog.Safe(()=>{
+                if(!Alive()||busy||chosenPreset==null)return;
+                presets.Remove(chosenPreset);chosenPreset=null;
+                StripLocal.Save(presetFile,LinkVisibilityPresets.Store(presets));status.Text="Запись удалена.";Render();
+            },"профили связей: удаление");
+            applyProfile.Click+=(s,e)=>CrashLog.Safe(()=>{
+                if(!Alive()||busy||data==null||chosenPreset==null||!chosenPreset.Profile)return;
+                busy=true;UpdateButtons();status.Text="Применение профиля…";
+                int ticket=++request;
+                visService.ApplyLinkProfile(data,chosenPreset,()=>Alive()&&ticket==request,error=>Dispatcher.BeginInvoke(new Action(()=>{
+                    if(!Alive()||ticket!=request)return;
+                    busy=false;Load(error??"Профиль применён");
+                })));
+            },"профили связей: применение");
             search.TextChanged+=(s,e)=>Render();
             onlyFavorites.Checked+=(s,e)=>Render();onlyFavorites.Unchecked+=(s,e)=>Render();
             all.Click+=(s,e)=>{foreach(var row in Filtered())selected.Add(row);Render();};

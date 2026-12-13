@@ -1,0 +1,24 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using VKiPT.Utilities;
+
+internal static class LinkVisibilityPresetsTests
+{
+    internal static void Run(Action<bool,string> check)
+    {
+        var entries=new List<LinkVisibilityPreset>();
+        var group=new LinkVisibilityPreset{Scope="model-A",Name="АР | КР",States=new Dictionary<string,bool>{{"link-1",true},{"link-2",false}}};
+        check(LinkVisibilityPresets.TrySave(entries,group),"link preset valid group");
+        check(LinkVisibilityPresets.TrySave(entries,new LinkVisibilityPreset{Scope="model-B",Name=group.Name,States=group.States}),"link preset separate projects");
+        check(LinkVisibilityPresets.TrySave(entries,new LinkVisibilityPreset{Scope="model-A",Name=group.Name,Profile=true,States=group.States}),"link preset separate profile kind");
+        var decoded=LinkVisibilityPresets.Parse(LinkVisibilityPresets.Store(entries));
+        check(decoded.Count==3&&decoded[0].Name==group.Name&&!decoded[0].States["link-2"],"link preset unicode roundtrip and state");
+        check(!LinkVisibilityPresets.ExactMembers(decoded[0],new[]{"link-1"}),"link preset reject missing member");
+        check(LinkVisibilityPresets.ExactMembers(decoded[0],new[]{"link-1","link-2","new-link"}),"link preset preserve new links");
+        check(LinkVisibilityPresets.Parse("v2\nbad").Count==0,"link preset unknown version fails closed");
+        check(LinkVisibilityPresets.Parse("v1\nG|bad|bad|broken").Count==0,"link preset corrupt data fails closed");
+        check(!LinkVisibilityPresets.TrySave(entries,new LinkVisibilityPreset{Scope="model-A",Name="  "}),"link preset reject empty name");
+        check(LinkVisibilityPresets.TrySave(entries,group)&&entries.Count==3,"link preset explicit upsert");
+    }
+}

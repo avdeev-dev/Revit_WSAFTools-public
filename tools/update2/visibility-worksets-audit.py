@@ -88,3 +88,13 @@ assert "-CompileOnly" in workflow and "default: false" in workflow
 assert workflow.count("inputs.package_candidate == true") == 2
 assert "if($CompileOnly)" in build and build.index("if($CompileOnly)") < build.index("$stage=")
 print("PASS: intermediate builds do not generate installation packages")
+
+assert 'new Dictionary<uint,RevitCommandId>()' in app
+assert 'LoadHiddenButtons()' in strip and 'SaveHiddenButtons(saved,choices.ContainsKey("quick-commands"))' in strip
+assert 'if(!searchEnabled)hidden.Add("quick-commands")' in read("src/Core/CommandStrip/QuickCommandPreferences.cs")
+assert 'profile.Scope!=doc.ProjectInformation?.UniqueId' in app
+assert 'if(!v.IsTemporaryViewPropertiesModeEnabled())' in app
+assert 'LinkVisibilityPresets.ExactMembers(profile,links.Keys)' in app
+assert 'UniqueId= x.UniqueId'.replace('= ', '=') in app
+assert 'LinkVisibilityPresetsTests.Run(Check);' in read("tools/network-tests/Program.cs")
+print("PASS: opt-in search, project-scoped groups and temporary link profiles")

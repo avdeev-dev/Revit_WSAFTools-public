@@ -21,7 +21,7 @@ namespace VKiPT.Utilities
                 new[]{"Аннотации","Аннотации"},new[]{"Элементы","Элементы"},new[]{"Связи","Связанные файлы"},new[]{"РН связей","Рабочие наборы"},new[]{"Фильтры","Фильтры"},new[]{"temporary-view","Временный вид"},new[]{"vis-settings","Настройки видимости"}
             };
             if(ExperimentalMode.Enabled)options=options.Concat(new[]{new[]{"quick-systems","Системы (тест)"},new[]{"quick-links","Группы связей (тест)"},new[]{"quick-commands","Поиск команд (тест)"},new[]{"quick-favorites","Избранные команды (тест)"}}).ToArray();
-            var hidden=new HashSet<string>(StripLocal.Read("command-strip-hidden.txt").Split(new[]{'|'},StringSplitOptions.RemoveEmptyEntries),StringComparer.Ordinal);
+            var hidden=StripLocal.LoadHiddenButtons();
             var d=new FluentDialog(data.Application.MainWindowHandle,"Мультилента — настройки",650,650,470,380);
             var stack=new C.StackPanel();
             FluentChoice Choice(string label,string[] values,int index)
@@ -52,7 +52,7 @@ namespace VKiPT.Utilities
                 StripLocal.SaveDensity((StripDensity)density.SelectedIndex);
                 StripLocal.SaveTop(true,taskPosition.SelectedIndex==0);StripLocal.SaveTop(false,visPosition.SelectedIndex==0);
                 StripLocal.Save("command-strip-list.txt",lists.SelectedIndex==0?"full":"compact");
-                StripLocal.Save("command-strip-hidden.txt",string.Join("|",hidden.OrderBy(x=>x)));
+                StripLocal.SaveHiddenButtons(hidden,checks.ContainsKey("quick-commands"));
                 CommandStripSession.ReloadSettings();return true;
             });
             return d.ShowDialog()==true?Result.Succeeded:Result.Cancelled;

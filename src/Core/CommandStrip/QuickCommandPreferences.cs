@@ -7,6 +7,13 @@ namespace VKiPT.Utilities
     // Pure command preference codec. Persist stable button names, not localized captions.
     internal static class QuickCommandPreferences
     {
+        internal static HashSet<string> HiddenButtons(string stored,bool searchEnabled)
+        {
+            var hidden=new HashSet<string>((stored??"").Split(new[]{'|'},StringSplitOptions.RemoveEmptyEntries),StringComparer.Ordinal);
+            if(!searchEnabled)hidden.Add("quick-commands");
+            return hidden;
+        }
+
         static bool Valid(string id) => !string.IsNullOrEmpty(id) && id.Length<=128 &&
             id.StartsWith("VKiPT_",StringComparison.Ordinal) &&
             id.All(c=>char.IsLetterOrDigit(c)||c=='_');
