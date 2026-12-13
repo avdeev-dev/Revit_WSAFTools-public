@@ -125,3 +125,15 @@ assert 'ExpectedSelectionIds!=null' in app and 'SequenceEqual(expected.ExpectedS
 assert 'PostQuickCommand(expected,row' in strip and 'QuickToolsMenu' in strip
 assert 'QuickContextPolicyTests.Run(Check);' in read("tools/network-tests/Program.cs")
 print("PASS: view-specific workset tri-state profiles and context-safe engineering commands")
+
+style = read("src/Core/CommandStrip/StripFluentStyle.cs")
+scroll = read("src/Core/Common/FluentScroll.cs")
+session = read("src/Core/CommandStrip/CommandStripSession.cs")
+assert 'FluentTheme.Make(dark)' in strip and 'dark!=FluentTheme.RevitDark()' in session
+assert 'UseLayoutRounding=true' in strip and 'SnapsToDevicePixels=true' in strip
+assert 'SystemParameters.HighContrast' in style and 'if(SystemParameters.HighContrast)return;' in scroll
+assert 'CanContentScroll=false' in scroll and 'ScrollBarVisibility.Auto' in scroll
+assert 'ids.Length>5000' in app and 'Take(5001)' in app
+assert 'ReadContextCommands(app,data.Context,data.Ids,elements)' in app
+assert 'content.Content=choice.Item3()' in strip
+print("PASS: light/dark theme rebuild, WPF DPI rounding, Fluent scroll and bounded on-demand selection analysis")
