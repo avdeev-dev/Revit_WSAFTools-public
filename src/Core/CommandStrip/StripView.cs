@@ -326,6 +326,8 @@ namespace VKiPT.Utilities
                 if(!hiddenButtons.Contains("quick-links"))AddMenu(row,"Группы связей ▾",Accent,Surface,()=>QuickVisibilityMenu(false),false);
                 if(!hiddenButtons.Contains("quick-commands"))AddMenu(row,"Команды ▾",Accent,Surface,()=>QuickCommandsMenu(false),false);
                 if(!hiddenButtons.Contains("quick-favorites"))AddMenu(row,"★ Избранное ▾",Accent,Surface,()=>QuickCommandsMenu(true),false);
+                if(!hiddenButtons.Contains("quick-views"))AddMenu(row,"Виды ▾",Accent,Surface,QuickViewsMenu,false);
+                if(!hiddenButtons.Contains("quick-context"))AddMenu(row,"Выделение ▾",Accent,Surface,QuickSelectionMenu,false);
             }
             if(!hiddenButtons.Contains("temporary-view"))
             {
@@ -423,7 +425,7 @@ namespace VKiPT.Utilities
             if(showVisibility)
             {
                 foreach(var key in groups.Keys)choices[key]=VisibilityGroupLabel(key);
-                if(ExperimentalMode.Enabled){choices["quick-systems"]="Системы (тест)";choices["quick-links"]="Группы связей (тест)";choices["quick-commands"]="Поиск команд (тест)";choices["quick-favorites"]="Избранные команды (тест)";}
+                if(ExperimentalMode.Enabled){choices["quick-systems"]="Системы (тест)";choices["quick-links"]="Группы связей (тест)";choices["quick-commands"]="Поиск команд (тест)";choices["quick-favorites"]="Избранные команды (тест)";choices["quick-views"]="Избранные виды (тест)";choices["quick-context"]="Контекст выделения (тест)";}
                 choices["temporary-view"]="Временный вид";
                 choices["vis-settings"]="Настройки видимости";
             }
@@ -510,13 +512,16 @@ namespace VKiPT.Utilities
             var presetActions=new WrapPanel();
             var saveGroup=Button("Сохранить группу",Ink,Surface);
             var saveProfile=Button("Сохранить профиль",Accent,Surface);
+            var extendedProfile=new CheckBox{Content=Label("В профиль добавить категории и фильтры",Ink),Foreground=Ink,Margin=new Thickness(3)};
+            extendedProfile.ToolTip="Сохраняются только флажки видимости, не настройки графики, шаблоны или рабочие наборы.";
             var removePreset=Button("Удалить",Muted,Surface);
             var applyProfile=Button("Применить профиль",Accent,BlueBg);
             LinkVisibilityPreset chosenPreset=null;
             if(!systems)
             {
-                presetPanel.Children.Add(Label("Сохранённые группы и профили связей",Ink,true));
+                presetPanel.Children.Add(Label("Сохранённые группы и профили видимости",Ink,true));
                 presetPanel.Children.Add(presetName);
+                presetPanel.Children.Add(extendedProfile);
                 presetActions.Children.Add(saveGroup);presetActions.Children.Add(saveProfile);
                 presetActions.Children.Add(removePreset);presetActions.Children.Add(applyProfile);
                 presetPanel.Children.Add(presetActions);
@@ -549,7 +554,8 @@ namespace VKiPT.Utilities
                 bool scoped=editable&&!systems&&!string.IsNullOrEmpty(data.ProjectScope);
                 presetPanel.IsEnabled=scoped;
                 saveGroup.IsEnabled=scoped&&selected.Count>0;
-                saveProfile.IsEnabled=scoped&&data.Rows.Count>0;
+                extendedProfile.IsEnabled=scoped&&data.ExtraProfileStates!=null;
+                saveProfile.IsEnabled=scoped&&((extendedProfile.IsChecked==true&&data.ExtraProfileStates!=null&&data.ExtraProfileStates.Count>0)||data.Rows.Count>0);
                 removePreset.IsEnabled=scoped&&chosenPreset!=null;
                 applyProfile.IsEnabled=scoped&&chosenPreset!=null&&chosenPreset.Profile;
             }
@@ -563,6 +569,7 @@ namespace VKiPT.Utilities
                     b.Click+=(s,e)=>{
                         if(!Alive()||busy)return;
                         chosenPreset=preset;presetName.Text=preset.Name;
+                        extendedProfile.IsChecked=preset.Profile&&preset.States.Keys.Any(x=>x.StartsWith("C:",StringComparison.Ordinal)||x.StartsWith("F:",StringComparison.Ordinal));
                         if(!preset.Profile)
                         {
                             if(!LinkVisibilityPresets.ExactMembers(preset,data.Rows.Select(x=>x.UniqueId)))
@@ -615,7 +622,7 @@ namespace VKiPT.Utilities
             void Load(string notice=null)
             {
                 if(!Alive()||busy)return;
-                busy=true;data=null;chosenPreset=null;selected.Clear();confirmReset.IsChecked=false;Render();status.Text="Чтение активного вида…";
+                busy=true;data=null;chosenPreset=null;selected.Clear();confirmReset.IsChecked=false;extendedProfile.IsChecked=false;Render();status.Text="Чтение активного вида…";
                 int ticket=++request;
                 visService.ReadQuickVisibility(systems,(value,error)=>Dispatcher.BeginInvoke(new Action(()=>{
                     if(!Alive()||ticket!=request)return;
@@ -651,14 +658,20 @@ namespace VKiPT.Utilities
                 var rows=profile?data.Rows.AsEnumerable():selected.AsEnumerable();
                 var preset=new LinkVisibilityPreset{Scope=data.ProjectScope,Name=presetName.Text.Trim(),Profile=profile,
                     States=rows.ToDictionary(x=>x.UniqueId,x=>profile?x.On:true,StringComparer.Ordinal)};
+                if(profile&&extendedProfile.IsChecked==true)
+                {
+                    if(data.ExtraProfileStates==null){status.Text="Категории и фильтры недоступны; обновите список.";return;}
+                    foreach(var state in data.ExtraProfileStates)preset.States.Add(state.Key,state.Value);
+                }
                 // Refuse accidental overwrite unless the user has selected the exact preset.
                 var same=presets.FirstOrDefault(x=>x.Scope==preset.Scope&&x.Profile==profile&&
                     string.Equals(x.Name,preset.Name,StringComparison.OrdinalIgnoreCase));
                 if(same!=null&&!ReferenceEquals(same,chosenPreset)){status.Text="Выберите существующую запись для замены.";return;}
                 if(!LinkVisibilityPresets.TrySave(presets,preset)){status.Text="Введите название (до 80 символов) и выберите связи. Проверьте лимит записей.";return;}
                 StripLocal.Save(presetFile,LinkVisibilityPresets.Store(presets));chosenPreset=preset;
-                status.Text=profile?"Профиль связей сохранён.":"Группа связей сохранена.";Render();
+                status.Text=profile?"Профиль видимости сохранён.":"Группа связей сохранена.";Render();
             }
+            extendedProfile.Checked+=(s,e)=>UpdateButtons();extendedProfile.Unchecked+=(s,e)=>UpdateButtons();
             saveGroup.Click+=(s,e)=>CrashLog.Safe(()=>SavePreset(false),"группы связей: сохранение");
             saveProfile.Click+=(s,e)=>CrashLog.Safe(()=>SavePreset(true),"профили связей: сохранение");
             removePreset.Click+=(s,e)=>CrashLog.Safe(()=>{
@@ -785,6 +798,122 @@ namespace VKiPT.Utilities
             stack.Unloaded+=(s,e)=>{++request;loaded=false;busy=false;};
             Render();
             return stack;
+        }
+
+
+        private FrameworkElement QuickViewsMenu()
+        {
+            var stack=MenuHeader("Избранные виды · Тест");
+            stack.Children.Add(Label("Планы, разрезы, фасады и ортогональные 3D-виды текущей модели. ★ — закрепить; название — открыть.",Muted));
+            var search=new TextBox{Margin=new Thickness(3),MinHeight=26,ToolTip="Поиск по названию или типу вида"};
+            StripFluentStyle.StyleSearch(search,PopupSurface,Ink,BorderBrushSoft,Accent);
+            stack.Children.Add(search);
+            var tools=new WrapPanel();stack.Children.Add(tools);
+            var only=new CheckBox{Content="Только избранное",Foreground=Ink,IsChecked=true,Margin=new Thickness(4)};
+            var refresh=Button("Обновить",Accent,Surface);
+            tools.Children.Add(only);tools.Children.Add(refresh);
+            var status=Label("Чтение видов…",Muted);stack.Children.Add(status);
+            var list=new StackPanel();stack.Children.Add(FluentScroll.Create(list,PopupSurface,BorderBrushSoft,Accent,340));
+            const string file="command-strip-view-favorites.txt";
+            var favorites=QuickViewPreferences.Parse(StripLocal.Read(file));
+            VisApp.QuickViewData data=null;
+            bool busy=false,loaded=false;int request=0;
+            bool Alive()=>loaded&&!closed&&ExperimentalMode.Enabled;
+            void Render()
+            {
+                list.Children.Clear();search.IsEnabled=!busy;only.IsEnabled=!busy;refresh.IsEnabled=!busy;
+                if(data==null)return;
+                bool Favorite(VisApp.QuickViewRow row)=>QuickViewPreferences.Contains(favorites,data.ProjectScope,row.UniqueId);
+                var rows=data.Rows.Where(x=>(only.IsChecked!=true||Favorite(x))&&QuickCommandPreferences.Matches(search.Text,x.Name,x.Kind))
+                    .OrderByDescending(Favorite).ThenBy(x=>x.Kind,StringComparer.CurrentCultureIgnoreCase)
+                    .ThenBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
+                foreach(var row in rows.Take(200))
+                {
+                    var item=new DockPanel{Margin=new Thickness(2)};
+                    var star=Button(Favorite(row)?"★":"☆",Accent,Surface);
+                    star.MinWidth=30;star.IsEnabled=!busy&&!string.IsNullOrEmpty(data.ProjectScope);
+                    DockPanel.SetDock(star,Dock.Right);item.Children.Add(star);
+                    star.Click+=(s,e)=>CrashLog.Safe(()=>{
+                        if(!Alive()||busy||data==null)return;
+                        var latest=QuickViewPreferences.Parse(StripLocal.Read(file));
+                        if(!QuickViewPreferences.Toggle(latest,data.ProjectScope,row.UniqueId))
+                        {status.Text="Не удалось сохранить: проверьте идентификатор проекта и лимит избранного.";return;}
+                        favorites=latest;StripLocal.Save(file,QuickViewPreferences.Store(favorites));Render();
+                    },"мультилента: избранные виды");
+                    bool current=row.UniqueId==data.Context.SourceViewUid;
+                    var run=Button(row.Name,Ink,current?BlueBg:Surface);
+                    run.Content=Label((current?"✓ ":"")+row.Name+" · "+row.Kind,Ink);
+                    run.ToolTip=row.Name;run.IsEnabled=!busy&&!current;
+                    run.Click+=(s,e)=>CrashLog.Safe(()=>{
+                        if(!Alive()||busy||data==null)return;
+                        busy=true;status.Text="Запрос перехода…";Render();int ticket=++request;
+                        visService.OpenQuickView(data,row,()=>Alive()&&ticket==request,error=>Dispatcher.BeginInvoke(new Action(()=>{
+                            if(!Alive()||ticket!=request)return;
+                            busy=false;if(error==null)CloseMenu();else{status.Text=error;Render();}
+                        })));
+                    },"мультилента: переход к виду");
+                    item.Children.Add(run);list.Children.Add(item);
+                }
+                if(rows.Length==0)list.Children.Add(Label(only.IsChecked==true?"Нет избранных видов. Снимите флажок и закрепите нужные.":"Нет подходящих видов.",Muted));
+                if(rows.Length>200)list.Children.Add(Label("Первые 200 видов из "+rows.Length+". Уточните поиск.",Muted));
+            }
+            void Load()
+            {
+                if(!Alive()||busy)return;
+                busy=true;data=null;status.Text="Чтение видов…";Render();int ticket=++request;
+                visService.ReadQuickViews((value,error)=>Dispatcher.BeginInvoke(new Action(()=>{
+                    if(!Alive()||ticket!=request)return;
+                    busy=false;data=value;status.Text=error??(value==null?"Нет данных":value.Context.ViewName+" · видов "+value.Rows.Count);Render();
+                })));
+            }
+            search.TextChanged+=(s,e)=>Render();only.Checked+=(s,e)=>Render();only.Unchecked+=(s,e)=>Render();
+            refresh.Click+=(s,e)=>Load();
+            stack.Loaded+=(s,e)=>{if(!loaded){loaded=true;Load();}};
+            stack.Unloaded+=(s,e)=>{++request;loaded=false;busy=false;};
+            Render();return stack;
+        }
+
+        private FrameworkElement QuickSelectionMenu()
+        {
+            var stack=MenuHeader("Контекст выделения · Тест");
+            stack.Children.Add(Label("Сведения о текущем выделении. Обновите после его изменения. Отметки Z — относительно внутреннего начала модели.",Muted));
+            var status=Label("Чтение выделения…",Muted);stack.Children.Add(status);
+            var list=new StackPanel();stack.Children.Add(FluentScroll.Create(list,PopupSurface,BorderBrushSoft,Accent,300));
+            var tools=new WrapPanel();stack.Children.Add(tools);
+            var refresh=Button("Обновить",Ink,Surface);
+            var expand=Button("Выделить системы на виде",Accent,BlueBg);
+            expand.ToolTip="Заменяет выделение элементами найденных систем в основной модели, до 5000. Модель не изменяется.";
+            tools.Children.Add(refresh);tools.Children.Add(expand);
+            VisApp.QuickSelectionData data=null;
+            bool busy=false,loaded=false;int request=0;
+            bool Alive()=>loaded&&!closed&&ExperimentalMode.Enabled;
+            void Render()
+            {
+                list.Children.Clear();
+                if(data!=null)foreach(var line in data.Lines)list.Children.Add(Label(line,Ink));
+                refresh.IsEnabled=!busy;expand.IsEnabled=!busy&&data!=null&&data.CanSelectSystems;
+            }
+            void Load(string notice=null)
+            {
+                if(!Alive()||busy)return;
+                busy=true;data=null;status.Text="Чтение выделения…";Render();int ticket=++request;
+                visService.ReadQuickSelection((value,error)=>Dispatcher.BeginInvoke(new Action(()=>{
+                    if(!Alive()||ticket!=request)return;
+                    busy=false;data=value;status.Text=error??(notice==null?"":notice+" · ")+(value?.Context.ViewName??"Нет данных");Render();
+                })));
+            }
+            refresh.Click+=(s,e)=>Load();
+            expand.Click+=(s,e)=>CrashLog.Safe(()=>{
+                if(!Alive()||busy||data==null||!data.CanSelectSystems)return;
+                busy=true;status.Text="Выделение систем…";Render();int ticket=++request;
+                visService.ExpandQuickSelection(data,()=>Alive()&&ticket==request,error=>Dispatcher.BeginInvoke(new Action(()=>{
+                    if(!Alive()||ticket!=request)return;
+                    busy=false;Load(error??"Выделение обновлено");
+                })));
+            },"мультилента: выделение систем");
+            stack.Loaded+=(s,e)=>{if(!loaded){loaded=true;Load();}};
+            stack.Unloaded+=(s,e)=>{++request;loaded=false;busy=false;};
+            Render();return stack;
         }
 
         private void OpenMenu(Button b,Func<FrameworkElement> build,bool pin)

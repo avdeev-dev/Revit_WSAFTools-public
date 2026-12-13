@@ -188,6 +188,7 @@ static class Program
         VisLinkNameTests.Run(Check);
         QuickCommandPreferencesTests.Run(Check);
         LinkVisibilityPresetsTests.Run(Check);
+        QuickViewPreferencesTests.Run(Check);
         TaskDateGroupTests.Run(Check);
         GitHubTransportTests.Run(Check);
     }

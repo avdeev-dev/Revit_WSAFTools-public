@@ -20,5 +20,10 @@ internal static class LinkVisibilityPresetsTests
         check(LinkVisibilityPresets.Parse("v1\nG|bad|bad|broken").Count==0,"link preset corrupt data fails closed");
         check(!LinkVisibilityPresets.TrySave(entries,new LinkVisibilityPreset{Scope="model-A",Name="  "}),"link preset reject empty name");
         check(LinkVisibilityPresets.TrySave(entries,group)&&entries.Count==3,"link preset explicit upsert");
+        var expanded=new LinkVisibilityPreset{Scope="model-A",Name="Extended",Profile=true,States=new Dictionary<string,bool>{{"link-1",true},{"C:-2008044",false},{"F:filter-uid",true}}};
+        check(LinkVisibilityPresets.TrySave(entries,expanded),"extended profile saved");
+        var restored=LinkVisibilityPresets.Parse(LinkVisibilityPresets.Store(entries)).Single(x=>x.Name=="Extended");
+        check(restored.States.Count==3&&!restored.States["C:-2008044"]&&restored.States["F:filter-uid"],"extended profile round trip");
+        check(!LinkVisibilityPresets.ExactMembers(restored,new[]{"link-1","C:-2008044"}),"extended profile rejects missing attached filter");
     }
 }

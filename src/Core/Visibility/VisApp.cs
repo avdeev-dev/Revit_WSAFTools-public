@@ -382,6 +382,7 @@ namespace VKiPT.Utilities
             internal VisSnapshot Context;
             internal bool TemporaryActive;
             internal string ProjectScope;
+            internal Dictionary<string,bool> ExtraProfileStates;
             internal List<QuickVisibilityRow> Rows = new List<QuickVisibilityRow>();
         }
 
@@ -449,6 +450,8 @@ namespace VKiPT.Utilities
                             .ThenBy(x=>x.Id.Value).Select(x=>new QuickVisibilityRow {
                                 Name=x.Name, Id=x.Id.Value, UniqueId=x.UniqueId, On=!x.IsHidden(v)
                             }).ToList();
+                        try { data.ExtraProfileStates=ReadExtraProfileStates(doc,v); }
+                        catch(Exception ex) { CrashLog.Write(ex,"профили: категории и фильтры недоступны"); }
                     }
                 }
                 catch(Exception ex) { data=null; error=ex.Message; CrashLog.Write(ex,"быстрая видимость: чтение"); }
@@ -525,13 +528,35 @@ namespace VKiPT.Utilities
 
 
 
+
+        // Only top-level categories that Revit allows on this view and already attached
+        // filters. No creation/removal of filters or changes to graphics/template definitions.
+        static Dictionary<string,bool> ReadExtraProfileStates(Document doc,View v)
+        {
+            var states=new Dictionary<string,bool>(StringComparer.Ordinal);
+            foreach(Category c in doc.Settings.Categories)
+            {
+                if(c==null||c.Parent!=null||
+                    (c.CategoryType!=CategoryType.Model&&c.CategoryType!=CategoryType.Annotation)||
+                    c.Id.Value==(long)BuiltInCategory.OST_RvtLinks||!c.get_AllowsVisibilityControl(v))continue;
+                states.Add("C:"+c.Id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),!v.GetCategoryHidden(c.Id));
+            }
+            foreach(var id in v.GetFilters())
+            {
+                var f=doc.GetElement(id);
+                if(f==null)throw new InvalidOperationException("Фильтр вида недоступен.");
+                states.Add("F:"+f.UniqueId,v.GetFilterVisibility(id));
+            }
+            return states;
+        }
+
         internal void ApplyLinkProfile(QuickVisibilityData expected, LinkVisibilityPreset profile, Func<bool> stillRequested, Action<string> completed)
         {
             if (_disposed) { completed("Служба видимости закрыта."); return; }
             Do(expected?.Context,app=>{
                 RequireQuickVisibility();
                 if(!stillRequested())return "Запрос отменён.";
-                return InView(app,"WFAS: профиль видимости связей",(doc,v)=>{
+                return InView(app,"WFAS: профиль видимости",(doc,v)=>{
                     if(profile==null || !profile.Profile || string.IsNullOrEmpty(profile.Scope) ||
                         profile.Scope!=expected.ProjectScope || profile.Scope!=doc.ProjectInformation?.UniqueId)
                         throw new InvalidOperationException("Профиль относится к другой модели.");
@@ -539,22 +564,214 @@ namespace VKiPT.Utilities
                         throw new InvalidOperationException("Включите «Временный вид» перед применением профиля.");
                     var links=new FilteredElementCollector(doc).OfClass(typeof(RevitLinkType)).Cast<RevitLinkType>()
                         .Where(x=>!x.IsNestedLink).ToDictionary(x=>x.UniqueId,StringComparer.Ordinal);
-                    if(!LinkVisibilityPresets.ExactMembers(profile,links.Keys))
-                        throw new InvalidOperationException("Состав связей изменился. Сохраните новый профиль.");
-                    // Unknown/new links are deliberately left unchanged.
+                    bool extended=profile.States.Keys.Any(x=>x.StartsWith("C:",StringComparison.Ordinal)||x.StartsWith("F:",StringComparison.Ordinal));
+                    var extra=extended?ReadExtraProfileStates(doc,v):new Dictionary<string,bool>(StringComparer.Ordinal);
+                    if(!LinkVisibilityPresets.ExactMembers(profile,links.Keys.Concat(extra.Keys)))
+                        throw new InvalidOperationException("Часть сохранённых связей, категорий или фильтров недоступна на этом виде. Операция отменена.");
+                    // Unknown/new members are deliberately left unchanged.
                     var hide=new List<ElementId>();
                     var show=new List<ElementId>();
                     foreach(var state in profile.States)
                     {
-                        var link=links[state.Key];
-                        if(link.IsHidden(v)==state.Value)(state.Value?show:hide).Add(link.Id);
+                        if(links.TryGetValue(state.Key,out var link))
+                        {
+                            if(link.IsHidden(v)==state.Value)(state.Value?show:hide).Add(link.Id);
+                        }
+                        else if(state.Key.StartsWith("C:",StringComparison.Ordinal))
+                        {
+                            if(extra[state.Key]!=state.Value)
+                                v.SetCategoryHidden(new ElementId(long.Parse(state.Key.Substring(2),System.Globalization.CultureInfo.InvariantCulture)),!state.Value);
+                        }
+                        else if(state.Key.StartsWith("F:",StringComparison.Ordinal))
+                        {
+                            var filter=doc.GetElement(state.Key.Substring(2));
+                            if(filter==null)throw new InvalidOperationException("Фильтр больше недоступен.");
+                            if(extra[state.Key]!=state.Value)v.SetFilterVisibility(filter.Id,state.Value);
+                        }
+                        else throw new InvalidOperationException("Неизвестный тип сохранённого состояния.");
                     }
                     if(hide.Count>0)v.HideElements(hide);
                     if(show.Count>0)v.UnhideElements(show);
-                    if(profile.States.Any(x=>links[x.Key].IsHidden(v)==x.Value))
+                    var verified=extended?ReadExtraProfileStates(doc,v):extra;
+                    if(profile.States.Any(x=>links.TryGetValue(x.Key,out var link)?link.IsHidden(v)==x.Value:
+                        !verified.TryGetValue(x.Key,out var actual)||actual!=x.Value))
                         throw new InvalidOperationException("Revit не применил профиль полностью. Операция отменена.");
                 });
             },completed);
+        }
+
+
+        internal sealed class QuickViewRow
+        {
+            internal string UniqueId, Name, Kind;
+        }
+
+        internal sealed class QuickViewData
+        {
+            internal VisSnapshot Context;
+            internal string ProjectScope;
+            internal List<QuickViewRow> Rows = new List<QuickViewRow>();
+        }
+
+        internal void ReadQuickViews(Action<QuickViewData,string> completed)
+        {
+            if (_disposed) { completed(null,"Служба видимости закрыта."); return; }
+            if (!Bridge.TryRun(app=>{
+                QuickViewData data=null; string error=null;
+                try
+                {
+                    RequireQuickVisibility();
+                    if (_disposed) throw new InvalidOperationException("Служба видимости закрыта.");
+                    var doc=app.ActiveUIDocument?.Document;
+                    var v=ActiveView(app);
+                    if (doc==null || v==null) throw new InvalidOperationException("Откройте модель.");
+                    data=new QuickViewData{ProjectScope=doc.ProjectInformation?.UniqueId,Context=new VisSnapshot{
+                        SourceDocument=doc,SourceViewUid=v.UniqueId,ViewName=v.Name,ViewOk=true}};
+                    data.Rows=new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>()
+                        .Where(x=>Supported(x)&&(!(x is View3D three)||!three.IsPerspective))
+                        .Select(x=>new QuickViewRow{UniqueId=x.UniqueId,Name=x.Name,Kind=QuickViewKind(x)})
+                        .OrderBy(x=>x.Kind,StringComparer.CurrentCultureIgnoreCase)
+                        .ThenBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
+                }
+                catch(Exception ex){data=null;error=ex.Message;CrashLog.Write(ex,"мультилента: виды");}
+                completed(data,error);
+            },out var reason)) completed(null,reason);
+        }
+
+        static string QuickViewKind(View v)
+        {
+            if(v is View3D)return "3D";
+            if(v.ViewType==ViewType.Elevation)return "Фасад";
+            if(v.ViewType==ViewType.Detail)return "Узел";
+            if(v is ViewSection)return "Разрез";
+            if(v is ViewPlan)return "План";
+            return v.ViewType.ToString();
+        }
+
+        internal void OpenQuickView(QuickViewData expected, QuickViewRow row, Func<bool> stillRequested, Action<string> completed)
+        {
+            if (_disposed) { completed("Служба видимости закрыта."); return; }
+            if (!Bridge.TryRun(app=>{
+                string error=null;
+                try
+                {
+                    RequireQuickVisibility();
+                    if(_disposed||!stillRequested())throw new InvalidOperationException("Запрос отменён.");
+                    var ui=app.ActiveUIDocument;var doc=ui?.Document;var active=ActiveView(app);
+                    if(expected?.Context==null||doc==null||active==null||
+                       !Equals(expected.Context.SourceDocument,doc)||expected.Context.SourceViewUid!=active.UniqueId||
+                       expected.ProjectScope!=doc.ProjectInformation?.UniqueId)
+                        throw new InvalidOperationException("Модель или вид изменились. Обновите список.");
+                    if(row==null||!expected.Rows.Contains(row))throw new InvalidOperationException("Вид не найден.");
+                    var target=doc.GetElement(row.UniqueId) as View;
+                    if(!Supported(target)||(target is View3D three&&three.IsPerspective))
+                        throw new InvalidOperationException("Вид удалён или недоступен.");
+                    if(doc.IsModifiable)throw new InvalidOperationException("Завершите текущую операцию Revit.");
+                    if(active.Id!=target.Id)ui.RequestViewChange(target);
+                }
+                catch(Exception ex){error=ex.Message;CrashLog.Write(ex,"мультилента: переход к виду");}
+                completed(error);
+            },out var reason)) completed(reason);
+        }
+
+        internal sealed class QuickSelectionData
+        {
+            internal VisSnapshot Context;
+            internal long[] Ids=Array.Empty<long>();
+            internal string[] Systems=Array.Empty<string>();
+            internal string[] Lines=Array.Empty<string>();
+            internal bool CanSelectSystems;
+        }
+
+        static string QuickSystemName(Element e) =>
+            e?.get_Parameter(BuiltInParameter.RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM)?.AsString()?.Trim();
+
+        static string FormatQuickMm(double value) =>
+            UnitUtils.ConvertFromInternalUnits(value,UnitTypeId.Millimeters).ToString("0.#",System.Globalization.CultureInfo.CurrentCulture)+" мм";
+
+        internal void ReadQuickSelection(Action<QuickSelectionData,string> completed)
+        {
+            if(_disposed){completed(null,"Служба видимости закрыта.");return;}
+            if(!Bridge.TryRun(app=>{
+                QuickSelectionData data=null;string error=null;
+                try
+                {
+                    RequireQuickVisibility();
+                    if(_disposed)throw new InvalidOperationException("Служба видимости закрыта.");
+                    var ui=app.ActiveUIDocument;var doc=ui?.Document;var view=ActiveView(app);
+                    if(doc==null||!Supported(view))throw new InvalidOperationException("Откройте план, разрез или 3D-вид.");
+                    var ids=ui.Selection.GetElementIds().ToArray();
+                    data=new QuickSelectionData{Context=new VisSnapshot{SourceDocument=doc,SourceViewUid=view.UniqueId,ViewName=view.Name,ViewOk=true},
+                        Ids=ids.Select(x=>x.Value).OrderBy(x=>x).ToArray()};
+                    var lines=new List<string>{"Выбрано элементов: "+ids.Length};
+                    if(ids.Length>5000)
+                        lines.Add("Для подробной информации выделите не более 5000 элементов.");
+                    else
+                    {
+                        var elements=ids.Select(doc.GetElement).Where(x=>x!=null).ToArray();
+                        foreach(var g in elements.GroupBy(x=>x.Category?.Name??"Без категории").OrderByDescending(x=>x.Count()).Take(12))
+                            lines.Add(g.Key+": "+g.Count());
+                        var pipes=elements.OfType<Autodesk.Revit.DB.Plumbing.Pipe>().ToArray();
+                        var names=elements.Select(QuickSystemName).Where(x=>!string.IsNullOrWhiteSpace(x))
+                            .Distinct(StringComparer.CurrentCultureIgnoreCase).OrderBy(x=>x,StringComparer.CurrentCultureIgnoreCase).ToArray();
+                        data.Systems=names;
+                        if(names.Length>0)lines.Add("Системы: "+string.Join(", ",names.Take(20))+(names.Length>20?"…":""));
+                        data.CanSelectSystems=elements.Length>0&&names.Length>0&&elements.All(e=>
+                            !string.IsNullOrWhiteSpace(QuickSystemName(e))&&e.Category!=null&&
+                            (e.Category.Id.Value==(long)BuiltInCategory.OST_PipeCurves||
+                             e.Category.Id.Value==(long)BuiltInCategory.OST_PipeFitting||
+                             e.Category.Id.Value==(long)BuiltInCategory.OST_PipeAccessory));
+                        if(pipes.Length>0)
+                        {
+                            var diameters=pipes.Select(x=>x.get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM))
+                                .Where(x=>x!=null&&x.StorageType==StorageType.Double)
+                                .Select(x=>FormatQuickMm(x.AsDouble())).Distinct().Take(20).ToArray();
+                            if(diameters.Length>0)lines.Add("Диаметры труб: "+string.Join("; ",diameters));
+                        }
+                        if(elements.Length==1 && pipes.Length==1 && pipes[0].Location is LocationCurve lc)
+                        {
+                            var a=lc.Curve.GetEndPoint(0);var b=lc.Curve.GetEndPoint(1);
+                            lines.Add("Z оси, внутреннее начало: "+FormatQuickMm(a.Z)+" → "+FormatQuickMm(b.Z));
+                            var horizontal=Math.Sqrt(Math.Pow(b.X-a.X,2)+Math.Pow(b.Y-a.Y,2));
+                            lines.Add(horizontal>1e-9?"Модуль уклона: "+(Math.Abs(b.Z-a.Z)/horizontal*100).ToString("0.###")+" %":"Вертикальный участок");
+                        }
+                    }
+                    data.Lines=lines.ToArray();
+                }
+                catch(Exception ex){data=null;error=ex.Message;CrashLog.Write(ex,"мультилента: выделение");}
+                completed(data,error);
+            },out var reason)) completed(null,reason);
+        }
+
+        internal void ExpandQuickSelection(QuickSelectionData expected, Func<bool> stillRequested, Action<string> completed)
+        {
+            if(_disposed){completed("Служба видимости закрыта.");return;}
+            if(!Bridge.TryRun(app=>{
+                string error=null;
+                try
+                {
+                    RequireQuickVisibility();
+                    if(_disposed||!stillRequested())throw new InvalidOperationException("Запрос отменён.");
+                    var ui=app.ActiveUIDocument;var doc=ui?.Document;var v=ActiveView(app);
+                    if(expected?.Context==null||doc==null||!Supported(v)||
+                        !Equals(expected.Context.SourceDocument,doc)||expected.Context.SourceViewUid!=v.UniqueId||
+                        !ui.Selection.GetElementIds().Select(x=>x.Value).OrderBy(x=>x).SequenceEqual(expected.Ids))
+                        throw new InvalidOperationException("Вид или выделение изменились. Обновите сведения.");
+                    if(!expected.CanSelectSystems||v.IsTemporaryHideIsolateActive())
+                        throw new InvalidOperationException("Недоступно для текущего выделения или временной изоляции.");
+                    var names=expected.Ids.Select(id=>QuickSystemName(doc.GetElement(new ElementId(id))))
+                        .Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.CurrentCultureIgnoreCase).ToArray();
+                    if(!new HashSet<string>(names,StringComparer.CurrentCultureIgnoreCase).SetEquals(expected.Systems))
+                        throw new InvalidOperationException("Системы изменились. Обновите сведения.");
+                    var fresh=CollectQuickSystems(doc,v);
+                    if(names.Any(x=>!fresh.ContainsKey(x)))throw new InvalidOperationException("Система недоступна на виде.");
+                    var ids=names.SelectMany(x=>fresh[x]).Distinct().Take(5001).ToList();
+                    if(ids.Count==0||ids.Count>5000)throw new InvalidOperationException("Для безопасного выделения требуется от 1 до 5000 элементов.");
+                    ui.Selection.SetElementIds(ids);
+                }
+                catch(Exception ex){error=ex.Message;CrashLog.Write(ex,"мультилента: выделение систем");}
+                completed(error);
+            },out var reason)) completed(reason);
         }
 
         internal sealed class QuickCommandRow

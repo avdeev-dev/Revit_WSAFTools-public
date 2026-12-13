@@ -94,7 +94,20 @@ assert 'LoadHiddenButtons()' in strip and 'SaveHiddenButtons(saved,choices.Conta
 assert 'if(!searchEnabled)hidden.Add("quick-commands")' in read("src/Core/CommandStrip/QuickCommandPreferences.cs")
 assert 'profile.Scope!=doc.ProjectInformation?.UniqueId' in app
 assert 'if(!v.IsTemporaryViewPropertiesModeEnabled())' in app
-assert 'LinkVisibilityPresets.ExactMembers(profile,links.Keys)' in app
+assert 'LinkVisibilityPresets.ExactMembers(profile,links.Keys.Concat(extra.Keys))' in app
 assert 'UniqueId= x.UniqueId'.replace('= ', '=') in app
 assert 'LinkVisibilityPresetsTests.Run(Check);' in read("tools/network-tests/Program.cs")
 print("PASS: opt-in search, project-scoped groups and temporary link profiles")
+
+assert 'QuickViewsMenu,false' in strip and 'QuickSelectionMenu,false' in strip
+assert 'ui.RequestViewChange(target)' in app and 'doc.GetElement(row.UniqueId) as View' in app
+assert 'expected.Context.SourceViewUid!=active.UniqueId' in app
+assert 'ui.Selection.SetElementIds(ids)' in app and 'SequenceEqual(expected.Ids)' in app
+assert 'Take(5001)' in app and 'ids.Count>5000' in app
+assert 'QuickViewPreferencesTests.Run(Check);' in read("tools/network-tests/Program.cs")
+print("PASS: experimental view navigation and bounded read-only selection context")
+
+assert 'ReadExtraProfileStates(doc,v)' in app and 'v.SetCategoryHidden(new ElementId(long.Parse' in app
+assert 'v.SetFilterVisibility(filter.Id,state.Value)' in app
+assert 'extendedProfile.IsChecked==true' in strip
+print("PASS: optional categories and attached filter visibility in temporary profiles")
