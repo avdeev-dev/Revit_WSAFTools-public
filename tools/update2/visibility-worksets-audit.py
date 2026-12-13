@@ -18,7 +18,7 @@ if "public List<VisItem> Links = new List<VisItem>(), Worksets = new List<VisIte
     raise SystemExit("Visibility snapshot does not contain host worksets")
 if "new FilteredWorksetCollector(doc).OfKind(WorksetKind.UserWorkset)" not in app or "s.Worksets.Add(item)" not in app:
     raise SystemExit("Visibility snapshot does not collect every user workset in the host model")
-if "foreach(var ws in _snap.Worksets" not in pane or "VisApp.ToggleWorkset(app,id,!ws.On)" not in pane:
+if "var worksets=_snap.Worksets" not in pane or "VisApp.ToggleWorkset(app,id,!ws.On)" not in pane:
     raise SystemExit("Рабочие наборы view does not list and toggle host worksets")
 if 'SubButton("Рабочие наборы"' not in pane or 'SubButton("Связанные файлы"' not in pane:
     raise SystemExit("Visibility panel labels are not renamed")
@@ -58,16 +58,16 @@ print("PASS: link type, explicit workset settings, pending guard, wrapped names;
 
 # Multi-ribbon 2.0: experiment-only, click-to-load, transaction/API guards.
 assert 'experimentalMenus=ExperimentalMode.Enabled;' in strip
-assert 'if(experimentalMenus)' in strip and 'QuickVisibilityMenu(true),false' in strip
-assert 'QuickVisibilityMenu(false),false' in strip and 'if(hover)' in strip
+assert 'if(experimentalMenus)' in strip and 'QuickVisibilityMenu(true)' in strip
+assert 'AddMenu(row,"Группы связей ▾"' not in strip and 'if(hover)' in strip
 assert 'if(experimentalMenus!=ExperimentalMode.Enabled)' in strip
 assert 'RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM' in app and 'InsulationLiningBase' in app
 assert 'RequireQuickVisibility();' in app and 'Bridge.TryRun(app=>' in app
-assert 'v.IsolateElementsTemporary(ids)' in app and 'v.HideElementsTemporary(ids)' in app
-assert 'v.DisableTemporaryViewMode(TemporaryViewMode.TemporaryHideIsolate)' in app
-assert 'active!=expected.TemporaryActive' in app and 'if (active) throw' in app
+assert 'v.IsolateElementsTemporary(ids)' not in app and 'v.HideElementsTemporary(ids)' not in app
+assert 'SelectionFilterElement.Create(doc,name)' in app and 'RemoveOwnSystemFilters(doc,v)' in app
+assert 'RequireEditableSystemFilters(doc,v)' in app and 'SystemHints(doc,e)' in app
 assert 'Do(expected?.Context' in app and 'v.UnhideElements(ids)' in app
-assert 'CollectQuickSystems(doc,v)' in app and 'e.GroupId!=ElementId.InvalidElementId' in app
+assert 'CollectQuickSystems(doc,v)' in app and 'doc.GetElement(id).GroupId!=ElementId.InvalidElementId' in app
 print("PASS: experimental quick system and link visibility source guards")
 
 # Multi-ribbon command palette: only current mode and exact native dispatch.
@@ -93,7 +93,7 @@ assert "if($CompileOnly)" in build and build.index("if($CompileOnly)") < build.i
 print("PASS: ordinary pushes remain compile-only; package candidates require explicit dispatch or commit marker")
 
 assert 'new Dictionary<uint,RevitCommandId>()' in app
-assert 'LoadHiddenButtons()' in strip and 'SaveHiddenButtons(saved,choices.ContainsKey("quick-commands"))' in strip
+assert 'LoadHiddenButtons()' in strip and 'SaveHiddenButtons(saved,choices.ContainsKey("quick-commands"),choices.ContainsKey("quick-favorites"))' in strip
 assert 'if(!searchEnabled)hidden.Add("quick-commands")' in read("src/Core/CommandStrip/QuickCommandPreferences.cs")
 assert 'profile.Scope!=doc.ProjectInformation?.UniqueId' in app
 assert 'if(!v.IsTemporaryViewPropertiesModeEnabled())' in app

@@ -32,6 +32,13 @@ internal static class MultiBuildGeometryTests
         try{MultiBuildGeometry.Calculate(At(0,0),At(1000,0),At(1000,0),At(0,0),
             At(0,200),At(750,200),false,30,2000);}catch(InvalidOperationException){fail=true;}
         check(fail,"MultiBuild rejects reversal");
+        var ownSlope=MultiBuildGeometry.Calculate(At(0,0,1000),At(1000,0,1000),At(1100,100,1000),At(1100,1600,1000),
+            At(0,200,1000),At(750,200,1075),true,30,2000,true);
+        check(Near(ownSlope.Start.Z,ownSlope.Corner.Z),"MultiBuild connected corner retains individual elevation");
+        check(Near((ownSlope.End.Z-ownSlope.Start.Z)/(ownSlope.End.Y-ownSlope.Start.Y),0.1),"MultiBuild independent uphill slope through bend");
+        var downhill=MultiBuildGeometry.Calculate(At(0,0,1000),At(1000,0,1000),At(1100,0,1000),At(2200,0,1000),
+            At(0,-200,1200),At(750,-200,1125),true,30,2000,true);
+        check(Near((downhill.End.Z-downhill.Start.Z)/(downhill.End.X-downhill.Start.X),-0.1),"MultiBuild independent downhill slope straight extension");
         check(!MultiBuildGeometry.OnAxis(At(20,0,15),At(0,0),At(100,0),1),"MultiBuild rejects fitting-induced 3D deviation");
         check(MultiBuildGeometry.TryExtension(At(0,0),At(1000,0),At(0,0),At(1800,0),1,30,out bool atB,out var end)&&atB&&Near(end.X,1800),"MultiBuild native extension on same axis");
         check(MultiBuildGeometry.TryExtension(At(0,0),At(1000,0),At(1000,0),At(-800,0),1,30,out atB,out end)&&!atB&&Near(end.X,-800),"MultiBuild reverse endpoint order");

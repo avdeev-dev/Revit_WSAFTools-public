@@ -380,7 +380,7 @@ namespace VKiPT.Utilities
         internal sealed class QuickVisibilityData
         {
             internal VisSnapshot Context;
-            internal bool TemporaryActive;
+            internal bool TemporaryActive, SystemsFilterActive;
             internal string ProjectScope;
             internal Dictionary<string,bool> ExtraProfileStates;
             internal Dictionary<string,int> WorksetProfileStates;
@@ -393,25 +393,102 @@ namespace VKiPT.Utilities
                 throw new InvalidOperationException("Быстрая видимость доступна только в режиме «Тест» при наличии прав.");
         }
 
+        // The filter contains only host element IDs, not linked instances.
+        static readonly Guid QuickSystemsSchemaId=new Guid("D86C7829-39B2-4F6A-BF0C-B77A7925D038");
+        static Schema QuickSystemsSchema()
+        {
+            var schema=Schema.Lookup(QuickSystemsSchemaId);
+            if(schema!=null)return schema;
+            var b=new SchemaBuilder(QuickSystemsSchemaId);
+            b.SetSchemaName("WFAS_QuickSystemsFilter");b.SetReadAccessLevel(AccessLevel.Public);b.SetWriteAccessLevel(AccessLevel.Public);
+            b.AddSimpleField("OwnerView",typeof(string));return b.Finish();
+        }
+        static List<SelectionFilterElement> OwnSystemFilters(Document doc,View v)
+        {
+            var schema=Schema.Lookup(QuickSystemsSchemaId);
+            if(schema==null)return new List<SelectionFilterElement>();
+            return v.GetFilters().Select(doc.GetElement).OfType<SelectionFilterElement>()
+                .Where(x=>x.GetEntity(schema).IsValid()).ToList();
+        }
+        static bool FilterUsedElsewhere(Document doc,View view,ElementId id)
+        {
+            foreach(var other in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>())
+            {
+                if(other.Id==view.Id||!other.AreGraphicsOverridesAllowed())continue;
+                try{if(other.GetFilters().Contains(id))return true;}catch{return true;}
+            }
+            return false;
+        }
+        static void RemoveOwnSystemFilters(Document doc,View v)
+        {
+            foreach(var filter in OwnSystemFilters(doc,v))
+            {
+                bool shared=FilterUsedElsewhere(doc,v,filter.Id);
+                v.RemoveFilter(filter.Id);
+                if(!shared&&!v.IsTemporaryViewPropertiesModeEnabled())doc.Delete(filter.Id);
+            }
+        }
+        static void RequireEditableSystemFilters(Document doc,View v)
+        {
+            if(v.IsTemporaryHideIsolateActive())
+                throw new InvalidOperationException("На виде уже включена временная изоляция Revit. Сначала отключите её штатной кнопкой Revit.");
+            if(!v.AreGraphicsOverridesAllowed())throw new InvalidOperationException("На виде недоступны фильтры.");
+            var template=doc.GetElement(v.ViewTemplateId) as View;
+            var parameter=new ElementId(BuiltInParameter.VIS_GRAPHICS_FILTERS);
+            if(template!=null&&template.GetTemplateParameterIds().Contains(parameter)&&
+                !template.GetNonControlledTemplateParameterIds().Contains(parameter)&&!v.IsTemporaryViewPropertiesModeEnabled())
+                throw new InvalidOperationException("Фильтры контролирует шаблон вида. Включите «Временный вид» либо разрешите фильтры в настройках шаблона.");
+        }
+        static readonly BuiltInCategory[] QuickSystemCategories={
+            BuiltInCategory.OST_PipeCurves,BuiltInCategory.OST_PipeFitting,
+            BuiltInCategory.OST_PipeAccessory,BuiltInCategory.OST_PipeInsulations,
+            BuiltInCategory.OST_PlumbingFixtures,BuiltInCategory.OST_MechanicalEquipment,
+            BuiltInCategory.OST_FlexPipeCurves
+        };
+        static IEnumerable<string> SystemTokens(string value)=>(value??"").Split(new[]{',',';', '/', '\n','\r'},StringSplitOptions.RemoveEmptyEntries)
+            .Select(x=>x.Trim()).Where(x=>x.Length>0);
+        static HashSet<string> SystemHints(Document doc,Element e)
+        {
+            var result=new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
+            var source=e is InsulationLiningBase insulation?doc.GetElement(insulation.HostElementId):e;
+            if(source==null)return result;
+            void Add(Element x)
+            {
+                if(x!=null)result.UnionWith(SystemTokens(x.get_Parameter(BuiltInParameter.RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM)?.AsString()));
+            }
+            Add(source);
+            var manager=source is MEPCurve curve?curve.ConnectorManager:(source as FamilyInstance)?.MEPModel?.ConnectorManager;
+            if(manager!=null)
+                foreach(Connector connector in manager.Connectors)
+                {
+                    if(connector.Domain!=Domain.DomainPiping||connector.ConnectorType==ConnectorType.Logical)continue;
+                    var system=connector.MEPSystem;
+                    if(system==null)continue;
+                    Add(system);Add(doc.GetElement(system.GetTypeId()));
+                    result.UnionWith(SystemTokens(doc.GetElement(system.GetTypeId())?.get_Parameter(BuiltInParameter.RBS_SYSTEM_ABBREVIATION_PARAM)?.AsString()));
+                }
+            return result;
+        }
+        static List<Element> QuickSystemElements(Document doc,View v,bool includeOwnHidden)
+        {
+            var filter=new ElementMulticategoryFilter(QuickSystemCategories.ToList());
+            var elements=new FilteredElementCollector(doc,v.Id).WhereElementIsNotElementType().WherePasses(filter).ToElements().ToList();
+            if(includeOwnHidden)
+                foreach(var id in OwnSystemFilters(doc,v).SelectMany(x=>x.GetElementIds()).Distinct())
+                    if(doc.GetElement(id) is Element e&&e.Category!=null&&QuickSystemCategories.Any(c=>(long)c==e.Category.Id.Value))
+                        elements.Add(e);
+            return elements.GroupBy(x=>x.Id).Select(x=>x.First()).Where(e=>e.Category?.Id.Value!=(long)BuiltInCategory.OST_MechanicalEquipment||
+                ((e as FamilyInstance)?.MEPModel?.ConnectorManager?.Connectors.Cast<Connector>().Any(c=>c.Domain==Domain.DomainPiping)??false)).ToList();
+        }
         static Dictionary<string,List<ElementId>> CollectQuickSystems(Document doc, View v)
         {
-            var result = new Dictionary<string,List<ElementId>>(StringComparer.CurrentCultureIgnoreCase);
-            var categories = new List<BuiltInCategory> {
-                BuiltInCategory.OST_PipeCurves, BuiltInCategory.OST_PipeFitting,
-                BuiltInCategory.OST_PipeAccessory, BuiltInCategory.OST_PipeInsulations
-            };
-            // A view-scoped collector in the host document: linked models are never edited.
-            var elements = new FilteredElementCollector(doc,v.Id)
-                .WhereElementIsNotElementType().WherePasses(new ElementMulticategoryFilter(categories));
-            foreach (var e in elements)
-            {
-                // Insulation follows the abbreviation of its host, not its own family/type name.
-                var source = e is InsulationLiningBase insulation ? doc.GetElement(insulation.HostElementId) : e;
-                var name = source?.get_Parameter(BuiltInParameter.RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM)?.AsString()?.Trim();
-                if (string.IsNullOrWhiteSpace(name)) continue;
-                if (!result.TryGetValue(name,out var ids)) result[name]=ids=new List<ElementId>();
-                ids.Add(e.Id);
-            }
+            var result=new Dictionary<string,List<ElementId>>(StringComparer.CurrentCultureIgnoreCase);
+            foreach(var e in QuickSystemElements(doc,v,true))
+                foreach(var name in SystemHints(doc,e))
+                {
+                    if(!result.TryGetValue(name,out var ids))result[name]=ids=new List<ElementId>();
+                    ids.Add(e.Id);
+                }
             return result;
         }
 
@@ -434,13 +511,11 @@ namespace VKiPT.Utilities
                     }};
                     if (systems)
                     {
-                        if (!v.CanUseTemporaryVisibilityModes())
-                            throw new InvalidOperationException("Временное скрытие/изоляция на этом виде недоступно.");
                         data.TemporaryActive=v.IsTemporaryHideIsolateActive();
-                        // A pre-existing Revit temporary mode is not silently overwritten or combined.
-                        if (!data.TemporaryActive)
-                            data.Rows=CollectQuickSystems(doc,v).Select(x=>new QuickVisibilityRow {
-                                Name=x.Key, Count=x.Value.Count
+                        data.SystemsFilterActive=OwnSystemFilters(doc,v).Count>0;
+                        if(!data.TemporaryActive)
+                            data.Rows=CollectQuickSystems(doc,v).Select(x=>new QuickVisibilityRow{
+                                Name=x.Key,Count=x.Value.Count
                             }).OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
                     }
                     else
@@ -467,35 +542,35 @@ namespace VKiPT.Utilities
             if (_disposed) { completed("Служба видимости закрыта."); return; }
             Do(expected?.Context, app=>{
                 RequireQuickVisibility();
-                return InView(app,"WFAS: временная видимость систем",(doc,v)=>{
-                    if (!v.CanUseTemporaryVisibilityModes())
-                        throw new InvalidOperationException("Временное скрытие/изоляция недоступно.");
-                    var active=v.IsTemporaryHideIsolateActive();
-                    if (active!=expected.TemporaryActive)
-                        throw new InvalidOperationException("Режим временной видимости изменился. Обновите список.");
-                    if (reset)
-                    {
-                        if (!active) throw new InvalidOperationException("Временное скрытие/изоляция уже отключено.");
-                        v.DisableTemporaryViewMode(TemporaryViewMode.TemporaryHideIsolate);
-                        return;
-                    }
-                    if (active) throw new InvalidOperationException("Сначала явно сбросьте существующее временное скрытие/изоляцию.");
+                return InView(app,"WFAS: фильтр видимости систем",(doc,v)=>{
+                    RequireEditableSystemFilters(doc,v);
+                    if((OwnSystemFilters(doc,v).Count>0)!=expected.SystemsFilterActive)
+                        throw new InvalidOperationException("Состояние фильтра изменилось. Обновите список.");
+                    RemoveOwnSystemFilters(doc,v);
+                    if(reset)return;
                     var names=new HashSet<string>(selected??Array.Empty<string>(),StringComparer.CurrentCultureIgnoreCase);
-                    if (names.Count==0) throw new InvalidOperationException("Выберите хотя бы одну систему.");
-                    var fresh=CollectQuickSystems(doc,v);
-                    if (names.Any(x=>!fresh.ContainsKey(x)))
+                    if(names.Count==0)throw new InvalidOperationException("Выберите хотя бы одну систему.");
+                    doc.Regenerate();
+                    var elements=QuickSystemElements(doc,v,false);
+                    var membership=elements.Select(e=>new{Element=e,Names=SystemHints(doc,e)}).ToList();
+                    if(names.Any(name=>!membership.Any(x=>x.Names.Contains(name))))
                         throw new InvalidOperationException("Состав систем изменился. Обновите список.");
-                    var ids=names.SelectMany(x=>fresh[x]).Distinct().ToList();
-                    if (ids.Count==0) throw new InvalidOperationException("Нет элементов выбранных систем.");
-                    // Do not expand groups implicitly or apply incomplete group visibility.
-                    foreach (var id in ids)
-                    {
-                        var e=doc.GetElement(id);
-                        if (e==null || e.GroupId!=ElementId.InvalidElementId || (!isolate && !e.CanBeHidden(v)))
-                            throw new InvalidOperationException("Выбранные системы содержат элемент группы или недоступный элемент. Операция отменена.");
-                    }
-                    if (isolate) v.IsolateElementsTemporary(ids);
-                    else v.HideElementsTemporary(ids);
+                    var ids=membership.Where(x=>isolate?!x.Names.Overlaps(names):x.Names.Overlaps(names))
+                        .Select(x=>x.Element.Id).Distinct().ToList();
+                    if(ids.Any(id=>doc.GetElement(id).GroupId!=ElementId.InvalidElementId))
+                        throw new InvalidOperationException("В выборке есть элементы группы. Фильтр не применён, чтобы не скрыть группу целиком.");
+                    if(ids.Count==0)return;
+                    string caption=string.Join(", ",names.OrderBy(x=>x,StringComparer.CurrentCultureIgnoreCase));
+                    foreach(char c in new[]{'\\',':','{','}','[',']','|',';','<','>','?','~'})caption=caption.Replace(c,'_');
+                    if(caption.Length>100)caption=caption.Substring(0,100);
+                    string prefix=(isolate?"3_ВК_Только система ":"3_ВК_Скрыть система ")+caption;
+                    var existing=new HashSet<string>(new FilteredElementCollector(doc).OfClass(typeof(FilterElement)).Cast<FilterElement>().Select(x=>x.Name),StringComparer.OrdinalIgnoreCase);
+                    string name=prefix;int suffix=2;
+                    while(existing.Contains(name))name=prefix+" ("+suffix++ +")";
+                    var filter=SelectionFilterElement.Create(doc,name);
+                    var entity=new Entity(QuickSystemsSchema());entity.Set<string>("OwnerView",v.UniqueId);filter.SetEntity(entity);
+                    filter.SetElementIds(ids);v.AddFilter(filter.Id);v.SetFilterVisibility(filter.Id,false);
+                    if(v.GetFilterVisibility(filter.Id))throw new InvalidOperationException("Revit не применил фильтр систем.");
                 });
             },completed);
         }
@@ -868,7 +943,8 @@ namespace VKiPT.Utilities
                         throw new InvalidOperationException("Системы изменились. Обновите сведения.");
                     var fresh=CollectQuickSystems(doc,v);
                     if(names.Any(x=>!fresh.ContainsKey(x)))throw new InvalidOperationException("Система недоступна на виде.");
-                    var ids=names.SelectMany(x=>fresh[x]).Distinct().Take(5001).ToList();
+                    var hiddenIds=new HashSet<ElementId>(OwnSystemFilters(doc,v).Where(x=>!v.GetFilterVisibility(x.Id)).SelectMany(x=>x.GetElementIds()));
+                    var ids=names.SelectMany(x=>fresh[x]).Distinct().Where(id=>!hiddenIds.Contains(id)).Take(5001).ToList();
                     if(ids.Count==0||ids.Count>5000)throw new InvalidOperationException("Для безопасного выделения требуется от 1 до 5000 элементов.");
                     ui.Selection.SetElementIds(ids);
                 }

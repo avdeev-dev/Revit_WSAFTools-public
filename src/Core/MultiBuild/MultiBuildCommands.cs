@@ -43,8 +43,8 @@ namespace VKiPT.Utilities
                     var td = new TaskDialog(title)
                     {
                         MainInstruction = $"Мультипостроение включено: труб в пучке — {MultiBuild.BundleCount}",
-                        MainContent = "Начертите продолжение любой трубы пучка — остальные построятся сами: параллельно, с теми же расстояниями между осями, " +
-                                      (o.KeepDz ? "с сохранением разницы отметок." : "на отметке нового участка.") +
+                        MainContent = "Начертите продолжение любой трубы пучка — остальные построятся сами: параллельно, с теми же расстояниями между осями и индивидуальными уклонами, " +
+                                      "с сохранением отметки в точке соединения; без подключения — согласно настройкам." +
                                       "\nЕсли достроить весь пучок невозможно, ведомые участки отменяются и режим останавливается. Следующий успешный участок продолжает полный пучок. Чтобы выключить — нажмите кнопку ещё раз.",
                         VerificationText = "Больше не показывать",
                         CommonButtons = TaskDialogCommonButtons.Ok
@@ -72,12 +72,12 @@ namespace VKiPT.Utilities
             var o = MultiBuildOptions.Load();
             var d=new FluentDialog(data.Application.MainWindowHandle,"Мультипостроение — настройки",650,480,440,340);
             var body=new System.Windows.Controls.StackPanel();
-            body.Children.Add(d.Text("Отметка достраиваемых труб",12,d.Muted));
-            var cmb=FluentTable.Combo(d,new[]{"как у нового участка (все на одной отметке)","сохранять разницу отметок в пучке"});cmb.SelectedIndex=o.KeepDz?1:0;body.Children.Add(cmb);
+            body.Children.Add(d.Text("Отметка неподключённых труб",12,d.Muted));
+            var cmb=FluentTable.Combo(d,new[]{"начало на отметке ведущей","сохранять разницу отметок в начале"});cmb.SelectedIndex=o.KeepDz?1:0;body.Children.Add(cmb);
             var cbCon=d.Check("",o.Connect);cbCon.Content=d.Text("Подключать новые трубы к прежним (отвод; при смене отметки — вертикальный участок)");body.Children.Add(cbCon);
             var num=new FluentNumberField(d,body,"Искать начало нового участка у конца трубы пучка не дальше, мм",o.SearchMm,50,5000);
             var cbHint=d.Check("Показывать подсказку при включении",!o.HideHint);body.Children.Add(cbHint);
-            body.Children.Add(d.Text("Включите «Мультипостроение», выберите пучок параллельных труб и чертите продолжение любой из них. Достраиваются горизонтальные участки; после каждого участка пучок переносится на новые трубы. Прямое удлинение свободного конца выбранной трубы также продолжает пучок. Журнал: %AppData%\\VKiPT_Utilities\\multibuild_log.txt.",12,d.Muted));
+            body.Children.Add(d.Text("Включите «Мультипостроение», выберите пучок параллельных труб и чертите продолжение любой из них. Достраиваются участки с исходным уклоном каждой ведомой трубы; повороты создаются после завершения нативной операции Revit.  после каждого участка пучок переносится на новые трубы. Прямое удлинение свободного конца выбранной трубы также продолжает пучок. Журнал: %AppData%\\VKiPT_Utilities\\multibuild_log.txt.",12,d.Muted));
             d.SetBody(d.Scroll(body));d.SetActions("Сохранить",()=>{
                 if(!num.Validate(d,out var distance))return false;
                 o.KeepDz=cmb.SelectedIndex==1;o.Connect=cbCon.IsChecked==true;o.SearchMm=distance;o.HideHint=cbHint.IsChecked!=true;return true;

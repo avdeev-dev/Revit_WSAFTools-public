@@ -26,7 +26,7 @@ namespace VKiPT.Utilities
         static Point Left(Point a)=>new Point(-a.Y,a.X);
         static Point Unit(Point a)=>a.Flat*(1/a.PlanLength);
         internal static Plan Calculate(Point leadFar,Point leadEnd,Point newStart,Point newEnd,
-            Point followerFar,Point followerEnd,bool keepDz,double minLength,double maxExtension)
+            Point followerFar,Point followerEnd,bool keepDz,double minLength,double maxExtension,bool preserveIndividualSlope=false,bool connected=true)
         {
             var old=leadEnd-leadFar;var next=newEnd-newStart;var follower=followerEnd-followerFar;
             if(old.PlanLength<=minLength||next.PlanLength<=minLength||follower.PlanLength<=minLength)
@@ -61,10 +61,17 @@ namespace VKiPT.Utilities
             var exact=shifted+d1*t;
             if((exact-xy).PlanLength>minLength/10)
                 throw new InvalidOperationException("Не совпадают оси в точке поворота.");
+            double endZ=newEnd.Z+dz;
+            if(preserveIndividualSlope)
+            {
+                double slope=follower.Z/follower.PlanLength;
+                if(connected)startZ=cornerZ;
+                endZ=startZ+(next.PlanLength-t)*slope;
+            }
             var endXY=newEnd.Flat+Left(d1)*offset;
             return new Plan{Corner=new Point(xy.X,xy.Y,cornerZ),
                 Start=new Point(exact.X,exact.Y,startZ),
-                End=new Point(endXY.X,endXY.Y,newEnd.Z+dz),Offset=offset,Turn=turn};
+                End=new Point(endXY.X,endXY.Y,endZ),Offset=offset,Turn=turn};
         }
         // Native straight continuation can lengthen the existing pipe (or replace its ID).
         // Accept only a one-sided, collinear extension with the opposite end unchanged.

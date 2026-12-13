@@ -366,15 +366,19 @@ namespace VKiPT.Utilities.GwsLength
                 }
                 XYZ point=HostPoint(element,null);
                 if(point==null){Unknown("не определена точка шахты");continue;}
-                var shaftLevel=hostDoc.GetElement(element.LevelId) as Level;
-                if(shaftLevel!=null&&Math.Abs(shaftLevel.ProjectElevation-scope.Elevation)>scope.FloorTolerance)
-                {Unknown("шахта относится к другому уровню");continue;}
-                if(shaftLevel==null)
+                // The family base level does not describe the occupied stories.
+                var bb=element.get_BoundingBox(null);
+                if(bb==null){Unknown("не определён пространственный габарит шахты");continue;}
+                var shaftBounds=Box.FromBoundingBox(bb,Transform.Identity);
+                double probeZ=scope.Elevation+Mm(settings.RoomProbeMm);
+                if(probeZ<shaftBounds.MinZ-GeometryTolerance||probeZ>shaftBounds.MaxZ+GeometryTolerance)
                 {
-                    var bb=element.get_BoundingBox(null);
-                    if(bb==null||!scope.Intersects(Box.FromBoundingBox(bb,Transform.Identity)))
-                    {Unknown("шахта вне текущего этажа");continue;}
+                    Unknown("габарит шахты не пересекает контрольную отметку этажа "+ToMm(probeZ).ToString("0")+" мм; диапазон "+
+                        ToMm(shaftBounds.MinZ).ToString("0")+"…"+ToMm(shaftBounds.MaxZ).ToString("0")+" мм");continue;
                 }
+                point=new XYZ(point.X,point.Y,probeZ);
+                if(!shaftBounds.ContainsXY(point.X,point.Y))
+                    point=new XYZ((shaftBounds.MinX+shaftBounds.MaxX)/2,(shaftBounds.MinY+shaftBounds.MaxY)/2,probeZ);
                 var room=roomIndex.FindElement(element,null,point,Mm(settings.RoomProbeMm),out XYZ roomPoint,out string reason);
                 if(room==null){Unknown(reason);continue;}
                 double? floorZ=FloorAt(floors,scope,point,roomPoint);

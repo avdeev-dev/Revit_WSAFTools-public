@@ -26,11 +26,17 @@ namespace VKiPT.Utilities
         }
         internal static string Read(string name){try{return File.ReadAllText(Path.Combine(Folder,name)).Trim();}catch{return "";}}
         internal static void Save(string name,string value){try{Directory.CreateDirectory(Folder);File.WriteAllText(Path.Combine(Folder,name),value);}catch(Exception ex){Log("Settings: "+ex.GetType().Name);}}
-        internal static HashSet<string> LoadHiddenButtons() => QuickCommandPreferences.HiddenButtons(Read("command-strip-hidden.txt"),Read("command-strip-search-enabled.txt")=="1");
-        internal static void SaveHiddenButtons(HashSet<string> hidden,bool searchEdited)
+        internal static HashSet<string> LoadHiddenButtons()
+        {
+            var hidden=QuickCommandPreferences.HiddenButtons(Read("command-strip-hidden.txt"),Read("command-strip-search-enabled.txt")=="1");
+            if(Read("command-strip-favorites-enabled.txt")!="1")hidden.Add("quick-favorites");
+            hidden.Add("quick-links");return hidden;
+        }
+        internal static void SaveHiddenButtons(HashSet<string> hidden,bool searchEdited,bool favoritesEdited=false)
         {
             Save("command-strip-hidden.txt",string.Join("|",hidden.OrderBy(x=>x)));
             if(searchEdited)Save("command-strip-search-enabled.txt",hidden.Contains("quick-commands")?"0":"1");
+            if(favoritesEdited)Save("command-strip-favorites-enabled.txt",hidden.Contains("quick-favorites")?"0":"1");
         }
         internal static StripDensity LoadDensity()
         {

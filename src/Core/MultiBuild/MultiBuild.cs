@@ -351,8 +351,8 @@ namespace VKiPT.Utilities
                 "\n\nЖурнал: "+LogPath);
         }
 
-        // Only the exceptional missing-ID path reaches this method. Normal
-        // construction remains in DMU, with the original native undo step.
+        // Deferred bends and exceptional missing-ID recovery run outside DMU.
+        // Direct extension remains in the original native undo step.
         static void ReplayDeferred(Document doc)
         {
             if(_deferredAmbiguous)
@@ -382,7 +382,7 @@ namespace VKiPT.Utilities
             bool committed=false;
             try
             {
-                using(var tx=new Transaction(doc,"Мультипостроение — восстановление"))
+                using(var tx=new Transaction(doc,"Мультипостроение — достройка пучка"))
                 {
                     Require(tx.Start()==TransactionStatus.Started,"Не удалось открыть транзакцию восстановления.");
                     // No distance-only association on a delayed callback.
@@ -493,6 +493,13 @@ namespace VKiPT.Utilities
             var member=_members.FirstOrDefault(m=>m.Id==n.Id&&m.Unique==n.UniqueId);
             if(!added&&member==null)return;
             if(added&&member!=null)return; // our own added pipes / repeated notification
+            if(!Replaying&&_deferredId!=null)
+            {
+                if(n.Id==_deferredId)return;
+                if(added&&LeadByConnection(n,new HashSet<ElementId>{_deferredId},out var ignoredLead,out var ignoredNew)!=null)
+                { _deferredAmbiguous=true;L("DEFER multiple chained candidates; safe stop"); }
+                return;
+            }
             RestorePreviousIfRolledBack(doc);
             member=_members.FirstOrDefault(m=>m.Id==n.Id&&m.Unique==n.UniqueId);
             if(!added&&member==null)return;
@@ -574,6 +581,7 @@ namespace VKiPT.Utilities
             var plans=new List<Follower>();
             List<BundleMember> nextMembers=null;
             _building=true;
+            string stage="расчёт геометрии";
             try
             {
                 // Plan every follower before touching the document.
@@ -587,7 +595,7 @@ namespace VKiPT.Utilities
                     if(o.Connect)Require(!f.Pinned&&f.GroupId==ElementId.InvalidElementId&&!cf.IsConnected,
                         $"ID {f.Id.Value}: конец занят либо труба закреплена/в группе.");
                     var g=MultiBuildGeometry.Calculate(Point(lf),Point(le),Point(ns),Point(neEnd),Point(fo),Point(fe),
-                        o.KeepDz,min,U.Mm(Math.Max(50,Math.Min(5000,double.IsNaN(o.SearchMm)?600:o.SearchMm)))+U.Mm(1500));
+                        o.KeepDz,min,U.Mm(Math.Max(50,Math.Min(5000,double.IsNaN(o.SearchMm)?600:o.SearchMm)))+U.Mm(1500),true,o.Connect);
                     var plan=new Follower{Pipe=f,Far=fo,OldEnd=fe,Corner=Xyz(g.Corner),Start=Xyz(g.Start),End=Xyz(g.End),EndFirst=first,
                         System=f.get_Parameter(BuiltInParameter.RBS_PIPING_SYSTEM_TYPE_PARAM)?.AsElementId()??ElementId.InvalidElementId,
                         Level=f.ReferenceLevel?.Id??n.ReferenceLevel?.Id??ElementId.InvalidElementId,
@@ -609,7 +617,16 @@ namespace VKiPT.Utilities
                     L($"План ID {f.Id.Value}: смещение {U.ToMm(g.Offset):0}; угол {P(plan.Corner)}; новая {P(plan.Start)} → {P(plan.End)}");
                 }
 
-                // Revit permits SubTransaction inside IUpdater. A failed fitting rolls back all followers.
+                // Create new cross-element dependencies outside dynamic update.
+                if(!Replaying&&o.Connect&&plans.Any(p=>!p.DirectExtend))
+                {
+                    if(lead==null)throw new InvalidOperationException("Для поворота нужна подтверждённая физическая связь с ведущей трубой.");
+                    _needsCheck=true;
+                    Defer(n,a,b);
+                    L("DEFER fitting: "+n.Id.Value+"; build after native transaction");
+                    return;
+                }
+                // A failed fitting rolls back all followers.
                 using(var tx=new SubTransaction(doc))
                 {
                     Require(tx.Start()==TransactionStatus.Started,"Не открылась под-транзакция.");
@@ -617,6 +634,7 @@ namespace VKiPT.Utilities
                     {
                         foreach(var f in plans)
                         {
+                            stage="ID "+f.Pipe.Id.Value+": изменение исходной оси / прямое продолжение";
                             if(f.DirectExtend)
                             {
                                 (f.Pipe.Location as LocationCurve).Curve=f.EndFirst?Line.CreateBound(f.End,f.Far):Line.CreateBound(f.Far,f.End);
@@ -625,9 +643,12 @@ namespace VKiPT.Utilities
                                 L("EXTEND follower in place ID "+f.Pipe.Id.Value);
                                 continue;
                             }
+                            stage="ID "+f.Pipe.Id.Value+": создание новой трубы";
                             f.NewPipe=Pipe.Create(doc,f.System,f.Type,f.Level,f.Start,f.End);
+                            stage="ID "+f.Pipe.Id.Value+": перенос диаметра и рабочего набора";
                             CopyPipeProperties(doc,f.Pipe,f.NewPipe,f.Diameter);
                             if(!o.Connect)continue;
+                            stage="ID "+f.Pipe.Id.Value+": подрезка или удлинение до поворота";
                             (f.Pipe.Location as LocationCurve).Curve=f.EndFirst?Line.CreateBound(f.Corner,f.Far):Line.CreateBound(f.Far,f.Corner);
                             doc.Regenerate();
                             var cf=Nearest(f.Pipe,f.Corner);var cn=Nearest(f.NewPipe,f.Start);
@@ -644,7 +665,7 @@ namespace VKiPT.Utilities
                                     Require(Connected(Nearest(f.Pipe,f.Corner),Nearest(f.NewPipe,f.Start)),
                                         "Не удалось соединить прямое продолжение.");
                                 }
-                                else AddElbow(doc,f,cf,cn);
+                                else {stage="ID "+f.Pipe.Id.Value+": создание отвода";AddElbow(doc,f,cf,cn);}
                             }
                             else
                             {
@@ -658,6 +679,7 @@ namespace VKiPT.Utilities
                         doc.Regenerate();
                         foreach(var f in plans)
                         {
+                            stage="ID "+f.Pipe.Id.Value+": проверка геометрии и соединений";
                             var line=LineOf(f.NewPipe);
                             Require(line!=null&&OnAxis(line.GetEndPoint(0),f.Start,f.End,tol)&&OnAxis(line.GetEndPoint(1),f.Start,f.End,tol),
                                 $"ID {f.Pipe.Id.Value}: фитинг исказил ось новой трубы.");
@@ -703,8 +725,8 @@ namespace VKiPT.Utilities
             catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
             catch(Exception ex)
             {
-                L("ROLLBACK: "+ex.Message);
-                Fail(ex.Message);
+                L("ROLLBACK: "+stage+" | "+ex.ToString());
+                Fail(stage+": "+ex.Message);
                 CrashLog.Write(ex,"мультипостроение: весь пучок");
             }
             finally{_building=false;if(_log.Count>0)FlushLog();}

@@ -322,8 +322,7 @@ namespace VKiPT.Utilities
             }
             if(experimentalMenus)
             {
-                if(!hiddenButtons.Contains("quick-systems"))AddMenu(row,"Системы ▾",Accent,Surface,()=>QuickVisibilityMenu(true),false);
-                if(!hiddenButtons.Contains("quick-links"))AddMenu(row,"Группы связей ▾",Accent,Surface,()=>QuickVisibilityMenu(false),false);
+                if(!hiddenButtons.Contains("quick-systems"))AddMenu(row,"Системы ▾",Accent,Surface,()=>QuickVisibilityMenu(true));
                 if(new[]{"quick-favorites","quick-views","quick-context","quick-commands"}.Any(x=>!hiddenButtons.Contains(x)))
                     AddMenu(row,"Инструменты ▾",Accent,Surface,QuickToolsMenu,false);
             }
@@ -423,7 +422,7 @@ namespace VKiPT.Utilities
             if(showVisibility)
             {
                 foreach(var key in groups.Keys)choices[key]=VisibilityGroupLabel(key);
-                if(ExperimentalMode.Enabled){choices["quick-systems"]="Системы (тест)";choices["quick-links"]="Группы связей (тест)";choices["quick-commands"]="Поиск команд (тест)";choices["quick-favorites"]="Избранные команды (тест)";choices["quick-views"]="Избранные виды (тест)";choices["quick-context"]="Контекст выделения (тест)";}
+                if(ExperimentalMode.Enabled){choices["quick-systems"]="Системы (тест)";choices["quick-commands"]="Поиск команд (тест)";choices["quick-favorites"]="Избранные команды (тест)";choices["quick-views"]="Избранные виды (тест)";choices["quick-context"]="Контекст выделения (тест)";}
                 choices["temporary-view"]="Временный вид";
                 choices["vis-settings"]="Настройки видимости";
             }
@@ -440,7 +439,7 @@ namespace VKiPT.Utilities
             apply.Click+=(s,e)=>{
                 var saved=StripLocal.LoadHiddenButtons();
                 foreach(var key in choices.Keys){if(draft.Contains(key))saved.Add(key);else saved.Remove(key);}
-                StripLocal.SaveHiddenButtons(saved,choices.ContainsKey("quick-commands"));
+                StripLocal.SaveHiddenButtons(saved,choices.ContainsKey("quick-commands"),choices.ContainsKey("quick-favorites"));
                 CloseMenu();CommandStripSession.ReloadSettings();
             };
             stack.Children.Add(apply);
@@ -464,6 +463,12 @@ namespace VKiPT.Utilities
             double height=fullLists?Math.Min(850,screen.Height*96.0/dpi-180):320;
             visView=visService.CreateStripView(groups[key],fullLists,Math.Max(280,width),Math.Max(200,height),PopupSurface,Ink,Muted,Accent,BlueBg,BorderBrushSoft);
             stack.Children.Add(visView);
+            if(key=="Связи"&&ExperimentalMode.Enabled)
+            {
+                var advanced=Button("Группы и профили…",Muted,Surface);
+                advanced.Click+=(s,e)=>{ReleaseVisibility();stack.Children.Clear();stack.Children.Add(QuickVisibilityMenu(false));};
+                stack.Children.Add(advanced);
+            }
             return stack;
         }
 
@@ -473,7 +478,7 @@ namespace VKiPT.Utilities
         {
             var stack=MenuHeader(systems?"Системы · Тест":"Группы связей · Тест");
             var hint=Label(systems
-                ?"Трубы, фитинги, арматура и изоляция основной модели на активном виде. Скрытие/изоляция временные. Изоляция скрывает и остальные категории."
+                ?"Трубы, фитинги, арматура и изоляция основной модели на активном виде. Фильтр вида скрывает только элементы систем основной модели. Связи сохраняются. Сброс удаляет фильтр WFAS."
                 :"Выберите несколько связанных файлов. Изменяется обычная настройка видимости типов на активном виде; для временной работы включите «Временный вид» заранее. Модели связей не редактируются.",Muted);
             stack.Children.Add(hint);
             var search=new TextBox{Margin=new Thickness(3),MinHeight=26,ToolTip="Поиск по названию"};
@@ -491,13 +496,12 @@ namespace VKiPT.Utilities
             var list=new StackPanel();
             stack.Children.Add(FluentScroll.Create(list,PopupSurface,BorderBrushSoft,Accent,280));
             var actions=new WrapPanel();stack.Children.Add(actions);
-            var hide=Button(systems?"Скрыть временно":"Скрыть выбранные",Ink,Surface);
+            var hide=Button(systems?"Скрыть выбранные":"Скрыть выбранные",Ink,Surface);
             var show=Button(systems?"Изолировать":"Показать выбранные",Accent,BlueBg);
-            var reset=Button("Сбросить изоляцию Revit",Ink,Surface);
-            reset.ToolTip="Сбрасывает всё временное скрытие/изоляцию на данном виде, включая выполненное вручную.";
+            var reset=Button("Сбросить фильтр систем",Ink,Surface);
+            reset.ToolTip="Удаляет только фильтр систем WFAS с текущего вида. Остальные фильтры и связи не меняются.";
             actions.Children.Add(hide);actions.Children.Add(show);
-            var confirmReset=new CheckBox{Content=Label("Сбросить и ручное временное скрытие",Ink),Foreground=Ink,Margin=new Thickness(4),Visibility=Visibility.Collapsed};
-            if(systems){stack.Children.Add(confirmReset);actions.Children.Add(reset);}
+            if(systems)actions.Children.Add(reset);
             var favorites=new HashSet<string>(StripLocal.Read("command-strip-systems-favorites.txt")
                 .Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries),StringComparer.CurrentCultureIgnoreCase);
             var selected=new HashSet<VisApp.QuickVisibilityRow>();
@@ -549,9 +553,7 @@ namespace VKiPT.Utilities
                 all.IsEnabled=editable;clear.IsEnabled=editable;refresh.IsEnabled=!busy;
                 hide.IsEnabled=editable&&selected.Count>0;show.IsEnabled=editable&&selected.Count>0;
                 selectionStatus.Text="Выбрано: "+selected.Count+(selected.Count>0?" · вне поиска: "+selected.Count(x=>!Filtered().Contains(x)):"");
-                confirmReset.Visibility=systems&&data!=null&&data.TemporaryActive?Visibility.Visible:Visibility.Collapsed;
-                confirmReset.IsEnabled=available;
-                reset.IsEnabled=available&&systems&&data.TemporaryActive&&confirmReset.IsChecked==true;
+                reset.IsEnabled=available&&systems&&!data.TemporaryActive&&data.SystemsFilterActive;
                 bool scoped=editable&&!systems&&!string.IsNullOrEmpty(data.ProjectScope);
                 presetPanel.IsEnabled=scoped;
                 saveGroup.IsEnabled=scoped&&selected.Count>0;
@@ -614,25 +616,25 @@ namespace VKiPT.Utilities
                                 Render();
                             },"мультилента: избранные системы");
                         }
-                        var check=new CheckBox{Content=Label((systems?"":row.On?"✓  ":"○  ")+row.Name+(systems?" · "+row.Count:""),Ink),Foreground=Ink,
-                            IsChecked=selected.Contains(row),ToolTip=systems?row.Name:row.Name+" · ID "+row.Id,Margin=new Thickness(3),VerticalAlignment=VerticalAlignment.Center};
-                        check.Checked+=(s,e)=>{selected.Add(row);UpdateButtons();};
-                        check.Unchecked+=(s,e)=>{selected.Remove(row);UpdateButtons();};
+                        var check=Button((systems?"":row.On?"✓  ":"○  ")+row.Name+(systems?" · "+row.Count:""),Ink,selected.Contains(row)?BlueBg:Surface);
+                        check.HorizontalContentAlignment=HorizontalAlignment.Left;
+                        check.ToolTip=systems?row.Name:row.Name+" · ID "+row.Id;
+                        check.Click+=(s,e)=>{if(!Alive()||busy)return;if(!selected.Add(row))selected.Remove(row);check.Background=selected.Contains(row)?BlueBg:Surface;UpdateButtons();};
                         item.Children.Add(check);list.Children.Add(item);
                     }
-                    if(rows.Length==0)list.Children.Add(Label(systems&&data.TemporaryActive?"Сначала сбросьте временное скрытие/изоляцию.":"Нет подходящих элементов.",Muted));
+                    if(rows.Length==0)list.Children.Add(Label(systems&&data.TemporaryActive?"Сначала отключите штатное временное скрытие/изоляцию Revit.":"Нет подходящих элементов.",Muted));
                 }
                 RenderPresets();UpdateButtons();
             }
             void Load(string notice=null)
             {
                 if(!Alive()||busy)return;
-                busy=true;data=null;chosenPreset=null;selected.Clear();confirmReset.IsChecked=false;extendedProfile.IsChecked=false;includeWorksets.IsChecked=false;Render();status.Text="Чтение активного вида…";
+                busy=true;data=null;chosenPreset=null;selected.Clear();extendedProfile.IsChecked=false;includeWorksets.IsChecked=false;Render();status.Text="Чтение активного вида…";
                 int ticket=++request;
                 visService.ReadQuickVisibility(systems,(value,error)=>Dispatcher.BeginInvoke(new Action(()=>{
                     if(!Alive()||ticket!=request)return;
                     busy=false;data=value;
-                    status.Text=error??(notice==null?"":notice+" · ")+(value==null?"Нет данных":value.Context.ViewName+(value.TemporaryActive?" · временный режим активен":" · "+value.Rows.Count));
+                    status.Text=error??(notice==null?"":notice+" · ")+(value==null?"Нет данных":value.Context.ViewName+(value.TemporaryActive?" · отключите временную изоляцию Revit":" · "+value.Rows.Count+(value.SystemsFilterActive?" · фильтр систем активен":"")));
                     Render();
                 })));
             }
@@ -642,7 +644,7 @@ namespace VKiPT.Utilities
                 if(resetMode)
                 {
                     // Require an explicit in-popup confirmation; do not open an unowned modal window.
-                    if(!systems||!data.TemporaryActive||confirmReset.IsChecked!=true)return;
+                    if(!systems||data.TemporaryActive||!data.SystemsFilterActive)return;
                 }
                 else if(selected.Count==0||data.TemporaryActive)return;
                 var expected=data;
@@ -705,7 +707,6 @@ namespace VKiPT.Utilities
             clear.Click+=(s,e)=>{selected.Clear();Render();};
             refresh.Click+=(s,e)=>Load();
             hide.Click+=(s,e)=>Apply(false);show.Click+=(s,e)=>Apply(true);
-            confirmReset.Checked+=(s,e)=>UpdateButtons();confirmReset.Unchecked+=(s,e)=>UpdateButtons();
             reset.Click+=(s,e)=>Apply(false,true);
             stack.Loaded+=(s,e)=>{if(!loaded){loaded=true;Load();}};
             stack.Unloaded+=(s,e)=>{++request;loaded=false;busy=false;};

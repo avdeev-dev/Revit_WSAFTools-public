@@ -93,3 +93,7 @@ if gws.index("var selectedLots=")>gws.index("Чтение приборов те�
 if "UnknownFilter:" not in gws_renderer or ".Run(doc, view, arSources" not in gws_command:
     raise SystemExit("GWS view scope/status rendering not connected")
 print("PASS: GWS active-floor and selected-lot contracts; proven length separated from unknown")
+
+assert 'DEFER fitting:' in multi and 'preserveIndividualSlope' in read("src/Core/MultiBuild/MultiBuildGeometry.cs")
+assert 'probeZ<shaftBounds.MinZ' in gws and 'шахта относится к другому уровню' not in gws
+print("PASS: multistory shaft geometry and deferred fitting with individual pipe slope")
