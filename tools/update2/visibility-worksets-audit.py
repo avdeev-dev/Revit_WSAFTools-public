@@ -121,6 +121,6 @@ assert 'LinkVisibilityPresets.ExactWorksets(profile,worksets.Keys)' in app
 assert 'includeWorksets.IsChecked==true' in strip and 'WorksetProfileStates' in strip
 assert 'QuickContextPolicy.ForSelection(pipes,boxes>0,boxes>=2,tags)' in app
 assert 'ExpectedSelectionIds!=null' in app and 'SequenceEqual(expected.ExpectedSelectionIds)' in app
-assert 'PostQuickCommand(expected,row' in strip and 'Контекст ▾' in strip
+assert 'PostQuickCommand(expected,row' in strip and 'QuickToolsMenu' in strip
 assert 'QuickContextPolicyTests.Run(Check);' in read("tools/network-tests/Program.cs")
 print("PASS: view-specific workset tri-state profiles and context-safe engineering commands")
