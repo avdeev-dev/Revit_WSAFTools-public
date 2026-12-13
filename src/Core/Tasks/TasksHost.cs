@@ -136,6 +136,7 @@ namespace VKiPT.Utilities
         /// <summary>Восстановить и обслуживать мультиленту из единственного Loader Idling callback.</summary>
         public static void RestoreCommandStrip(UIApplication app)
         {
+            MultiBuild.ReportPendingFailure(app);
             CommandStripSession.OnIdling(app);
         }
 

@@ -193,5 +193,6 @@ static class Program
         TaskDateGroupTests.Run(Check);
         GitHubTransportTests.Run(Check);
         GwsRoutePlannerTests.Run(Check);
+        MultiBuildGeometryTests.Run(Check);
     }
 }

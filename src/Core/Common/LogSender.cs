@@ -38,7 +38,29 @@ namespace VKiPT.Utilities
             try
             {
                 string path = LogSender.Send();
-                TaskDialog.Show("Диагностика", "Локальный отчёт сохранён. Ничего не отправлено.\n" + path);
+                var dialog = new TaskDialog("Диагностика")
+                {
+                    MainInstruction = "Локальный отчёт сохранён",
+                    MainContent = "Ничего не отправлено.\n" + path,
+                    CommonButtons = TaskDialogCommonButtons.Close
+                };
+                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Открыть папку с отчётом");
+                if (dialog.Show() == TaskDialogResult.CommandLink1)
+                {
+                    try
+                    {
+                        var folder = Path.GetDirectoryName(Path.GetFullPath(path));
+                        if (!Directory.Exists(folder)) throw new DirectoryNotFoundException(folder);
+                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = folder, UseShellExecute = true
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        TaskDialog.Show("Диагностика", "Не удалось открыть папку. Отчёт сохранён:\n" + path + "\n" + ex.Message);
+                    }
+                }
                 return Result.Succeeded;
             }
             catch (Exception ex) { message = ex.Message; return Result.Failed; }

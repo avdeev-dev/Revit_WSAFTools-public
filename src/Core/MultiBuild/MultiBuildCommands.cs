@@ -1,18 +1,10 @@
 using System;
-using System.Drawing;
 using System.Linq;
-using System.Windows.Forms;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Plumbing;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Selection;
-using Form = System.Windows.Forms.Form;
-using Label = System.Windows.Forms.Label;
-using Button = System.Windows.Forms.Button;
-using CheckBox = System.Windows.Forms.CheckBox;
-using ComboBox = System.Windows.Forms.ComboBox;
-using Control = System.Windows.Forms.Control;
 using TaskDialog = Autodesk.Revit.UI.TaskDialog;
 
 namespace VKiPT.Utilities
@@ -53,7 +45,7 @@ namespace VKiPT.Utilities
                         MainInstruction = $"Мультипостроение включено: труб в пучке — {MultiBuild.BundleCount}",
                         MainContent = "Начертите продолжение любой трубы пучка — остальные построятся сами: параллельно, с теми же расстояниями между осями, " +
                                       (o.KeepDz ? "с сохранением разницы отметок." : "на отметке нового участка.") +
-                                      "\nСледующий участок продолжает пучок. Чтобы выключить — нажмите кнопку ещё раз.",
+                                      "\nЕсли достроить весь пучок невозможно, ведомые участки отменяются и режим останавливается. Следующий успешный участок продолжает полный пучок. Чтобы выключить — нажмите кнопку ещё раз.",
                         VerificationText = "Больше не показывать",
                         CommonButtons = TaskDialogCommonButtons.Ok
                     };
