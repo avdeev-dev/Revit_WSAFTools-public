@@ -40,6 +40,10 @@ namespace VKiPT.Utilities.GwsLength
     public static class GwsRoutePlanner
     {
         const double Epsilon = 1e-7;
+        public static bool LevelMatches(double linkedElevation,double activeElevation,double tolerance)
+            =>Finite(linkedElevation)&&Finite(activeElevation)&&Finite(tolerance)&&tolerance>=0&&Math.Abs(linkedElevation-activeElevation)<=tolerance+Epsilon;
+        public static bool CanMarkTooLong(int fixtureCount,int provenTooLong,bool uncertainMembership)
+            =>fixtureCount>0&&provenTooLong==fixtureCount&&!uncertainMembership;
 
         public static RoutePlan Find(RoutePoint start, RoutePoint goal, IList<RouteRect> sourceObstacles,
                                      double clearanceMm, double gridStepMm, double maxLengthMm,
@@ -233,7 +237,11 @@ namespace VKiPT.Utilities.GwsLength
 
                 for (int y = y0; y <= y1; y++)
                     for (int x = x0; x <= x1; x++)
-                        nodes[y * width + x] = true;
+                    {
+                        RoutePoint p=GridPoint(origin,x+minX,y+minY,step);
+                        if(p.X>=r.MinX-Epsilon&&p.X<=r.MaxX+Epsilon&&p.Y>=r.MinY-Epsilon&&p.Y<=r.MaxY+Epsilon)
+                            nodes[y * width + x] = true;
+                    }
 
                 int hy0 = Clamp((int)Math.Ceiling((r.MinY - origin.Y) / step - Epsilon) - minY, 0, height - 1);
                 int hy1 = Clamp((int)Math.Floor((r.MaxY - origin.Y) / step + Epsilon) - minY, 0, height - 1);

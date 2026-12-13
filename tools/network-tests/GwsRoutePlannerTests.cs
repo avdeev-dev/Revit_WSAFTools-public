@@ -46,6 +46,16 @@ internal static class GwsRoutePlannerTests
         var same = GwsRoutePlanner.Find(P(0, 0), P(0, 0), new RouteRect[0], 0, 100, 100);
         check(same.Success && same.LengthMm == 0 && same.Points.Count == 1, "GWS coincident endpoints");
 
+        var tiny = GwsRoutePlanner.Find(P(0,0),P(1000,0),new[]{R(450,20,470,40)},0,100,1000);
+        check(tiny.Success&&Math.Abs(tiny.LengthMm-1000)<1e-6,"GWS narrow off-axis obstacle does not block free route");
+        check(GwsRoutePlanner.LevelMatches(19450,19450,600),"GWS same transformed floor");
+        check(GwsRoutePlanner.LevelMatches(19800,19450,600),"GWS architecture floor offset");
+        check(!GwsRoutePlanner.LevelMatches(15950,19450,600)&&!GwsRoutePlanner.LevelMatches(22950,19450,600),"GWS adjacent stories rejected");
+        check(!GwsRoutePlanner.LevelMatches(double.NaN,19450,600),"GWS rejects invalid transformed elevation");
+        check(GwsRoutePlanner.CanMarkTooLong(3,3,false),"GWS all three lower bounds exceed limit");
+        check(!GwsRoutePlanner.CanMarkTooLong(3,2,false),"GWS unknown pair is not proof of excess");
+        check(!GwsRoutePlanner.CanMarkTooLong(0,0,false),"GWS empty lot is not proof of excess");
+        check(!GwsRoutePlanner.CanMarkTooLong(3,3,true),"GWS ambiguous lot membership is not proof of excess");
         var invalid = GwsRoutePlanner.Find(P(double.NaN, 0), P(1, 1), new RouteRect[0], 0, 100, 1000);
         check(!invalid.Success, "GWS rejects non-finite coordinates");
 

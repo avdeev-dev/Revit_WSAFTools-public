@@ -73,9 +73,9 @@ namespace VKiPT.Utilities.GwsLength
                 try
                 {
                     progress.Show(owner);
-                    analysis = new GwsLengthAnalyzer(settings).Run(doc, arSources, krSources, shafts,
+                    analysis = new GwsLengthAnalyzer(settings).Run(doc, view, arSources, krSources, shafts,
                         progress, () => progress.CancelRequested);
-                    if (analysis.Shafts.Count == 0) throw new InvalidOperationException("Не определены помещения, УЧП или перекрытия выбранных шахт. Предыдущие результаты сохранены.");
+
                     if (progress.CancelRequested) throw new OperationCanceledException("Расчёт отменён.");
 
                     using (var group = new TransactionGroup(doc, "Расчёт длины ГВС от шахты"))
@@ -134,10 +134,21 @@ namespace VKiPT.Utilities.GwsLength
             string warnings = analysis.Warnings.Count == 0 ? "" :
                 "\n\nЗамечания:\n" + string.Join("\n", analysis.Warnings.Take(10).Select(x => "• " + x)) +
                 (analysis.Warnings.Count > 10 ? "\n… и ещё " + (analysis.Warnings.Count - 10) : "");
+            string issues="\n\nНеопределённые шахты:\n"+string.Join("\n",analysis.ShaftIssues);
+            string pairs="\n\nПроверки пар:\n"+string.Join("\n",analysis.Shafts.SelectMany(x=>x.PairDetails.Select(p=>x.Shaft.DisplayName+" → "+p)));
+            string report=null;
+            try
+            {
+                report=LogSender.SavePreview("WFAS GWS "+VersionInfo.Version+"\nУровень: "+analysis.LevelName+
+                    "\nШахты: "+selectedShafts+"; приборы: "+analysis.FixtureCount+shaftDetails+issues+pairs+
+                    "\n\nВсе замечания:\n"+string.Join("\n",analysis.Warnings));
+            }
+            catch(Exception ex){warnings+="\nНе удалось сохранить подробный отчёт: "+ex.Message;}
             var dialog = new TaskDialog(Title)
             {
                 MainInstruction = "Расчёт длины ГВС завершён",
                 MainContent =
+                    "Уровень: " + analysis.LevelName + " (" + (analysis.LevelMm/1000).ToString("0.000") + " м)\n" +
                     "Выбрано шахт: " + selectedShafts + "\n" +
                     "Шахт с определённым помещением и перекрытием: " + analysis.Shafts.Count + "\n" +
                     "Шахт, от которых найден хотя бы один маршрут: " + reachableShafts + "\n" +
@@ -145,12 +156,18 @@ namespace VKiPT.Utilities.GwsLength
                     "Обнаружено сантехнических приборов: " + analysis.FixtureCount + "\n" +
                     "Допустимых маршрутов (все пары): " + analysis.RouteCount + "\n" +
                     "Приборов без допустимого маршрута: " + analysis.Unserved.Count + "\n" +
-                    "Красным фильтром выделено шахт: " + rendered.FailedShafts + "\n" +
+                    "Красным: подтверждённое превышение — " + rendered.FailedShafts + "\n" +
+                    "Оранжевым: результат не определён — " + analysis.UnknownShaftIds.Count + "\n" +
                     "Построено линий: " + rendered.Lines + "; подписей: " + rendered.Notes + "\n" +
                     "Фильтр: " + rendered.FilterName +
-                    shaftDetails + assignments + unserved + warnings
+                    shaftDetails + assignments + unserved + issues + warnings + (report==null?"":"\n\nПодробный расчёт: "+report)
             };
-            dialog.Show();
+            if(report!=null)dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,"Открыть подробный отчёт");
+            if(dialog.Show()==TaskDialogResult.CommandLink1)
+            {
+                try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo{FileName=report,UseShellExecute=true});}
+                catch(Exception ex){TaskDialog.Show(Title,"Отчёт сохранён: "+report+"\n"+ex.Message);}
+            }
         }
     }
 

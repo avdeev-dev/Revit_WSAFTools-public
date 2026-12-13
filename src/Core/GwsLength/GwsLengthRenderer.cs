@@ -22,6 +22,7 @@ namespace VKiPT.Utilities.GwsLength
         const string TextTypeName = "WFAS_GWS_Расчёт длины";
         static readonly Guid SchemaGuid = new Guid("2E8C4B13-5F7A-4C2B-9B5E-6D9A4F73C812");
         static readonly Color RouteColor = new Color(220, 45, 45);
+        static readonly Color UnknownColor = new Color(230, 150, 25);
 
         internal static GwsRenderResult Apply(Document doc, ViewPlan view, GwsAnalysisResult analysis,
             GwsLengthSettings settings, IProgressSink progress, Func<bool> cancelRequested)
@@ -76,7 +77,8 @@ namespace VKiPT.Utilities.GwsLength
             }
 
             result.FailedShafts = analysis.FailedShaftIds.Distinct().Count();
-            result.FilterName = UpdateFailedShaftFilter(doc, view, analysis.FailedShaftIds.Distinct().ToList(), schema);
+            result.FilterName = UpdateShaftFilter(doc, view, analysis.FailedShaftIds.Distinct().ToList(), schema,FilterBaseName,"Filter:",RouteColor);
+            UpdateShaftFilter(doc,view,analysis.UnknownShaftIds.Distinct().ToList(),schema,"3_Виды_ШахтыГВС_Не определено","UnknownFilter:",UnknownColor);
             return result;
         }
 
@@ -135,9 +137,9 @@ namespace VKiPT.Utilities.GwsLength
             return type;
         }
 
-        static string UpdateFailedShaftFilter(Document doc, ViewPlan view, IList<ElementId> failedIds, Schema schema)
+        static string UpdateShaftFilter(Document doc, ViewPlan view, IList<ElementId> failedIds, Schema schema,string filterBase,string markerPrefix,Color color)
         {
-            string marker = "Filter:" + view.UniqueId;
+            string marker = markerPrefix + view.UniqueId;
             var filters = new FilteredElementCollector(doc).OfClass(typeof(SelectionFilterElement))
                 .Cast<SelectionFilterElement>().ToList();
             // Never mutate an unmarked filter or a filter shared with another view/template.
@@ -154,10 +156,10 @@ namespace VKiPT.Utilities.GwsLength
             {
                 var names = new HashSet<string>(new FilteredElementCollector(doc).OfClass(typeof(FilterElement))
                     .Cast<FilterElement>().Select(f => f.Name), StringComparer.OrdinalIgnoreCase);
-                string name = FilterBaseName;
+                string name = filterBase;
                 if (names.Contains(name))
                 {
-                    string scoped = FilterBaseName + " — вид " + view.Id.Value;
+                    string scoped = filterBase + " — вид " + view.Id.Value;
                     name = scoped;
                     int suffix = 2;
                     while (names.Contains(name)) name = scoped + " (" + suffix++ + ")";
@@ -170,8 +172,8 @@ namespace VKiPT.Utilities.GwsLength
             filter.SetElementIds(failedIds);
             if (!view.GetFilters().Contains(filter.Id)) view.AddFilter(filter.Id);
             var overrides = new OverrideGraphicSettings();
-            overrides.SetProjectionLineColor(RouteColor);
-            overrides.SetCutLineColor(RouteColor);
+            overrides.SetProjectionLineColor(color);
+            overrides.SetCutLineColor(color);
             overrides.SetProjectionLineWeight(6);
             overrides.SetCutLineWeight(6);
             var solidFill = new FilteredElementCollector(doc).OfClass(typeof(FillPatternElement))
@@ -179,10 +181,10 @@ namespace VKiPT.Utilities.GwsLength
             if (solidFill != null)
             {
                 overrides.SetSurfaceForegroundPatternId(solidFill.Id);
-                overrides.SetSurfaceForegroundPatternColor(RouteColor);
+                overrides.SetSurfaceForegroundPatternColor(color);
                 overrides.SetSurfaceForegroundPatternVisible(true);
                 overrides.SetCutForegroundPatternId(solidFill.Id);
-                overrides.SetCutForegroundPatternColor(RouteColor);
+                overrides.SetCutForegroundPatternColor(color);
                 overrides.SetCutForegroundPatternVisible(true);
             }
             view.SetFilterOverrides(filter.Id, overrides);

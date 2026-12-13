@@ -80,3 +80,16 @@ for token in ('if(f.DirectExtend)', 'f.NewPipe=f.Pipe;', 'OnPipeChanged(doc,n,tr
     if token not in multi:
         raise SystemExit("MultiBuild merge/recovery regression: "+token)
 print("PASS: direct follower extension and constrained deferred replay")
+
+
+gws=read("src/Core/GwsLength/GwsLengthAnalyzer.cs")
+gws_command=read("src/Core/GwsLength/GwsLengthCommand.cs")
+gws_renderer=read("src/Core/GwsLength/GwsLengthRenderer.cs")
+for token in ("GwsFloorScope(hostDoc,view)", "scope.LevelMatches(source,level)", "room.LevelId.Value", "selectedLots.Contains(room.LotKey)", "NearbyFloor(", "NearbySlab(", "SliceObstacles(", "GwsRoutePlanner.CanMarkTooLong"):
+    if token not in gws:
+        raise SystemExit("GWS floor/lot/route safety regression: "+token)
+if gws.index("var selectedLots=")>gws.index("Чтение приборов текущего этажа"):
+    raise SystemExit("GWS shafts must be resolved before fixture collection")
+if "UnknownFilter:" not in gws_renderer or ".Run(doc, view, arSources" not in gws_command:
+    raise SystemExit("GWS view scope/status rendering not connected")
+print("PASS: GWS active-floor and selected-lot contracts; proven length separated from unknown")

@@ -38,13 +38,39 @@ namespace VKiPT.Utilities.GwsLength
         }
     }
 
+    // Host elevations, not link LevelId or view range (which can include adjacent stories).
+    internal sealed class GwsFloorScope
+    {
+        public readonly double Elevation, Upper, FloorTolerance;
+        public readonly string Name;
+        static double Mm(double n)=>UnitUtils.ConvertToInternalUnits(n,UnitTypeId.Millimeters);
+        static double ToMm(double n)=>UnitUtils.ConvertFromInternalUnits(n,UnitTypeId.Millimeters);
+        public GwsFloorScope(Document doc,ViewPlan view)
+        {
+            Elevation=view.GenLevel.ProjectElevation;
+            Name=view.GenLevel.Name;
+            FloorTolerance=Mm(600);
+            // Skip auxiliary levels close to the floor; keep upper bound conservative.
+            var levels=new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>()
+                .Select(l=>l.ProjectElevation).Where(z=>z>Elevation+Mm(1800)).OrderBy(z=>z).ToList();
+            Upper=levels.Count>0?levels[0]:Elevation+Mm(6000);
+        }
+        public bool LevelMatches(GwsModelSource source,Level level)
+        {
+            return level!=null&&GwsRoutePlanner.LevelMatches(ToMm(source.ToHost.OfPoint(new XYZ(0,0,level.ProjectElevation)).Z),ToMm(Elevation),ToMm(FloorTolerance));
+        }
+        public bool ContainsPoint(XYZ point)=>point!=null&&point.Z>=Elevation-FloorTolerance&&point.Z<Upper-Mm(50);
+        public bool Intersects(Box bounds)=>bounds.MaxZ>=Elevation-FloorTolerance&&bounds.MinZ<=Upper+FloorTolerance;
+        public bool NearFloor(Box bounds)=>bounds.MaxZ>=Elevation-FloorTolerance&&bounds.MinZ<=Elevation+FloorTolerance;
+    }
+
     internal sealed class GwsRoomRecord
     {
         public Room Room;
         public GwsModelSource Source;
         public Transform ToLocal;
         public Box Bounds;
-        public double Area;
+        public double Area, LevelZ;
         public string LotName;
         public string LotNumber;
         public string LotKey;
@@ -54,7 +80,7 @@ namespace VKiPT.Utilities.GwsLength
     {
         readonly List<GwsRoomRecord> rooms = new List<GwsRoomRecord>();
 
-        public void AddSource(GwsModelSource source)
+        public void AddSource(GwsModelSource source,GwsFloorScope scope)
         {
             if (source == null || source.Doc == null) return;
             Transform inverse = source.ToHost.Inverse;
@@ -63,6 +89,9 @@ namespace VKiPT.Utilities.GwsLength
             {
                 var room = element as Room;
                 if (room == null || room.Location == null || room.Area <= 0) continue;
+                var level=source.Doc.GetElement(room.LevelId) as Level;
+                if(!scope.LevelMatches(source,level))continue;
+                double levelZ=source.ToHost.OfPoint(new XYZ(0,0,level.ProjectElevation)).Z;
                 BoundingBoxXYZ bb = null;
                 try { bb = room.get_BoundingBox(null); } catch { }
                 if (bb == null) continue;
@@ -78,25 +107,59 @@ namespace VKiPT.Utilities.GwsLength
                     ToLocal = inverse,
                     Bounds = Box.FromBoundingBox(bb, source.ToHost),
                     Area = room.Area,
+                    LevelZ = levelZ,
                     LotName = lotName,
                     LotNumber = lotNumber,
-                    LotKey = lotName.ToUpperInvariant() + "\u001f" + lotNumber.ToUpperInvariant()
+                    LotKey = source.Key + "\u001f" + room.LevelId.Value + "\u001f" + lotName.ToUpperInvariant() + "\u001f" + lotNumber.ToUpperInvariant()
                 });
             }
         }
 
-        public GwsRoomRecord Find(XYZ hostPoint)
+        public List<GwsRoomRecord> FindAtXY(XYZ hostPoint,double probe)
         {
-            foreach (GwsRoomRecord record in rooms.Where(r => r.Bounds.ContainsXY(hostPoint.X, hostPoint.Y)).OrderBy(r => r.Area))
+            var found=new List<GwsRoomRecord>();
+            foreach(var record in rooms.Where(r=>r.Bounds.ContainsXY(hostPoint.X,hostPoint.Y)).OrderBy(r=>r.Area))
             {
                 try
                 {
-                    XYZ local = record.ToLocal.OfPoint(hostPoint);
-                    if (record.Room.IsPointInRoom(local)) return record;
+                    // Room level in the linked instance, independent of family insertion Z.
+                    double z=Math.Max(record.LevelZ+probe,record.Bounds.MinZ+probe);
+                    if(z>=record.Bounds.MaxZ)continue;
+                    if(record.Room.IsPointInRoom(record.ToLocal.OfPoint(new XYZ(hostPoint.X,hostPoint.Y,z))))
+                        found.Add(record);
                 }
-                catch { /* некорректная геометрия помещения в связи — пропускаем */ }
+                catch { }
             }
-            return null;
+            return found;
+        }
+
+        public GwsRoomRecord FindElement(Element element,GwsModelSource source,XYZ point,double probe,out XYZ roomPoint,out string reason)
+        {
+            roomPoint=point;reason="";
+            var direct=FindAtXY(point,probe).Where(r=>source==null||r.Source.Key==source.Key).ToList();
+            if(direct.Select(x=>x.LotKey).Distinct(StringComparer.OrdinalIgnoreCase).Count()==1)return direct[0];
+            if(direct.Count>0){reason="точка находится в нескольких лотах";return null;}
+            // A shaft insertion point may lie in a wall or opening. Probe the actual
+            // footprint plus a small adjacency band; never choose between two lots.
+            BoundingBoxXYZ bb=element.get_BoundingBox(null);
+            var samples=new List<XYZ>();
+            double margin=UnitUtils.ConvertToInternalUnits(250,UnitTypeId.Millimeters);
+            if(bb!=null)
+            {
+                var box=Box.FromBoundingBox(bb,source==null?Transform.Identity:source.ToHost);
+                double[] xs={box.MinX-margin,box.MinX,(box.MinX+box.MaxX)/2,box.MaxX,box.MaxX+margin};
+                double[] ys={box.MinY-margin,box.MinY,(box.MinY+box.MaxY)/2,box.MaxY,box.MaxY+margin};
+                foreach(double x in xs)foreach(double y in ys)samples.Add(new XYZ(x,y,point.Z));
+            }
+            else
+                foreach(double x in new[]{-margin,0d,margin})foreach(double y in new[]{-margin,0d,margin})
+                    samples.Add(new XYZ(point.X+x,point.Y+y,point.Z));
+            var hits=samples.OrderBy(p=>p.DistanceTo(point))
+                .SelectMany(p=>FindAtXY(p,probe).Where(r=>source==null||r.Source.Key==source.Key).Select(r=>Tuple.Create(r,p))).ToList();
+            var keys=hits.Select(x=>x.Item1.LotKey).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if(keys.Count!=1){reason=keys.Count==0?"не найдено помещение лота на текущем уровне":"габарит примыкает к нескольким лотам";return null;}
+            roomPoint=hits[0].Item2;
+            return hits[0].Item1;
         }
 
         static string ReadParameter(Element element, string name)
@@ -165,6 +228,7 @@ namespace VKiPT.Utilities.GwsLength
         public double DropMm;
         public XYZ Point;
         public double FloorZ;
+        public bool FloorKnown;
         public string LotKey;
         public string LotName;
         public string LotNumber;
@@ -204,7 +268,8 @@ namespace VKiPT.Utilities.GwsLength
         public List<GwsRouteCandidate> Reachable = new List<GwsRouteCandidate>();
         public GwsRouteCandidate DisplayRoute;
         public bool HasMatchingFixtures;
-        public int MatchingFixtureCount;
+        public int MatchingFixtureCount, ProvenTooLong, UnknownPairs;
+        public List<string> PairDetails=new List<string>();
     }
 
     internal sealed class GwsAnalysisResult
@@ -213,6 +278,10 @@ namespace VKiPT.Utilities.GwsLength
         public List<GwsRouteCandidate> Assignments = new List<GwsRouteCandidate>();
         public List<GwsFixture> Unserved = new List<GwsFixture>();
         public List<ElementId> FailedShaftIds = new List<ElementId>();
+        public List<ElementId> UnknownShaftIds = new List<ElementId>();
+        public List<string> ShaftIssues = new List<string>();
+        public string LevelName;
+        public double LevelMm;
         public List<string> Warnings = new List<string>();
         public int FloorCount, SlabCount, ObstacleCount, RoomCount, FixtureCount, CandidateCount, RouteCount;
     }
@@ -231,13 +300,14 @@ namespace VKiPT.Utilities.GwsLength
 
         internal GwsLengthAnalyzer(GwsLengthSettings settings) { this.settings = settings; }
 
-        internal GwsAnalysisResult Run(Document hostDoc, IList<GwsModelSource> arSources,
+        internal GwsAnalysisResult Run(Document hostDoc, ViewPlan view, IList<GwsModelSource> arSources,
             IList<GwsModelSource> krSources, IList<Element> shaftElements,
             IProgressSink progress, Func<bool> cancelRequested)
         {
             progress = progress ?? NullProgress.Instance;
             cancelRequested = cancelRequested ?? (() => false);
-            var result = new GwsAnalysisResult();
+            var scope=new GwsFloorScope(hostDoc,view);
+            var result = new GwsAnalysisResult {LevelName=scope.Name,LevelMm=ToMm(scope.Elevation)};
             var floors = new GwsSolidIndex();
             var slabs = new GwsSolidIndex();
 
@@ -247,7 +317,7 @@ namespace VKiPT.Utilities.GwsLength
             foreach (var source in arSources)
             {
                 CheckCancel(cancelRequested);
-                roomIndex.AddSource(source);
+                roomIndex.AddSource(source,scope);
                 progress.Report(++progressCount);
             }
 
@@ -256,7 +326,7 @@ namespace VKiPT.Utilities.GwsLength
             foreach (var source in arSources)
             {
                 CheckCancel(cancelRequested);
-                foreach (GwsSolidItem item in CollectSolids(source, new[] { BuiltInCategory.OST_Floors, BuiltInCategory.OST_StructuralFoundation }))
+                foreach (GwsSolidItem item in CollectSolids(source, new[] { BuiltInCategory.OST_Floors, BuiltInCategory.OST_StructuralFoundation }, scope, true))
                 {
                     floors.Add(item);
                     result.FloorCount++;
@@ -269,7 +339,7 @@ namespace VKiPT.Utilities.GwsLength
             foreach (var source in krSources)
             {
                 CheckCancel(cancelRequested);
-                foreach (GwsSolidItem item in CollectSolids(source, new[] { BuiltInCategory.OST_Floors, BuiltInCategory.OST_StructuralFoundation }))
+                foreach (GwsSolidItem item in CollectSolids(source, new[] { BuiltInCategory.OST_Floors, BuiltInCategory.OST_StructuralFoundation }, scope, false))
                 {
                     slabs.Add(item);
                     result.SlabCount++;
@@ -278,58 +348,111 @@ namespace VKiPT.Utilities.GwsLength
             }
 
             if (result.FloorCount == 0)
-                throw new InvalidOperationException("В выбранных моделях АР не найдены полы/перекрытия. Невозможно определить УЧП.");
+                result.Warnings.Add("На текущем уровне в выбранных моделях АР не найдены полы.");
             if (result.SlabCount == 0)
-                throw new InvalidOperationException("В выбранных моделях КР не найдены плиты перекрытия. Невозможно определить отметку низа перекрытия.");
+                result.Warnings.Add("На текущем уровне в выбранных моделях КР не найдены плиты перекрытия.");
 
-            progress.Phase("Чтение сантехнических приборов…", arSources.Count);
-            progressCount = 0;
-            var familyRules = settings.Families.Where(x => x.Enabled)
-                .GroupBy(x => x.FamilyName, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-            var fixtures = new List<GwsFixture>();
-            foreach (var source in arSources)
+            progress.Phase("Определение шахт и помещений…", shaftElements.Count);
+            int shaftProgress=0;
+            foreach(Element element in shaftElements)
             {
                 CheckCancel(cancelRequested);
-                foreach (Element element in new FilteredElementCollector(source.Doc)
-                    .OfCategory(BuiltInCategory.OST_PlumbingFixtures).WhereElementIsNotElementType())
+                progress.Report(++shaftProgress);
+                string name=element.Name+" (ID "+element.Id.Value+")";
+                void Unknown(string reason)
+                {
+                    result.UnknownShaftIds.Add(element.Id);
+                    result.ShaftIssues.Add(name+": "+reason);
+                }
+                XYZ point=HostPoint(element,null);
+                if(point==null){Unknown("не определена точка шахты");continue;}
+                var shaftLevel=hostDoc.GetElement(element.LevelId) as Level;
+                if(shaftLevel!=null&&Math.Abs(shaftLevel.ProjectElevation-scope.Elevation)>scope.FloorTolerance)
+                {Unknown("шахта относится к другому уровню");continue;}
+                if(shaftLevel==null)
+                {
+                    var bb=element.get_BoundingBox(null);
+                    if(bb==null||!scope.Intersects(Box.FromBoundingBox(bb,Transform.Identity)))
+                    {Unknown("шахта вне текущего этажа");continue;}
+                }
+                var room=roomIndex.FindElement(element,null,point,Mm(settings.RoomProbeMm),out XYZ roomPoint,out string reason);
+                if(room==null){Unknown(reason);continue;}
+                double? floorZ=FloorAt(floors,scope,point,roomPoint);
+                if(!floorZ.HasValue)floorZ=NearbyFloor(floors,scope,roomIndex,room,point);
+                if(!floorZ.HasValue){Unknown("не найден УЧП текущего этажа");continue;}
+                double baseConnectionZ=floorZ.Value+Mm(settings.ShaftConnectionMm);
+                double ceilingLimit=Math.Min(scope.Upper+scope.FloorTolerance,baseConnectionZ+Mm(settings.SlabSearchHeightMm));
+                if(ceilingLimit<=baseConnectionZ){Unknown("нет диапазона поиска перекрытия");continue;}
+                double? underside=NearestSlabUndersideAbove(slabs,point.X,point.Y,baseConnectionZ,ceilingLimit);
+                if(!underside.HasValue&&roomPoint.DistanceTo(point)>GeometryTolerance)
+                    underside=NearestSlabUndersideAbove(slabs,roomPoint.X,roomPoint.Y,baseConnectionZ,ceilingLimit);
+                // Open shaft: the room next to the shaft may have a slab even when
+                // the shaft itself is a hole. Probe within the confirmed same lot.
+                if(!underside.HasValue)
+                    underside=NearbySlab(slabs,roomIndex,room,point,baseConnectionZ,ceilingLimit);
+                if(!underside.HasValue){Unknown("не найден низ перекрытия КР текущего этажа");continue;}
+                double routeZ=underside.Value-Mm(settings.SlabClearanceMm);
+                double rise=ToMm(routeZ-baseConnectionZ);
+                if(rise<=0){Unknown("недостаточная высота от подключения до перекрытия");continue;}
+                result.Shafts.Add(new GwsShaft
+                {
+                    Element=element,Point=point,FloorZ=floorZ.Value,SlabUndersideZ=underside.Value,RouteZ=routeZ,RiseMm=rise,
+                    LotKey=room.LotKey,LotName=room.LotName,LotNumber=room.LotNumber,DisplayName=name
+                }.ToResult());
+            }
+
+            var selectedLots=new HashSet<string>(result.Shafts.Select(x=>x.Shaft.LotKey),StringComparer.OrdinalIgnoreCase);
+            var uncertainLots=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            progress.Phase("Чтение приборов текущего этажа и выбранных лотов…",arSources.Count);
+            progressCount=0;
+            var familyRules=settings.Families.Where(x=>x.Enabled).GroupBy(x=>x.FamilyName,StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g=>g.Key,g=>g.First(),StringComparer.OrdinalIgnoreCase);
+            var fixtures=new List<GwsFixture>();
+            foreach(var source in arSources)
+            {
+                CheckCancel(cancelRequested);
+                if(!result.Shafts.Any(x=>x.Shaft.LotKey.StartsWith(source.Key+"\u001f",StringComparison.Ordinal))) {progress.Report(++progressCount);continue;}
+                foreach(Element element in new FilteredElementCollector(source.Doc).OfCategory(BuiltInCategory.OST_PlumbingFixtures).WhereElementIsNotElementType())
                 {
                     CheckCancel(cancelRequested);
-                    var instance = element as FamilyInstance;
-                    if (instance == null) continue;
-                    string family = instance.Symbol?.Family?.Name;
-                    if (string.IsNullOrWhiteSpace(family) || !familyRules.TryGetValue(family, out GwsFamilyRule rule)) continue;
-                    XYZ point = HostPoint(element, source);
-                    if (point == null) { result.Warnings.Add("Не удалось определить точку сантехнического прибора: " + family); continue; }
-                    double? floorZ = HighestFloorBelow(floors, point.X, point.Y,
-                        point.Z + Mm(settings.FloorProbeAboveMm), point.Z - Mm(settings.FloorSearchDepthMm));
-                    if (!floorZ.HasValue) { result.Warnings.Add("Не найден пол АР под прибором «" + family + "», ID " + element.Id.Value + "."); continue; }
-                    var room = roomIndex.Find(new XYZ(point.X, point.Y, floorZ.Value + Mm(settings.RoomProbeMm)));
-                    if (room == null)
+                    var instance=element as FamilyInstance;
+                    if(instance==null)continue;
+                    string family=instance.Symbol?.Family?.Name;
+                    if(string.IsNullOrWhiteSpace(family)||!familyRules.TryGetValue(family,out GwsFamilyRule rule))continue;
+                    var level=source.Doc.GetElement(element.LevelId) as Level;
+                    if(level!=null&&!scope.LevelMatches(source,level))continue;
+                    XYZ point=HostPoint(element,source);
+                    if(point==null||(level==null&&!scope.ContainsPoint(point)))continue;
+                    var room=roomIndex.FindElement(element,source,point,Mm(settings.RoomProbeMm),out XYZ roomPoint,out string reason);
+                    if(room==null)
                     {
-                        result.Warnings.Add("Прибор «" + family + "», ID " + element.Id.Value + " не попал в помещение АР с параметрами лота.");
+                        // Only report ambiguous/unassigned fixtures near selected shafts,
+                        // without treating them as members of a different apartment.
+                        var near=result.Shafts.Where(x=>x.Shaft.LotKey.StartsWith(source.Key+"\u001f",StringComparison.Ordinal)&&
+                            new XYZ(x.Shaft.Point.X-point.X,x.Shaft.Point.Y-point.Y,0).GetLength()<=Mm(settings.SearchRadiusMm)).ToList();
+                        if(near.Count>0)
+                        {
+                            foreach(var x in near)uncertainLots.Add(x.Shaft.LotKey);
+                            result.Warnings.Add("Прибор "+family+" (ID "+element.Id.Value+"): "+reason+"; принадлежность выбранному лоту не подтверждена.");
+                        }
                         continue;
                     }
+                    if(!selectedLots.Contains(room.LotKey))continue;
+                    double? floorZ=FloorAt(floors,scope,point,roomPoint);
+                    if(!floorZ.HasValue)result.Warnings.Add("Не найден УЧП текущего этажа под прибором "+family+" ID "+element.Id.Value);
                     fixtures.Add(new GwsFixture
                     {
-                        FamilyName = family,
-                        TypeName = instance.Symbol?.Name ?? element.Name,
-                        Kind = rule.Kind,
-                        DropMm = rule.DropMm,
-                        Point = point,
-                        FloorZ = floorZ.Value,
-                        LotKey = room.LotKey,
-                        LotName = room.LotName,
-                        LotNumber = room.LotNumber,
-                        SourceName = source.DisplayName,
-                        SourceKey = source.Key,
-                        ElementId = element.Id.Value
+                        FamilyName=family,TypeName=instance.Symbol?.Name??element.Name,Kind=rule.Kind,DropMm=rule.DropMm,
+                        Point=point,FloorZ=floorZ.GetValueOrDefault(),FloorKnown=floorZ.HasValue,
+                        LotKey=room.LotKey,LotName=room.LotName,LotNumber=room.LotNumber,
+                        SourceName=source.DisplayName,SourceKey=source.Key,ElementId=element.Id.Value
                     });
                 }
                 progress.Report(++progressCount);
             }
-            result.FixtureCount = fixtures.Count;
-            result.RoomCount = fixtures.Select(x => x.LotKey).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            result.FixtureCount=fixtures.Count;
+            result.RoomCount=fixtures.Select(x=>x.LotKey).Distinct(StringComparer.OrdinalIgnoreCase).Count();
 
             progress.Phase("Чтение конструктивных препятствий…", arSources.Count + krSources.Count);
             var obstacleSources = arSources.Concat(krSources).GroupBy(x => x.Key, StringComparer.Ordinal).Select(g => g.First()).ToList();
@@ -338,67 +461,16 @@ namespace VKiPT.Utilities.GwsLength
             foreach (var source in obstacleSources)
             {
                 CheckCancel(cancelRequested);
-                obstacles.AddRange(CollectObstacles(source));
+                obstacles.AddRange(CollectObstacles(source,scope));
                 progress.Report(++progressCount);
             }
             result.ObstacleCount = obstacles.Count;
 
-            progress.Phase("Определение шахт и помещений…", shaftElements.Count);
-            foreach (Element element in shaftElements)
-            {
-                CheckCancel(cancelRequested);
-                XYZ point = HostPoint(element, null);
-                if (point == null) { result.Warnings.Add("Не удалось определить положение выбранной шахты, ID " + element.Id.Value + "."); continue; }
-                double? floorZ = HighestFloorBelow(floors, point.X, point.Y,
-                    point.Z + Mm(settings.FloorProbeAboveMm), point.Z - Mm(settings.FloorSearchDepthMm));
-                if (!floorZ.HasValue)
-                {
-                    result.Warnings.Add("Не найден УЧП под шахтой «" + element.Name + "», ID " + element.Id.Value + ".");
-                    continue;
-                }
-                var room = roomIndex.Find(new XYZ(point.X, point.Y, floorZ.Value + Mm(settings.RoomProbeMm)));
-                if (room == null)
-                {
-                    result.Warnings.Add("Шахта «" + element.Name + "», ID " + element.Id.Value + " не находится в помещении АР с заполненными параметрами лота.");
-                    continue;
-                }
-                double baseConnectionZ = floorZ.Value + Mm(settings.ShaftConnectionMm);
-                double? underside = NearestSlabUndersideAbove(slabs, point.X, point.Y, baseConnectionZ, baseConnectionZ + Mm(settings.SlabSearchHeightMm));
-                if (!underside.HasValue)
-                {
-                    result.Warnings.Add("Не найден низ перекрытия КР над шахтой «" + element.Name + "», ID " + element.Id.Value + ".");
-                    continue;
-                }
-                double routeZ = underside.Value - Mm(settings.SlabClearanceMm);
-                double rise = ToMm(routeZ - baseConnectionZ);
-                if (rise <= 0)
-                {
-                    result.Warnings.Add("Недостаточная высота от точки подключения шахты до перекрытия: " + element.Name + ", ID " + element.Id.Value + ".");
-                    continue;
-                }
-                result.Shafts.Add(new GwsShaft
-                {
-                    Element = element,
-                    Point = point,
-                    FloorZ = floorZ.Value,
-                    SlabUndersideZ = underside.Value,
-                    RouteZ = routeZ,
-                    RiseMm = rise,
-                    LotKey = room.LotKey,
-                    LotName = room.LotName,
-                    LotNumber = room.LotNumber,
-                    DisplayName = element.Name + " (ID " + element.Id.Value + ")"
-                }.ToResult());
-            }
-
-            if (result.Shafts.Count == 0)
-                result.Warnings.Add("Ни одна выбранная шахта не прошла проверку помещения, УЧП и перекрытия КР.");
-
-            // Only report fixtures in lots represented by the selected shafts.
-            var selectedLots = new HashSet<string>(result.Shafts.Select(x => x.Shaft.LotKey), StringComparer.OrdinalIgnoreCase);
-            fixtures = fixtures.Where(f => selectedLots.Contains(f.LotKey)).ToList();
-            result.FixtureCount = fixtures.Count;
-            result.RoomCount = fixtures.Select(f => f.LotKey).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            // Use the dominant nearby structural wall direction, not global axes
+            // of a rotated building. The fallback is the active view's direction.
+            double angle=RoutingAngle(obstacleSources,result.Shafts,view);
+            var toWorld=Transform.CreateRotation(XYZ.BasisZ,angle);
+            var toRoute=toWorld.Inverse;
             int totalPairs = result.Shafts.Sum(s => fixtures.Count(f => string.Equals(f.LotKey, s.Shaft.LotKey, StringComparison.OrdinalIgnoreCase)));
             progress.Phase("Поиск маршрутов ГВС…", totalPairs);
             progressCount = 0;
@@ -409,59 +481,71 @@ namespace VKiPT.Utilities.GwsLength
                 var lotFixtures = fixtures.Where(f => string.Equals(f.LotKey, shaft.LotKey, StringComparison.OrdinalIgnoreCase)).ToList();
                 shaftResult.HasMatchingFixtures = lotFixtures.Count > 0;
                 shaftResult.MatchingFixtureCount = lotFixtures.Count;
-                if (lotFixtures.Count == 0) continue;
-
-                var routeObstacles = obstacles
-                    .Where(o => o.Bounds.MinZ <= shaft.RouteZ + GeometryTolerance && o.Bounds.MaxZ >= shaft.RouteZ - GeometryTolerance)
-                    .Select(o => new RouteRect(ToMm(o.Bounds.MinX), ToMm(o.Bounds.MinY), ToMm(o.Bounds.MaxX), ToMm(o.Bounds.MaxY)))
-                    .ToList();
-
-                foreach (GwsFixture fixture in lotFixtures)
+                if(lotFixtures.Count==0)
+                {
+                    result.UnknownShaftIds.Add(shaft.Element.Id);
+                    result.ShaftIssues.Add(shaft.DisplayName+": нет подтверждённых приборов в лоте");
+                    continue;
+                }
+                var routeObstacles=new List<RouteRect>();
+                foreach(var obstacle in obstacles.Where(o=>o.Bounds.MinZ<=shaft.RouteZ+GeometryTolerance&&o.Bounds.MaxZ>=shaft.RouteZ-GeometryTolerance&&
+                    o.Bounds.MinX<=shaft.Point.X+Mm(Math.Max(settings.SearchRadiusMm,settings.MaxRouteLengthMm)+settings.ObstacleClearanceMm)&&o.Bounds.MaxX>=shaft.Point.X-Mm(Math.Max(settings.SearchRadiusMm,settings.MaxRouteLengthMm)+settings.ObstacleClearanceMm)&&
+                    o.Bounds.MinY<=shaft.Point.Y+Mm(Math.Max(settings.SearchRadiusMm,settings.MaxRouteLengthMm)+settings.ObstacleClearanceMm)&&o.Bounds.MaxY>=shaft.Point.Y-Mm(Math.Max(settings.SearchRadiusMm,settings.MaxRouteLengthMm)+settings.ObstacleClearanceMm)))
                 {
                     CheckCancel(cancelRequested);
-                    double dx = fixture.Point.X - shaft.Point.X;
-                    double dy = fixture.Point.Y - shaft.Point.Y;
-                    double radiusDistance = Math.Sqrt(dx * dx + dy * dy);
-                    if (radiusDistance > Mm(settings.SearchRadiusMm) + GeometryTolerance)
-                    {
-                        progress.Report(++progressCount);
-                        continue;
-                    }
-                    double drop = ToMm(shaft.RouteZ - (fixture.FloorZ + Mm(fixture.DropMm)));
-                    double horizontalBudget = settings.MaxRouteLengthMm - shaft.RiseMm - drop;
-                    if (drop < 0 || horizontalBudget <= 0)
-                    {
-                        progress.Report(++progressCount);
-                        continue;
-                    }
-                    var start = new RoutePoint(ToMm(shaft.Point.X), ToMm(shaft.Point.Y));
-                    var end = new RoutePoint(ToMm(fixture.Point.X), ToMm(fixture.Point.Y));
-                    RoutePlan plan = GwsRoutePlanner.Find(start, end, routeObstacles,
-                        settings.ObstacleClearanceMm, settings.GridStepMm, horizontalBudget);
-                    if (plan.Success)
-                    {
-                        var candidate = new GwsRouteCandidate
-                        {
-                            Shaft = shaft,
-                            Fixture = fixture,
-                            Plan = plan,
-                            RiseMm = shaft.RiseMm,
-                            HorizontalMm = plan.LengthMm,
-                            DropMm = drop,
-                            TotalMm = shaft.RiseMm + plan.LengthMm + drop
-                        };
-                        if (candidate.TotalMm <= settings.MaxRouteLengthMm + 1e-6)
-                            shaftResult.Reachable.Add(candidate);
-                    }
-                    progress.Report(++progressCount);
+                    routeObstacles.AddRange(SliceObstacles(obstacle,shaft.RouteZ,toRoute));
                 }
-
-                if (shaftResult.Reachable.Count > 0)
-                    shaftResult.DisplayRoute = shaftResult.Reachable.OrderByDescending(x => x.TotalMm).First();
+                foreach(GwsFixture fixture in lotFixtures)
+                {
+                    CheckCancel(cancelRequested);
+                    progress.Report(++progressCount);
+                    string prefix=fixture.FamilyName+" ID "+fixture.ElementId+": ";
+                    double dx=fixture.Point.X-shaft.Point.X,dy=fixture.Point.Y-shaft.Point.Y;
+                    double radius=ToMm(Math.Sqrt(dx*dx+dy*dy));
+                    if(!fixture.FloorKnown)
+                    {shaftResult.UnknownPairs++;shaftResult.PairDetails.Add(prefix+"не определён УЧП");continue;}
+                    double drop=ToMm(shaft.RouteZ-(fixture.FloorZ+Mm(fixture.DropMm)));
+                    double lower=shaft.RiseMm+radius+Math.Abs(drop);
+                    string values=$"подъём {shaft.RiseMm/1000:0.00}; минимум в плане {radius/1000:0.00}; опуск {drop/1000:0.00}; минимум всего {lower/1000:0.00} м";
+                    // Euclidean lower bound is independent of route orientation/mesh.
+                    if(drop<0)
+                    {shaftResult.UnknownPairs++;shaftResult.PairDetails.Add(prefix+"точка прибора выше горизонтальной трассы; "+values);continue;}
+                    if(lower>settings.MaxRouteLengthMm+1e-6)
+                    {shaftResult.ProvenTooLong++;shaftResult.PairDetails.Add(prefix+"превышение предела; "+values);continue;}
+                    if(radius>settings.SearchRadiusMm+1e-6)
+                    {shaftResult.UnknownPairs++;shaftResult.PairDetails.Add(prefix+"вне радиуса поиска; "+values);continue;}
+                    double budget=settings.MaxRouteLengthMm-shaft.RiseMm-drop;
+                    var sp=toRoute.OfPoint(shaft.Point);var ep=toRoute.OfPoint(fixture.Point);
+                    var start=new RoutePoint(ToMm(sp.X),ToMm(sp.Y));var end=new RoutePoint(ToMm(ep.X),ToMm(ep.Y));
+                    var plan=GwsRoutePlanner.Find(start,end,routeObstacles,settings.ObstacleClearanceMm,settings.GridStepMm,budget);
+                    if(!plan.Success)
+                    {
+                        shaftResult.UnknownPairs++;
+                        shaftResult.PairDetails.Add(prefix+plan.Error+"; "+values+"; остаток на горизонталь "+(budget/1000).ToString("0.00")+" м");
+                        continue;
+                    }
+                    // Restore host XY for the renderer. Length stays in the orthogonal routing frame.
+                    plan.Points=plan.Points.Select(p=>{
+                        XYZ world=toWorld.OfPoint(new XYZ(Mm(p.X),Mm(p.Y),0));
+                        return new RoutePoint(ToMm(world.X),ToMm(world.Y));
+                    }).ToList();
+                    var candidate=new GwsRouteCandidate{Shaft=shaft,Fixture=fixture,Plan=plan,RiseMm=shaft.RiseMm,
+                        HorizontalMm=plan.LengthMm,DropMm=drop,TotalMm=shaft.RiseMm+plan.LengthMm+drop};
+                    if(candidate.TotalMm<=settings.MaxRouteLengthMm+1e-6)
+                    {
+                        shaftResult.Reachable.Add(candidate);
+                        shaftResult.PairDetails.Add(prefix+"маршрут "+(candidate.TotalMm/1000).ToString("0.00")+" м; "+values);
+                    }
+                    else {shaftResult.UnknownPairs++;shaftResult.PairDetails.Add(prefix+"маршрут длиннее предела; более короткий не подтверждён");}
+                }
+                if(shaftResult.Reachable.Count>0)
+                    shaftResult.DisplayRoute=shaftResult.Reachable.OrderByDescending(x=>x.TotalMm).First();
+                else if(GwsRoutePlanner.CanMarkTooLong(lotFixtures.Count,shaftResult.ProvenTooLong,uncertainLots.Contains(shaft.LotKey)))
+                    result.FailedShaftIds.Add(shaft.Element.Id);
                 else
                 {
-                    result.FailedShaftIds.Add(shaft.Element.Id);
-                    result.Warnings.Add("От шахты «" + shaft.DisplayName + "» не найдено ни одного допустимого маршрута ГВС в лоте " + shaft.LotName + " №" + shaft.LotNumber + ".");
+                    result.UnknownShaftIds.Add(shaft.Element.Id);
+                    result.ShaftIssues.Add(shaft.DisplayName+": допустимый маршрут не подтверждён; превышение "+(settings.MaxRouteLengthMm/1000).ToString("0.##")+" м не доказано.");
                 }
             }
 
@@ -485,7 +569,7 @@ namespace VKiPT.Utilities.GwsLength
             return result;
         }
 
-        List<GwsSolidItem> CollectSolids(GwsModelSource source, IList<BuiltInCategory> categories)
+        List<GwsSolidItem> CollectSolids(GwsModelSource source, IList<BuiltInCategory> categories,GwsFloorScope scope,bool floor)
         {
             var result = new List<GwsSolidItem>();
             var filter = new ElementMulticategoryFilter(categories);
@@ -496,6 +580,7 @@ namespace VKiPT.Utilities.GwsLength
                 try { bb = element.get_BoundingBox(null); } catch { }
                 if (bb == null) continue;
                 Box bounds = Box.FromBoundingBox(bb, source.ToHost);
+                if(floor?!scope.NearFloor(bounds):!scope.Intersects(bounds))continue;
                 List<Solid> solids = GetSolids(element);
                 if (solids.Count == 0) continue;
                 result.Add(new GwsSolidItem { Element = element, Source = source, Bounds = bounds, Solids = solids });
@@ -503,7 +588,7 @@ namespace VKiPT.Utilities.GwsLength
             return result;
         }
 
-        List<GwsObstacle> CollectObstacles(GwsModelSource source)
+        List<GwsObstacle> CollectObstacles(GwsModelSource source,GwsFloorScope scope)
         {
             var categories = new List<BuiltInCategory>();
             if (settings.UseWalls) categories.Add(BuiltInCategory.OST_Walls);
@@ -526,8 +611,9 @@ namespace VKiPT.Utilities.GwsLength
                 try { bb = element.get_BoundingBox(null); } catch { }
                 if (bb == null) continue;
                 Box bounds = Box.FromBoundingBox(bb, source.ToHost);
+                if(!scope.Intersects(bounds))continue;
                 if (bounds.MaxX - bounds.MinX < GeometryTolerance || bounds.MaxY - bounds.MinY < GeometryTolerance) continue;
-                result.Add(new GwsObstacle { Bounds = bounds, Category = element.Category?.Name ?? "", Name = element.Name });
+                result.Add(new GwsObstacle { Bounds = bounds, Element=element,Source=source,Category = element.Category?.Name ?? "", Name = element.Name });
             }
             return result;
         }
@@ -594,6 +680,118 @@ namespace VKiPT.Utilities.GwsLength
                 return source == null ? local : source.ToHost.OfPoint(local);
             }
             catch { return null; }
+        }
+
+        double? FloorAt(GwsSolidIndex index,GwsFloorScope scope,XYZ point,XYZ roomPoint)
+        {
+            double top=scope.Elevation+Math.Min(scope.FloorTolerance,Mm(settings.FloorProbeAboveMm));
+            double bottom=scope.Elevation-Math.Min(scope.FloorTolerance,Mm(settings.FloorSearchDepthMm));
+            var value=HighestFloorBelow(index,point.X,point.Y,top,bottom);
+            if(!value.HasValue&&roomPoint.DistanceTo(point)>GeometryTolerance)
+                value=HighestFloorBelow(index,roomPoint.X,roomPoint.Y,top,bottom);
+            return value;
+        }
+
+        double? NearbyFloor(GwsSolidIndex floors,GwsFloorScope scope,GwsRoomIndex rooms,GwsRoomRecord room,XYZ point)
+        {
+            foreach(double radius in new[]{250d,500d,750d,1000d})
+            {
+                var hits=new List<double>();
+                for(int i=0;i<8;i++)
+                {
+                    double a=i*Math.PI/4;
+                    var p=new XYZ(point.X+Mm(radius)*Math.Cos(a),point.Y+Mm(radius)*Math.Sin(a),point.Z);
+                    var matches=rooms.FindAtXY(p,Mm(settings.RoomProbeMm));
+                    if(matches.Count==0||matches.Any(r=>r.LotKey!=room.LotKey))continue;
+                    var z=FloorAt(floors,scope,p,p);
+                    if(z.HasValue)hits.Add(z.Value);
+                }
+                if(hits.Count>0)return hits.Max()-hits.Min()<=Mm(50)?(double?)hits.Max():null;
+            }
+            return null;
+        }
+
+        double? NearbySlab(GwsSolidIndex slabs,GwsRoomIndex rooms,GwsRoomRecord room,XYZ point,double lower,double upper)
+        {
+            var hits=new List<double>();
+            foreach(double radius in new[]{250d,500d,750d,1000d})
+            {
+                for(int i=0;i<8;i++)
+                {
+                    double a=i*Math.PI/4;
+                    var p=new XYZ(point.X+Mm(radius)*Math.Cos(a),point.Y+Mm(radius)*Math.Sin(a),point.Z);
+                    var matches=rooms.FindAtXY(p,Mm(settings.RoomProbeMm));
+                    if(matches.Count==0||matches.Any(r=>r.LotKey!=room.LotKey))continue;
+                    var z=NearestSlabUndersideAbove(slabs,p.X,p.Y,lower,upper);
+                    if(z.HasValue)hits.Add(z.Value);
+                }
+                if(hits.Count>0)return hits.Max()-hits.Min()<=Mm(50)?(double?)hits.Min():null;
+            }
+            return null;
+        }
+
+        double RoutingAngle(List<GwsModelSource> sources,List<GwsShaftResult> shafts,ViewPlan view)
+        {
+            double sx=0,sy=0;
+            foreach(var source in sources)
+            foreach(var wall in new FilteredElementCollector(source.Doc).OfClass(typeof(Wall)).Cast<Wall>())
+            {
+                if(!(wall.Location is LocationCurve lc)||!(lc.Curve is Line line))continue;
+                var a=source.ToHost.OfPoint(line.GetEndPoint(0));var b=source.ToHost.OfPoint(line.GetEndPoint(1));
+                var center=(a+b)*0.5;
+                if(!shafts.Any(x=>Math.Abs(center.Z-x.Shaft.FloorZ)<=Mm(1500)&&
+                    new XYZ(center.X-x.Shaft.Point.X,center.Y-x.Shaft.Point.Y,0).GetLength()<=Mm(settings.SearchRadiusMm+3000)))continue;
+                var d=b-a;double len=new XYZ(d.X,d.Y,0).GetLength();
+                if(len<Mm(1000))continue;
+                double theta=Math.Atan2(d.Y,d.X),w=Math.Min(len,Mm(6000));
+                sx+=w*Math.Cos(4*theta);sy+=w*Math.Sin(4*theta);
+            }
+            return Math.Abs(sx)+Math.Abs(sy)>GeometryTolerance?Math.Atan2(sy,sx)/4:Math.Atan2(view.RightDirection.Y,view.RightDirection.X);
+        }
+
+        IEnumerable<RouteRect> SliceObstacles(GwsObstacle obstacle,double z,Transform toRoute)
+        {
+            if(obstacle.Solids==null)obstacle.Solids=GetSolids(obstacle.Element);
+            var result=new List<RouteRect>();
+            bool unreliable=obstacle.Solids.Count==0;
+            foreach(var solid in obstacle.Solids)
+            {
+                // Use the actual solid section at pipe height, not the entire
+                // axis-aligned bounding box of an inclined/rotated wall.
+                var points=new List<XYZ>();
+                try
+                {
+                    foreach(Face face in solid.Faces)
+                    {
+                        var mesh=face.Triangulate();
+                        for(int i=0;i<mesh.NumTriangles;i++)
+                        {
+                            var triangle=mesh.get_Triangle(i);
+                            var vertices=Enumerable.Range(0,3).Select(k=>obstacle.Source.ToHost.OfPoint(triangle.get_Vertex(k))).ToArray();
+                            for(int k=0;k<3;k++)
+                            {
+                                XYZ a=vertices[k],b=vertices[(k+1)%3];
+                                if(Math.Abs(a.Z-z)<=GeometryTolerance)points.Add(toRoute.OfPoint(a));
+                                if((a.Z<z&&b.Z>z)||(a.Z>z&&b.Z<z))
+                                    points.Add(toRoute.OfPoint(a+(b-a)*((z-a.Z)/(b.Z-a.Z))));
+                            }
+                        }
+                    }
+                }
+                catch{points.Clear();unreliable=true;}
+                if(points.Count>0)
+                    result.Add(new RouteRect(ToMm(points.Min(p=>p.X)),ToMm(points.Min(p=>p.Y)),ToMm(points.Max(p=>p.X)),ToMm(points.Max(p=>p.Y))));
+            }
+            if(unreliable||result.Count==0)
+            {
+                // No reliable section: retain conservative bounding box, never
+                // silently drop a potentially obstructing structural element.
+                var bounds=obstacle.Bounds;
+                var corners=(from x in new[]{bounds.MinX,bounds.MaxX} from y in new[]{bounds.MinY,bounds.MaxY}
+                    select toRoute.OfPoint(new XYZ(x,y,z))).ToList();
+                result.Add(new RouteRect(ToMm(corners.Min(p=>p.X)),ToMm(corners.Min(p=>p.Y)),ToMm(corners.Max(p=>p.X)),ToMm(corners.Max(p=>p.Y))));
+            }
+            return result;
         }
 
         static double? HighestFloorBelow(GwsSolidIndex index, double x, double y, double fromZ, double toZ)
@@ -667,6 +865,9 @@ namespace VKiPT.Utilities.GwsLength
         sealed class GwsObstacle
         {
             public Box Bounds;
+            public Element Element;
+            public GwsModelSource Source;
+            public List<Solid> Solids;
             public string Category, Name;
         }
     }
