@@ -1,0 +1,67 @@
+name: Publish WFAS Tools 4.8.11 test release
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-4.8.11-test.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-4.8.11-test]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Publish only the already verified packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = 'avdeev-dev/Revit_WSAFTools-public'
+          test "$(gh api "repos/$GH_REPO/actions/runs/49157935570" --jq .conclusion)" = success
+          test "$(gh api "repos/$GH_REPO/actions/runs/49157935570" --jq .head_sha)" = b4e65e4f55008fa6b63b13a7f28ede9e0ea49d17
+          mkdir -p "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          localzip=WFAS_Tools_4.8.11_LOCAL_UPDATE_Revit2024.zip
+          fullzip=WFAS_Tools_4.8.11_FullInstall_Revit2024.zip
+          gh api "repos/$GH_REPO/actions/artifacts/16694871431/zip" > "$localzip"
+          gh api "repos/$GH_REPO/actions/artifacts/16694811755/zip" > "$fullzip"
+          printf '%s  %s\n' a0d4a11f2e4b33ae4563509a403a0e836cf9a671208e34a61db52682cc681552 "$localzip" 47707c16d3974e7a24cf15bfa973ec0605c13cd6da469465c7517875f857bea7 "$fullzip" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          python3 - "$localzip" "$fullzip" <<'PY'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert z.testzip() is None
+              assert any(n.startswith('LOCAL_UPDATE/') for n in z.namelist())
+          with zipfile.ZipFile(sys.argv[2]) as z:
+              assert z.testzip() is None
+              assert any(n.startswith('PAYLOAD/') for n in z.namelist())
+              info=z.read('BUILD_INFO.txt').decode('utf-8-sig')
+              for expected in ('Version=4.8.11','Revit=2024','Commit=3406ffd648d4cfd8cf2b1a72c7e0ad9cafe47e6a'):
+                  assert expected in info.splitlines()
+          PY
+          cat > RELEASE_NOTES.md <<'EOF'
+          ## WFAS_Tools 4.8.11 — тестовая сборка Revit 2024
+          - Расчёт длины ГВС: текущий уровень и выбранные лоты, причины отказа, отдельный статус неопределённости.
+          - Мультилента 2.0: доступна в режиме «Тест».
+          - Мультипостроение: обработка прямого продолжения труб и расширенный журнал.
+          - Core 4.8.11, Loader 4.7.11, Bootstrap 3.0.1.
+          - LOCAL_UPDATE и полный комплект CMD — исходные проверенные архивы CI, без пересборки. В полном архиве также находится внутренний ZIP для установки.
+          - Для обновления распаковать LOCAL_UPDATE и указать его в центре обновлений. После обновления перезапустить Revit.
+          - Практическая приёмка инженерных функций в Revit ещё не завершена. Не предназначено для массового развёртывания.
+          - CI: https://github.com/avdeev-dev/Revit_WSAFTools-public/actions/runs/49157935570
+          - Исходный commit пакетов: 3406ffd648d4cfd8cf2b1a72c7e0ad9cafe47e6a
+          EOF
+          # Never replace an already published version or overwrite existing assets.
+          if gh release view v4.8.11 >/dev/null 2>&1; then
+            echo 'Release already exists; refusing to overwrite' >&2
+            exit 1
+          fi
+          gh release create v4.8.11 "$localzip" "$fullzip" SHA256SUMS.txt --target 3406ffd648d4cfd8cf2b1a72c7e0ad9cafe47e6a --title 'WFAS_Tools 4.8.11 — Revit 2024 (тестовая сборка)' --notes-file RELEASE_NOTES.md --draft --prerelease --latest=false
+          gh release edit v4.8.11 --draft=false --prerelease --latest=false
+          gh release view v4.8.11 --json url,isPrerelease,isDraft,assets
