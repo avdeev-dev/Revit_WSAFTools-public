@@ -138,9 +138,9 @@ namespace VKiPT.Utilities
                     .Select(u=>Parse(o.Format,sys,u.Existing)).Where(value=>value.HasValue).Select(value=>value.Value).ToList();
                 var requests=ordered.Select((u,index)=>new RiserNumberRequest(index,Parse(o.Format,sys,u.Existing),u.ExistingZ)).ToList();
                 var numbers=RiserContinuityPolicy.AssignNumbers(requests,reserved,start,keep);
-                for(int i=0;i<ordered.Count;i++)
+                for(int rootIndex=0;rootIndex<ordered.Count;rootIndex++)
                 {
-                    var u=ordered[i];int number=numbers[i];
+                    var u=ordered[rootIndex];int number=numbers[rootIndex];
                     if(keep&&Parse(o.Format,sys,u.Existing)==number)u.NewValue=u.Existing;
                     else
                     {
