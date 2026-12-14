@@ -42,6 +42,31 @@ namespace VKiPT.Utilities.GwsLength
         const double Epsilon = 1e-7;
         public static bool LevelMatches(double linkedElevation,double activeElevation,double tolerance)
             =>Finite(linkedElevation)&&Finite(activeElevation)&&Finite(tolerance)&&tolerance>=0&&Math.Abs(linkedElevation-activeElevation)<=tolerance+Epsilon;
+        // A probe that overlaps several lot identities is not evidence of access.
+        public static string SingleLotKey(IEnumerable<string> keys)
+        {
+            string only=null;
+            foreach(string key in keys)
+            {
+                if(string.IsNullOrEmpty(key))continue;
+                if(only==null)only=key;
+                else if(!string.Equals(only,key,StringComparison.OrdinalIgnoreCase))return null;
+            }
+            return only;
+        }
+
+        // All lengths are in millimetres. Prefer the next occupied AR story;
+        // when unavailable, the current room extent can override an auxiliary host level.
+        public static double SlabSearchUpper(double roomLevel,double hostUpper,double roomTop,
+            IEnumerable<double> occupiedLevels,double connection,double searchHeight,double tolerance)
+        {
+            double next=double.PositiveInfinity;
+            foreach(double level in occupiedLevels)
+                if(Finite(level)&&level>roomLevel+1800&&level<next)next=level;
+            double storyUpper=Finite(next)?next:Math.Max(hostUpper,roomTop);
+            return Math.Min(storyUpper+tolerance,connection+searchHeight);
+        }
+
         public static bool CanMarkTooLong(int fixtureCount,int provenTooLong,bool uncertainMembership)
             =>fixtureCount>0&&provenTooLong==fixtureCount&&!uncertainMembership;
 

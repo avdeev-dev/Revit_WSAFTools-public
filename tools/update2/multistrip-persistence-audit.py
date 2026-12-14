@@ -97,3 +97,9 @@ print("PASS: GWS active-floor and selected-lot contracts; proven length separate
 assert 'DEFER fitting:' in multi and 'preserveIndividualSlope' in read("src/Core/MultiBuild/MultiBuildGeometry.cs")
 assert 'probeZ<shaftBounds.MinZ' in gws and 'шахта относится к другому уровню' not in gws
 print("PASS: multistory shaft geometry and deferred fitting with individual pipe slope")
+
+# 4.8.13: shared shafts and slab search must remain connected to analysis.
+for token in ("FindShaftLots(shaftBounds", "GwsRoutePlanner.SlabSearchUpper", "shaftResult.LotShafts", "shaftResult.ConfirmedLots", "selectedLots.Add(room.LotKey)", "maxSlabZ", "shaftResult.IncompleteGeometry"):
+    if token not in gws:
+        raise SystemExit("GWS shared shaft/slab search regression: "+token)
+print("PASS: GWS multi-lot and slab search integration")

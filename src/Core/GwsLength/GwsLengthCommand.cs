@@ -122,7 +122,7 @@ namespace VKiPT.Utilities.GwsLength
             string shaftDetails = analysis.Shafts.Count == 0 ? "" :
                 "\n\nПо шахтам (доступные / приборов в лоте):\n" +
                 string.Join("\n", analysis.Shafts.Take(8).Select(x => x.Shaft.DisplayName + ": " +
-                    x.Reachable.Count + " / " + x.MatchingFixtureCount +
+                    x.Reachable.Count + " / " + x.MatchingFixtureCount + " (лотов: "+x.ConfirmedLots.Count+")" +
                     (x.DisplayRoute != null ? " — " + (x.DisplayRoute.TotalMm / 1000.0).ToString("0.00", System.Globalization.CultureInfo.CurrentCulture) + " м" : "")));
             string assignments = analysis.Assignments.Count == 0 ? "" :
                 "\n\nНазначение приборов (первые 8):\n" +
@@ -140,7 +140,8 @@ namespace VKiPT.Utilities.GwsLength
             try
             {
                 report=LogSender.SavePreview("WFAS GWS "+VersionInfo.Version+"\nУровень: "+analysis.LevelName+
-                    "\nШахты: "+selectedShafts+"; приборы: "+analysis.FixtureCount+shaftDetails+issues+pairs+
+                    "\nШахты: "+selectedShafts+"; приборы: "+analysis.FixtureCount+
+                    "\nПолы АР: "+analysis.FloorCount+"; плиты КР: "+analysis.SlabCount+"; препятствия: "+analysis.ObstacleCount+shaftDetails+issues+pairs+
                     "\n\nВсе замечания:\n"+string.Join("\n",analysis.Warnings));
             }
             catch(Exception ex){warnings+="\nНе удалось сохранить подробный отчёт: "+ex.Message;}

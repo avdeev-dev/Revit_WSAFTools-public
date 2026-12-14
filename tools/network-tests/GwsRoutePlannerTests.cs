@@ -52,6 +52,12 @@ internal static class GwsRoutePlannerTests
         check(GwsRoutePlanner.LevelMatches(19800,19450,600),"GWS architecture floor offset");
         check(!GwsRoutePlanner.LevelMatches(15950,19450,600)&&!GwsRoutePlanner.LevelMatches(22950,19450,600),"GWS adjacent stories rejected");
         check(!GwsRoutePlanner.LevelMatches(double.NaN,19450,600),"GWS rejects invalid transformed elevation");
+        check(GwsRoutePlanner.SingleLotKey(new[]{"A","a"})=="A","GWS same lot duplicate rooms");
+        check(GwsRoutePlanner.SingleLotKey(new[]{"A","B"})==null,"GWS overlapping sample does not select arbitrary lot");
+        check(GwsRoutePlanner.SingleLotKey(new[]{"A"})=="A"&&GwsRoutePlanner.SingleLotKey(new[]{"B"})=="B","GWS separate shaft-side samples confirm both lots independently");
+        check(GwsRoutePlanner.SlabSearchUpper(19450,21450,22300,new[]{19450d,22950d,26450d},21050,10000,600)==23550,"GWS real upper AR storey overrides auxiliary host level");
+        check(GwsRoutePlanner.SlabSearchUpper(19450,21450,22450,new double[0],21050,10000,600)==23050,"GWS room height fallback without next occupied level");
+        check(GwsRoutePlanner.SlabSearchUpper(19450,21450,22450,new[]{19450d,22950d,26450d},21050,1800,600)==22850,"GWS configured slab search maximum");
         check(GwsRoutePlanner.CanMarkTooLong(3,3,false),"GWS all three lower bounds exceed limit");
         check(!GwsRoutePlanner.CanMarkTooLong(3,2,false),"GWS unknown pair is not proof of excess");
         check(!GwsRoutePlanner.CanMarkTooLong(0,0,false),"GWS empty lot is not proof of excess");
