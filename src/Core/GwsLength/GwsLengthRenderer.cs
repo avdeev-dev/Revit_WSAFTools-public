@@ -43,17 +43,7 @@ namespace VKiPT.Utilities.GwsLength
             {
                 if (cancelRequested()) throw new OperationCanceledException("Создание трасс ГВС отменено.");
                 if (settings.DrawAllRoutes) routes.AddRange(shaft.Reachable);
-                else
-                {
-                    // Preserve the farthest assigned (or reachable) route per lot.
-                    // A shared shaft has one physical identity but several service areas.
-                    foreach(var lot in shaft.Reachable.GroupBy(x=>x.Shaft.LotKey,StringComparer.OrdinalIgnoreCase))
-                    {
-                        var assigned=analysis.Assignments.Where(x=>x.Shaft.Element.Id==shaft.Shaft.Element.Id&&
-                            string.Equals(x.Shaft.LotKey,lot.Key,StringComparison.OrdinalIgnoreCase)).ToList();
-                        routes.Add((assigned.Count>0?assigned:lot.ToList()).OrderByDescending(x=>x.TotalMm).First());
-                    }
-                }
+                else if (shaft.DisplayRoute != null) routes.Add(shaft.DisplayRoute);
             }
 
             TextNoteType textType = routes.Count > 0 ? GetTextType(doc, schema) : null;
@@ -77,7 +67,8 @@ namespace VKiPT.Utilities.GwsLength
                 }
 
                 XYZ labelPoint = LabelPoint(points, z);
-                string text = "Подъём " + Format(route.RiseMm) + " м + горизонталь " + Format(route.HorizontalMm) +
+                string text = (route.InitialDropMm > 0 ? "Опуск от узла " + Format(route.InitialDropMm) + " м + " : "") +
+                    "Подъём " + Format(route.RiseMm) + " м + горизонталь " + Format(route.HorizontalMm) +
                     " м + опуск " + Format(route.DropMm) + " м = " + Format(route.TotalMm) + " м\n" +
                     route.Shaft.DisplayName + " → " + route.Fixture.FamilyName + " / " + route.Fixture.TypeName +
                     "\nЛот "+route.Shaft.LotName+" №"+route.Shaft.LotNumber;

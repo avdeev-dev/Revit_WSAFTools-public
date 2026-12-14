@@ -67,6 +67,40 @@ namespace VKiPT.Utilities.GwsLength
             return Math.Min(storyUpper+tolerance,connection+searchHeight);
         }
 
+        // One shaft belongs to exactly one lot on this story. Multiple geometrical
+        // candidates need an explicit choice; never fan out or infer by order.
+        public static string ResolveShaftLot(IEnumerable<string> candidates,string chosen)
+        {
+            var keys=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach(string key in candidates)if(!string.IsNullOrEmpty(key))keys.Add(key);
+            if(keys.Count==1)foreach(string key in keys)return key;
+            if(keys.Count>1&&!string.IsNullOrEmpty(chosen))
+                foreach(string key in keys)
+                    if(string.Equals(key,chosen,StringComparison.OrdinalIgnoreCase))return key;
+            return null;
+        }
+
+        // All distances in mm; preserve the requirement that the route is above the meter.
+        public static bool TryShaftVerticalLengths(double connectionHeight,double routeHeight,
+            bool enabled,double configuredDrop,out double initialDrop,out double rise)
+        {
+            initialDrop=0;rise=0;
+            if(!Finite(connectionHeight)||!Finite(routeHeight)||connectionHeight<0||routeHeight<=connectionHeight)return false;
+            if(enabled)
+            {
+                if(!Finite(configuredDrop)||configuredDrop<0||configuredDrop>connectionHeight)return false;
+                initialDrop=configuredDrop;
+            }
+            rise=routeHeight-(connectionHeight-initialDrop);
+            return Finite(rise);
+        }
+
+        public static double RouteLength(double initialDrop,double rise,double horizontal,double fixtureDrop)
+            => initialDrop+rise+horizontal+fixtureDrop;
+
+        public static double HorizontalBudget(double maxLength,double initialDrop,double rise,double fixtureDrop)
+            =>maxLength-initialDrop-rise-fixtureDrop;
+
         public static bool CanMarkTooLong(int fixtureCount,int provenTooLong,bool uncertainMembership)
             =>fixtureCount>0&&provenTooLong==fixtureCount&&!uncertainMembership;
 

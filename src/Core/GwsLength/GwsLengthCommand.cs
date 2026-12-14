@@ -74,7 +74,8 @@ namespace VKiPT.Utilities.GwsLength
                 {
                     progress.Show(owner);
                     analysis = new GwsLengthAnalyzer(settings).Run(doc, view, arSources, krSources, shafts,
-                        progress, () => progress.CancelRequested);
+                        progress, () => progress.CancelRequested,
+                        (shaft,lots)=>ChooseShaftLot(commandData.Application.MainWindowHandle,shaft,lots));
 
                     if (progress.CancelRequested) throw new OperationCanceledException("Расчёт отменён.");
 
@@ -115,6 +116,33 @@ namespace VKiPT.Utilities.GwsLength
             }
         }
 
+        static string ChooseShaftLot(IntPtr owner,Element shaft,IList<GwsShaftLot> lots)
+        {
+            var dialog=new FluentDialog(owner,"Выбор лота шахты",620,430,480,300);
+            var panel=new System.Windows.Controls.StackPanel();
+            panel.Children.Add(dialog.Text("Шахта примыкает к нескольким лотам текущего этажа. Выберите один обслуживаемый лот. Отмена оставит эту шахту неопределённой.",12,dialog.Muted));
+            panel.Children.Add(dialog.Text(shaft.Name+" (ID "+shaft.Id.Value+")",12));
+            var buttons=new List<System.Windows.Controls.RadioButton>();
+            foreach(var lot in lots)
+            {
+                var radio=new System.Windows.Controls.RadioButton{
+                    Content=dialog.Text(lot.Room.LotName+" №"+lot.Room.LotNumber+" — "+lot.Room.Source.DisplayName,12),
+                    GroupName="GwsShaftLot",Margin=new System.Windows.Thickness(4,8,4,8),
+                    Foreground=dialog.Ink,IsChecked=false
+                };
+                buttons.Add(radio);
+                panel.Children.Add(radio);
+            }
+            dialog.SetBody(dialog.Scroll(panel));
+            int chosen=-1;
+            dialog.SetActions("Выбрать лот",()=>
+            {
+                chosen=buttons.FindIndex(b=>b.IsChecked==true);
+                return chosen>=0;
+            });
+            return dialog.ShowDialog()==true&&chosen>=0?lots[chosen].Room.LotKey:null;
+        }
+
         static void ShowSummary(int selectedShafts, GwsAnalysisResult analysis, GwsRenderResult rendered)
         {
             int reachableShafts = analysis.Shafts.Count(x => x.Reachable.Count > 0);
@@ -122,7 +150,7 @@ namespace VKiPT.Utilities.GwsLength
             string shaftDetails = analysis.Shafts.Count == 0 ? "" :
                 "\n\nПо шахтам (доступные / приборов в лоте):\n" +
                 string.Join("\n", analysis.Shafts.Take(8).Select(x => x.Shaft.DisplayName + ": " +
-                    x.Reachable.Count + " / " + x.MatchingFixtureCount + " (лотов: "+x.ConfirmedLots.Count+")" +
+                    x.Reachable.Count + " / " + x.MatchingFixtureCount + " (лот: "+x.Shaft.LotName+" №"+x.Shaft.LotNumber+")" +
                     (x.DisplayRoute != null ? " — " + (x.DisplayRoute.TotalMm / 1000.0).ToString("0.00", System.Globalization.CultureInfo.CurrentCulture) + " м" : "")));
             string assignments = analysis.Assignments.Count == 0 ? "" :
                 "\n\nНазначение приборов (первые 8):\n" +

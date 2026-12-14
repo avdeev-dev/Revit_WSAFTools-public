@@ -103,3 +103,13 @@ for token in ("FindShaftLots(shaftBounds", "GwsRoutePlanner.SlabSearchUpper", "s
     if token not in gws:
         raise SystemExit("GWS shared shaft/slab search regression: "+token)
 print("PASS: GWS multi-lot and slab search integration")
+
+# 4.8.14: optional initial down-leg and exclusive shaft-lot assignment.
+gws_settings=read("src/Core/GwsLength/GwsLengthSettings.cs")
+gws_dialog=read("src/Core/GwsLength/GwsLengthSettingsDialog.cs")
+for token in ("TryShaftVerticalLengths", "GwsRoutePlanner.RouteLength(shaft.InitialDropMm", "GwsRoutePlanner.HorizontalBudget(settings.MaxRouteLengthMm,shaft.InitialDropMm", "GwsRoutePlanner.ResolveShaftLot", "Take(1).ToList()"):
+    assert token in gws, "GWS initial drop or exclusive lot regression: "+token
+assert "UseShaftInitialDrop = false" in gws_settings and "ShaftInitialDropMm = 800" in gws_settings
+assert "initialMm > sh" in gws_dialog and "shaftInitialDrop.Box.IsEnabled = enabled" in gws_dialog
+assert "route.InitialDropMm" in gws_renderer and "ChooseShaftLot(" in gws_command
+print("PASS: GWS optional initial drop and one shaft / one lot integration")

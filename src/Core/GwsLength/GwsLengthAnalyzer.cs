@@ -152,8 +152,8 @@ namespace VKiPT.Utilities.GwsLength
             return found;
         }
 
-        // A shared shaft can have independently verified access to several lots.
-        // Overlapping room records at a single probe do not prove access to either.
+        // Collect candidate lots only. A single assignment is resolved per shaft
+        // and story before geometry or fixture analysis; overlapping probes are not evidence.
         public List<GwsShaftLot> FindShaftLots(Box box,XYZ point,double probe)
         {
             double margin=UnitUtils.ConvertToInternalUnits(250,UnitTypeId.Millimeters);
@@ -305,6 +305,7 @@ namespace VKiPT.Utilities.GwsLength
         public double FloorZ;
         public double SlabUndersideZ;
         public double RouteZ;
+        public double InitialDropMm;
         public double RiseMm;
         public string LotKey;
         public string LotName;
@@ -317,6 +318,7 @@ namespace VKiPT.Utilities.GwsLength
         public GwsShaft Shaft;
         public GwsFixture Fixture;
         public RoutePlan Plan;
+        public double InitialDropMm;
         public double RiseMm;
         public double HorizontalMm;
         public double DropMm;
@@ -366,7 +368,8 @@ namespace VKiPT.Utilities.GwsLength
 
         internal GwsAnalysisResult Run(Document hostDoc, ViewPlan view, IList<GwsModelSource> arSources,
             IList<GwsModelSource> krSources, IList<Element> shaftElements,
-            IProgressSink progress, Func<bool> cancelRequested)
+            IProgressSink progress, Func<bool> cancelRequested,
+            Func<Element,IList<GwsShaftLot>,string> chooseLot = null)
         {
             progress = progress ?? NullProgress.Instance;
             cancelRequested = cancelRequested ?? (() => false);
@@ -451,7 +454,18 @@ namespace VKiPT.Utilities.GwsLength
                     point=new XYZ((shaftBounds.MinX+shaftBounds.MaxX)/2,(shaftBounds.MinY+shaftBounds.MaxY)/2,probeZ);
                 var lots=roomIndex.FindShaftLots(shaftBounds,point,Mm(settings.RoomProbeMm));
                 if(lots.Count==0){Unknown("не найден однозначно подтверждённый лот на текущем уровне");continue;}
+                bool boundary=lots.Count>1;
+                string chosen=boundary&&chooseLot!=null?chooseLot(element,lots):null;
+                CheckCancel(cancelRequested);
+                string assignedKey=GwsRoutePlanner.ResolveShaftLot(lots.Select(x=>x.Room.LotKey),chosen);
+                if(assignedKey==null)
+                {
+                    Unknown("лот не выбран; кандидаты: "+string.Join("; ",lots.Select(x=>x.Room.LotName+" №"+x.Room.LotNumber+" ("+x.Room.Source.DisplayName+")")));
+                    continue;
+                }
+                lots=lots.Where(x=>string.Equals(x.Room.LotKey,assignedKey,StringComparison.OrdinalIgnoreCase)).Take(1).ToList();
                 var shaftResult=new GwsShaftResult();
+                if(boundary)shaftResult.PairDetails.Add("Лот на границе выбран вручную: "+lots[0].Room.LotName+" №"+lots[0].Room.LotNumber);
                 foreach(var lot in lots)
                 {
                     CheckCancel(cancelRequested);
@@ -476,7 +490,7 @@ namespace VKiPT.Utilities.GwsLength
                         floorZ=FloorAt(floors,scope,sample,sample);
                         if(floorZ.HasValue){roomPoint=sample;break;}
                     }
-                    if(!floorZ.HasValue&&lots.Count==1)floorZ=FloorAt(floors,scope,point,roomPoint);
+                    if(!floorZ.HasValue&&!boundary)floorZ=FloorAt(floors,scope,point,roomPoint);
                     if(!floorZ.HasValue)floorZ=NearbyFloor(floors,scope,roomIndex,room,roomPoint);
                     if(!floorZ.HasValue){LotIssue("не найден УЧП текущего этажа");continue;}
                     double baseConnectionZ=floorZ.Value+Mm(settings.ShaftConnectionMm);
@@ -491,19 +505,21 @@ namespace VKiPT.Utilities.GwsLength
                         var z=NearestSlabUndersideAbove(slabs,sample.X,sample.Y,baseConnectionZ,ceilingLimit);
                         if(z.HasValue&&(!underside.HasValue||z.Value<underside.Value))underside=z;
                     }
-                    if(!underside.HasValue&&lots.Count==1)
+                    if(!underside.HasValue&&!boundary)
                         underside=NearestSlabUndersideAbove(slabs,point.X,point.Y,baseConnectionZ,ceilingLimit);
                     if(!underside.HasValue)
                         underside=NearbySlab(slabs,roomIndex,room,shaftBounds,point,baseConnectionZ,ceilingLimit);
                     string range="; диапазон Z "+ToMm(baseConnectionZ).ToString("0")+"…"+ToMm(ceilingLimit).ToString("0")+" мм; плит в индексе "+result.SlabCount;
                     if(!underside.HasValue){LotIssue("не найден низ перекрытия КР"+range);continue;}
                     double routeZ=underside.Value-Mm(settings.SlabClearanceMm);
-                    double rise=ToMm(routeZ-baseConnectionZ);
-                    if(rise<=0){LotIssue("недостаточная высота от подключения до перекрытия"+range);continue;}
-                    shaftResult.PairDetails.Add(label+": УЧП "+ToMm(floorZ.Value).ToString("0")+" мм, низ КР "+ToMm(underside.Value).ToString("0")+" мм"+range);
+                    if(!GwsRoutePlanner.TryShaftVerticalLengths(settings.ShaftConnectionMm,ToMm(routeZ-floorZ.Value),
+                        settings.UseShaftInitialDrop,settings.ShaftInitialDropMm,out double initialDrop,out double rise))
+                    {LotIssue("некорректная высота трассы или опуск от водомерного узла"+range);continue;}
+                    shaftResult.PairDetails.Add(label+": УЧП "+ToMm(floorZ.Value).ToString("0")+" мм, низ КР "+ToMm(underside.Value).ToString("0")+" мм"+
+                        "; опуск от узла "+initialDrop.ToString("0")+" мм; начало подъёма от УЧП "+(settings.ShaftConnectionMm-initialDrop).ToString("0")+" мм"+range);
                     shaftResult.LotShafts.Add(new GwsShaft
                     {
-                        Element=element,Point=point,FloorZ=floorZ.Value,SlabUndersideZ=underside.Value,RouteZ=routeZ,RiseMm=rise,
+                        Element=element,Point=point,FloorZ=floorZ.Value,SlabUndersideZ=underside.Value,RouteZ=routeZ,InitialDropMm=initialDrop,RiseMm=rise,
                         LotKey=room.LotKey,LotName=room.LotName,LotNumber=room.LotNumber,DisplayName=name
                     });
                 }
@@ -611,8 +627,8 @@ namespace VKiPT.Utilities.GwsLength
                     if(!fixture.FloorKnown)
                     {shaftResult.UnknownPairs++;shaftResult.PairDetails.Add(prefix+"не определён УЧП");continue;}
                     double drop=ToMm(shaft.RouteZ-(fixture.FloorZ+Mm(fixture.DropMm)));
-                    double lower=shaft.RiseMm+radius+Math.Abs(drop);
-                    string values=$"подъём {shaft.RiseMm/1000:0.00}; минимум в плане {radius/1000:0.00}; опуск {drop/1000:0.00}; минимум всего {lower/1000:0.00} м";
+                    double lower=GwsRoutePlanner.RouteLength(shaft.InitialDropMm,shaft.RiseMm,radius,Math.Abs(drop));
+                    string values=$"опуск от узла {shaft.InitialDropMm/1000:0.00}; подъём {shaft.RiseMm/1000:0.00}; минимум в плане {radius/1000:0.00}; опуск {drop/1000:0.00}; минимум всего {lower/1000:0.00} м";
                     // Euclidean lower bound is independent of route orientation/mesh.
                     if(drop<0)
                     {shaftResult.UnknownPairs++;shaftResult.PairDetails.Add(prefix+"точка прибора выше горизонтальной трассы; "+values);continue;}
@@ -620,7 +636,7 @@ namespace VKiPT.Utilities.GwsLength
                     {shaftResult.ProvenTooLong++;shaftResult.PairDetails.Add(prefix+"превышение предела; "+values);continue;}
                     if(radius>settings.SearchRadiusMm+1e-6)
                     {shaftResult.UnknownPairs++;shaftResult.PairDetails.Add(prefix+"вне радиуса поиска; "+values);continue;}
-                    double budget=settings.MaxRouteLengthMm-shaft.RiseMm-drop;
+                    double budget=GwsRoutePlanner.HorizontalBudget(settings.MaxRouteLengthMm,shaft.InitialDropMm,shaft.RiseMm,drop);
                     var sp=toRoute.OfPoint(shaft.Point);var ep=toRoute.OfPoint(fixture.Point);
                     var start=new RoutePoint(ToMm(sp.X),ToMm(sp.Y));var end=new RoutePoint(ToMm(ep.X),ToMm(ep.Y));
                     var plan=GwsRoutePlanner.Find(start,end,routeObstacles,settings.ObstacleClearanceMm,settings.GridStepMm,budget);
@@ -635,8 +651,8 @@ namespace VKiPT.Utilities.GwsLength
                         XYZ world=toWorld.OfPoint(new XYZ(Mm(p.X),Mm(p.Y),0));
                         return new RoutePoint(ToMm(world.X),ToMm(world.Y));
                     }).ToList();
-                    var candidate=new GwsRouteCandidate{Shaft=shaft,Fixture=fixture,Plan=plan,RiseMm=shaft.RiseMm,
-                        HorizontalMm=plan.LengthMm,DropMm=drop,TotalMm=shaft.RiseMm+plan.LengthMm+drop};
+                    var candidate=new GwsRouteCandidate{Shaft=shaft,Fixture=fixture,Plan=plan,InitialDropMm=shaft.InitialDropMm,RiseMm=shaft.RiseMm,
+                        HorizontalMm=plan.LengthMm,DropMm=drop,TotalMm=GwsRoutePlanner.RouteLength(shaft.InitialDropMm,shaft.RiseMm,plan.LengthMm,drop)};
                     if(candidate.TotalMm<=settings.MaxRouteLengthMm+1e-6)
                     {
                         shaftResult.Reachable.Add(candidate);
