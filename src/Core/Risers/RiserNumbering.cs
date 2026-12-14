@@ -91,16 +91,23 @@ namespace VKiPT.Utilities
             return result;
         }
 
-        /// <summary>Текущий номер стояка — самое частое непустое значение параметра у его труб.</summary>
+        /// <summary>Первый непустой номер снизу вверх по физическому стояку.</summary>
         public static void ReadExisting(IEnumerable<RiserUnit> units, string param)
         {
             foreach (var u in units)
-                u.Existing = u.Pipes
-                    .Select(p => p.LookupParameter(param))
-                    .Where(p => p != null && p.StorageType == StorageType.String)
-                    .Select(p => p.AsString()?.Trim())
-                    .Where(v => !string.IsNullOrEmpty(v))
-                    .GroupBy(v => v).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault();
+            {
+                var candidates=u.Pipes.Select(pipe=>
+                {
+                    var p=pipe.LookupParameter(param);
+                    return new RiserNumberAnchor(pipe.Id.Value,RiserModel.BottomZ(pipe),
+                        p!=null&&p.StorageType==StorageType.String?p.AsString():null);
+                }).ToList();
+                var anchor=RiserContinuityPolicy.LowestAnchor(candidates);
+                u.Existing=anchor?.Value;
+                u.ExistingZ=anchor?.Z??double.PositiveInfinity;
+                u.ExistingConflict=candidates.Where(x=>!string.IsNullOrWhiteSpace(x.Value))
+                    .Select(x=>x.Value.Trim()).Distinct(StringComparer.Ordinal).Count()>1;
+            }
         }
 
         // ------------------------------------------------------------------------------
@@ -113,6 +120,10 @@ namespace VKiPT.Utilities
             ReadExisting(m.Units, o.NumberParam);
             ReadExisting(m.ShortUnits, o.NumberParam);
             bool keep = o.Mode == RiserMode.KeepExisting;
+            rep.Notes.AddRange(m.Warnings);
+            if(keep)
+                foreach(var u in roots.SelectMany(x=>x.Subtree()).Where(x=>x.ExistingConflict))
+                    rep.Notes.Add("Разные номера по высоте стояка "+u.System+"; принят нижний номер "+u.Existing+".");
 
             // --- стояки
             foreach (var g in roots.GroupBy(r => r.System))
@@ -121,28 +132,22 @@ namespace VKiPT.Utilities
                 var ordered = Sort(g, u => u.Bottom, o);
                 int start = o.Mode == RiserMode.Rewrite ? 1 : (o.Start.TryGetValue(sys, out int st) ? st : 1);
 
-                if (keep)
+                var selected=new HashSet<RiserUnit>(ordered);
+                // Reserve existing root numbers outside the scope in all modes.
+                var reserved=m.Units.Where(u=>u.Parent==null&&u.System==sys&&!selected.Contains(u))
+                    .Select(u=>Parse(o.Format,sys,u.Existing)).Where(value=>value.HasValue).Select(value=>value.Value).ToList();
+                var requests=ordered.Select((u,index)=>new RiserNumberRequest(index,Parse(o.Format,sys,u.Existing),u.ExistingZ)).ToList();
+                var numbers=RiserContinuityPolicy.AssignNumbers(requests,reserved,start,keep);
+                for(int i=0;i<ordered.Count;i++)
                 {
-                    var selected = new HashSet<RiserUnit>(ordered);
-                    // номера стояков вне выбранной области заняты
-                    var taken = new HashSet<int>(m.Units
-                        .Where(u => u.Parent == null && u.System == sys && !selected.Contains(u))
-                        .Select(u => Parse(o.Format, sys, u.Existing)).Where(x => x.HasValue).Select(x => x.Value));
-                    int next = Math.Max(start - 1, taken.Concat(ordered.Select(u => Parse(o.Format, sys, u.Existing) ?? 0))
-                                                         .DefaultIfEmpty(0).Max()) + 1;
-                    var newOnes = new List<RiserUnit>();
-                    foreach (var u in ordered)
+                    var u=ordered[i];int number=numbers[i];
+                    if(keep&&Parse(o.Format,sys,u.Existing)==number)u.NewValue=u.Existing;
+                    else
                     {
-                        int? n = Parse(o.Format, sys, u.Existing);
-                        if (n.HasValue && taken.Add(n.Value)) u.NewValue = u.Existing;
-                        else newOnes.Add(u);   // новый стояк или дубликат номера (скопированный стояк)
+                        u.NewValue=Fmt(o.Format,sys,number);
+                        if(keep&&!string.IsNullOrEmpty(u.Existing))
+                            rep.Notes.Add("Номер "+u.Existing+" системы "+sys+" занят или не соответствует формату; присвоен "+u.NewValue+".");
                     }
-                    foreach (var u in newOnes) u.NewValue = Fmt(o.Format, sys, next++);
-                }
-                else
-                {
-                    int n = start;
-                    foreach (var u in ordered) u.NewValue = Fmt(o.Format, sys, n++);
                 }
 
                 int branches = 0;
@@ -184,7 +189,13 @@ namespace VKiPT.Utilities
 
             // --- запись
             var all = roots.SelectMany(r => r.Subtree()).Concat(o.NumberShort ? shorts : Enumerable.Empty<RiserUnit>())
-                           .Where(u => u.NewValue != null).ToList();
+                           .Where(u => u.NewValue != null).Distinct().ToList();
+            // A parameter write must have one owner. Do not silently overwrite.
+            var conflicts=new HashSet<ElementId>(all.SelectMany(u=>u.Elements.Select(e=>new{e.Id,u.NewValue}))
+                .GroupBy(x=>x.Id).Where(g=>g.Select(x=>x.NewValue).Distinct(StringComparer.Ordinal).Count()>1)
+                .Select(g=>g.Key));
+            if(conflicts.Count>0)rep.Notes.Add("Пропущены элементы с конфликтом номеров: "+conflicts.Count);
+            var written=new HashSet<ElementId>();
             pr.Phase("Запись номеров стояков…", all.Count);
             int i = 0;
             foreach (var u in all)
@@ -193,10 +204,12 @@ namespace VKiPT.Utilities
                 foreach (var e in u.Elements)
                 {
                     if (!o.IncludeFittings && !(e is MEPCurve)) continue;
+                    if(conflicts.Contains(e.Id)||!written.Add(e.Id))continue;
                     Parameter p = e.LookupParameter(o.NumberParam);
                     if (p == null || p.IsReadOnly || p.StorageType != StorageType.String) { rep.NoParam++; continue; }
                     if (p.AsString() == u.NewValue) { rep.Same++; continue; }
-                    p.Set(u.NewValue);
+                    if(!p.Set(u.NewValue))
+                        throw new InvalidOperationException("Revit не подтвердил запись номера элемента "+e.Id.Value+".");
                     rep.Changed++;
                 }
             }

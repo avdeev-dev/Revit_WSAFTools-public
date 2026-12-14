@@ -41,7 +41,9 @@ namespace VKiPT.Utilities
         public string System = "";
         public bool IsShort;
         public XYZ Bottom;
-        public string Existing;   // текущий номер (чаще всего встречающийся у труб стояка)
+        public string Existing;   // номер самого нижнего пронумерованного участка
+        public double ExistingZ = double.PositiveInfinity;
+        public bool ExistingConflict;
         public string NewValue;
         public IEnumerable<Element> Elements => Nodes.SelectMany(n => n.Elements);
         public IEnumerable<Pipe> Pipes => Elements.OfType<Pipe>();
@@ -68,6 +70,7 @@ namespace VKiPT.Utilities
         public List<RiserUnit> ShortUnits = new List<RiserUnit>();   // подъёмы/опуски
         public Dictionary<ElementId, RiserColumn> ColumnOf = new Dictionary<ElementId, RiserColumn>();
         public List<RiserNode> Nodes = new List<RiserNode>();
+        public List<string> Warnings = new List<string>();
 
         readonly Document _doc;
         readonly RiserModelOptions _o;
@@ -130,12 +133,12 @@ namespace VKiPT.Utilities
                 var list = new List<(ElementId, XYZ)>();
                 foreach (Connector c in Connectors(e))
                 {
-                    if (!c.IsConnected) continue;
+                    if (c.ConnectorType == ConnectorType.Logical || c.Domain != Domain.DomainPiping || !c.IsConnected) continue;
                     XYZ pt;
                     try { pt = c.Origin; } catch { continue; }
                     foreach (Connector r in c.AllRefs)
                     {
-                        if (r.ConnectorType == ConnectorType.Logical) continue;
+                        if (r.ConnectorType == ConnectorType.Logical || r.Domain != Domain.DomainPiping || !c.IsConnectedTo(r)) continue;
                         Element o = r.Owner;
                         if (o == null || o.Id == e.Id || !_all.ContainsKey(o.Id)) continue;
                         list.Add((o.Id, pt));
@@ -153,47 +156,54 @@ namespace VKiPT.Utilities
                     vert[e.Id] = (e, (a.X + b.X) / 2, (a.Y + b.Y) / 2, Math.Min(a.Z, b.Z), Math.Max(a.Z, b.Z));
                 }
 
-            // 3. Объединение в колонны: через фитинги/арматуру (цепочки до 4 шт.) и напрямую
+            // 3. Only physical, uniquely connected vertical continuations are
+            // joined, from the lower end to the upper end, independent of levels.
             var uf = new UnionFind<ElementId>();
             foreach (var id in vert.Keys) uf.Add(id);
+            var systemOf=els.ToDictionary(e=>e.Id,e=>SystemOf(e,_o.SystemParam));
+            var upward=new List<Tuple<long,long>>();
+            var byValue=vert.Keys.ToDictionary(id=>id.Value);
+            double endTol=U.Mm(50);
             bool SameAxis(ElementId a, ElementId b) =>
                 Math.Abs(vert[a].x - vert[b].x) <= xyTol && Math.Abs(vert[a].y - vert[b].y) <= xyTol;
+            bool Compatible(ElementId a,ElementId b)=>string.Equals(systemOf[a],systemOf[b],StringComparison.Ordinal);
+            bool Transit(ElementId a,ElementId b)=>string.IsNullOrEmpty(systemOf[b])||Compatible(a,b);
 
-            pr.Phase("Нумерация стояков: поиск колонн…", vert.Count);
+            pr.Phase("Нумерация стояков: поиск непрерывных колонн…", vert.Count);
             n = 0;
-            foreach (var id in vert.Keys)
+            foreach (var id in vert.Keys.OrderBy(x=>x.Value))
             {
                 pr.Report(++n);
-                var seen = new HashSet<ElementId> { id };
-                var frontier = new List<ElementId> { id };
-                for (int depth = 0; depth < 5 && frontier.Count > 0; depth++)
+                var seen=new HashSet<ElementId>{id};
+                var queue=new Queue<ElementId>();
+                void Visit(ElementId previous,ElementId next)
                 {
-                    var next = new List<ElementId>();
-                    foreach (var cur in frontier)
-                        foreach (var (nb, _) in Adj(cur))
-                        {
-                            if (!seen.Add(nb)) continue;
-                            if (vert.ContainsKey(nb)) { if (SameAxis(id, nb)) uf.Union(id, nb); }
-                            else if (!(_all[nb] is MEPCurve)) next.Add(nb);   // идём только через фитинги/арматуру
-                        }
-                    frontier = next;
+                    if(next==id)return;
+                    if(vert.ContainsKey(next))
+                    {
+                        // Verify the exact arriving connection at the lower end.
+                        // Never merge overlapping parallel pipes.
+                        if(Compatible(id,next)&&SameAxis(id,next)&&
+                            vert[next].z0>=vert[id].z1-endTol&&vert[next].z1>vert[id].z1+U.Mm(1)&&
+                            Adj(next).Any(edge=>edge.nb==previous&&Math.Abs(edge.pt.Z-vert[next].z0)<=endTol))
+                            upward.Add(Tuple.Create(id.Value,next.Value));
+                        return;
+                    }
+                    if(_all[next] is MEPCurve||!Transit(id,next))return;
+                    if(seen.Add(next))queue.Enqueue(next);
+                }
+                foreach(var (nb,pt) in Adj(id))
+                    if(Math.Abs(pt.Z-vert[id].z1)<=endTol)Visit(id,nb);
+                while(queue.Count>0)
+                {
+                    var cur=queue.Dequeue();
+                    foreach(var (nb,_) in Adj(cur))Visit(cur,nb);
                 }
             }
-
-            // запасной вариант: трубы одной оси и одной системы с разрывом по высоте до 1 м
-            var bySys = vert.Values.GroupBy(v => SystemOf(v.p, _o.SystemParam));
-            foreach (var g in bySys)
-            {
-                var list = g.OrderBy(v => v.x).ToList();
-                for (int i = 0; i < list.Count; i++)
-                    for (int j = i + 1; j < list.Count && list[j].x - list[i].x <= xyTol; j++)
-                    {
-                        var a = list[i]; var b = list[j];
-                        if (Math.Abs(a.y - b.y) > xyTol) continue;
-                        double gap = Math.Max(a.z0, b.z0) - Math.Min(a.z1, b.z1);
-                        if (gap <= U.Mm(1000)) uf.Union(a.p.Id, b.p.Id);
-                    }
-            }
+            foreach(var edge in RiserContinuityPolicy.UniqueContinuations(upward))
+                uf.Union(byValue[edge.Item1],byValue[edge.Item2]);
+            // Do not join disconnected pipes by XY proximity: independent
+            // risers can share the same approximate axis on different storeys.
 
             // 4. Колонны
             foreach (var grp in vert.Keys.GroupBy(uf.Find))
@@ -225,9 +235,22 @@ namespace VKiPT.Utilities
                 foreach (var id in col.Ids) if (!ColumnOf.ContainsKey(id)) ColumnOf[id] = col;
             }
 
-            // 5. Продолжения и ответвления: от стояка по горизонтали к стоякам той же системы, уходящим вверх
-            var risers = Columns.Where(c => !c.IsShort).ToList();
+            // Shared fitting ownership is ambiguous; never write it twice.
+            var sharedInline=new HashSet<ElementId>(Columns.SelectMany(col=>col.Inline.Select(e=>e.Id)).GroupBy(id=>id)
+                .Where(g=>g.Count()>1).Select(g=>g.Key));
+            if(sharedInline.Count>0)Warnings.Add("Не записываются фитинги с неоднозначной принадлежностью: "+sharedInline.Count);
+            foreach(var col in Columns)
+            {
+                col.Inline.RemoveAll(e=>sharedInline.Contains(e.Id));
+                col.Ids.ExceptWith(sharedInline);
+            }
+            foreach(var id in sharedInline)ColumnOf.Remove(id);
+
+            // 5. Connected offsets and branches. Include short columns during
+            // topology analysis so a short upper continuation is not lost.
+            var risers = Columns.OrderBy(c=>c.ZMin).ThenBy(c=>c.Pipes.Min(p=>p.Id.Value)).ToList();
             var parentOf = new Dictionary<RiserColumn, (RiserColumn par, double z, double dist)>();
+            var terminalCandidates=new HashSet<Tuple<RiserColumn,RiserColumn>>();
             double maxOff = U.Mm(_o.MaxOffsetMm);
 
             pr.Phase("Нумерация стояков: разветвления и смещения…", risers.Count);
@@ -239,7 +262,7 @@ namespace VKiPT.Utilities
                     foreach (var (start, pt) in Adj(id))
                     {
                         if (A.Ids.Contains(start)) continue;
-                        if (pt.Z < A.ZMin + bottomTol) continue; // нижний торец — не разветвление
+                        if (pt.Z < A.ZMin + bottomTol && pt.Z < A.ZMax-endTol) continue; // нижний торец — не разветвление
 
                         var best = new Dictionary<ElementId, double> { [start] = 0 };
                         var queue = new Queue<ElementId>();
@@ -248,15 +271,19 @@ namespace VKiPT.Utilities
                         {
                             var cur = queue.Dequeue();
                             double d = best[cur];
-                            if (ColumnOf.TryGetValue(cur, out var B) && B != A && !B.IsShort)
+                            if (vert.ContainsKey(cur) && ColumnOf.TryGetValue(cur, out var B) && B != A)
                             {
-                                if (B.System == A.System && B.ZMin >= pt.Z - zTol &&
-                                    (!parentOf.TryGetValue(B, out var old) || d < old.dist ||
-                                     (Math.Abs(d - old.dist) < 1e-6 && pt.Z < old.z)))
-                                    parentOf[B] = (A, pt.Z, d);
+                                if (B.System == A.System && B.ZMin > A.ZMin+U.Mm(50) && B.ZMin >= pt.Z - zTol)
+                                {
+                                    if(pt.Z>=A.ZMax-endTol)terminalCandidates.Add(Tuple.Create(A,B));
+                                    if(!parentOf.TryGetValue(B, out var old) || d < old.dist ||
+                                        (Math.Abs(d - old.dist) < 1e-6 && pt.Z < old.z))
+                                        parentOf[B] = (A, pt.Z, d);
+                                }
                                 continue; // через другие стояки не проходим
                             }
                             if (A.Ids.Contains(cur)) continue;
+                            if(!string.IsNullOrEmpty(systemOf[cur])&&systemOf[cur]!=A.System)continue;
                             double nd = d + Length(cur);
                             if (nd > maxOff) continue;
                             foreach (var (nb, _) in Adj(cur))
@@ -264,6 +291,27 @@ namespace VKiPT.Utilities
                         }
                     }
             }
+
+            // Promote short terminal continuations across physical offsets.
+            // A side branch below the top of a long riser remains a short.
+            var uniqueTerminal=RiserContinuityPolicy.UniqueContinuations(terminalCandidates.Select(edge=>
+                Tuple.Create((long)edge.Item1.Index,(long)edge.Item2.Index)));
+            var terminalEdges=uniqueTerminal.Select(edge=>Tuple.Create(Columns[(int)edge.Item1],Columns[(int)edge.Item2]))
+                .Where(edge=>parentOf.TryGetValue(edge.Item2,out var parent)&&parent.par==edge.Item1).ToList();
+            bool promoted;
+            do
+            {
+                promoted=false;
+                foreach(var kv in terminalEdges)
+                {
+                    var lower=kv.Item1;var upper=kv.Item2;
+                    if(lower.IsShort==upper.IsShort)continue;
+                    lower.IsShort=false;upper.IsShort=false;promoted=true;
+                }
+            }while(promoted);
+            risers=risers.Where(col=>!col.IsShort).ToList();
+            foreach(var key in parentOf.Keys.ToList())
+                if(key.IsShort||parentOf[key].par.IsShort)parentOf.Remove(key);
 
             // убираем возможные циклы
             foreach (var B in parentOf.Keys.ToList())
@@ -341,8 +389,8 @@ namespace VKiPT.Utilities
         RiserNode Continuation(RiserNode nd)
         {
             if (nd.Children.Count == 1) return nd.Children[0];
-            if (nd.Children.Count >= 2 && _o.KeepTrunkNumber)
-                return nd.Children.FirstOrDefault(IsTrunk);   // основной стояк идёт дальше вверх
+            if (nd.Children.Count >= 2)
+                return nd.Children.FirstOrDefault(IsTrunk);   // физическое прямое продолжение всегда сохраняет номер
             return null;
         }
 
@@ -393,6 +441,12 @@ namespace VKiPT.Utilities
 
         double Length(ElementId id) =>
             _all.TryGetValue(id, out var e) && e.Location is LocationCurve lc && lc.Curve != null ? lc.Curve.Length : 0;
+
+        internal static double BottomZ(Pipe pipe)
+        {
+            var curve=(pipe.Location as LocationCurve)?.Curve;
+            return curve==null?double.PositiveInfinity:Math.Min(curve.GetEndPoint(0).Z,curve.GetEndPoint(1).Z);
+        }
 
         static double ZCenter(Element e)
         {

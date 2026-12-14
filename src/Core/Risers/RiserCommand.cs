@@ -40,7 +40,9 @@ namespace VKiPT.Utilities
                 s.Save();
 
                 var scope = (RiserScope)s.Scope;
-                var mode = (RiserMode)s.Mode;
+                // The active view chooses whole risers, not a fresh floor sequence.
+                // Explicit project-wide or selected renumbering remains available.
+                var mode = scope==RiserScope.ActiveView?RiserMode.KeepExisting:(RiserMode)s.Mode;
                 ICollection<ElementId> selection = uidoc.Selection.GetElementIds();
                 if (scope == RiserScope.Selected && selection.Count == 0)
                 { TaskDialog.Show(Title, "Нет выбранных элементов."); return Result.Cancelled; }
@@ -119,7 +121,9 @@ namespace VKiPT.Utilities
                         }
                         else
                         {
-                            var unit = model.DetachAt(picked);
+                            var unit = mode==RiserMode.KeepExisting
+                                ? model.Units.FirstOrDefault(u=>u.Elements.Any(e=>e.Id==picked))?.Root
+                                : model.DetachAt(picked);
                             roots = unit != null ? new List<RiserUnit> { unit } : new List<RiserUnit>();
                             shorts = new List<RiserUnit>();
                         }
@@ -162,12 +166,12 @@ namespace VKiPT.Utilities
 
                     using (var t = new Transaction(doc, "Нумерация стояков"))
                     {
-                        t.Start();
+                        if(t.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать нумерацию.");
                         var fo = t.GetFailureHandlingOptions();
                         fo.SetFailuresPreprocessor(new WarningSwallower());
                         t.SetFailureHandlingOptions(fo);
                         rep = RiserNumbering.Apply(doc, model, roots, shorts, nopt, progress);
-                        t.Commit();
+                        if(t.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил запись номеров стояков.");
                     }
                 }
                 catch (OperationCanceledException)
@@ -181,6 +185,8 @@ namespace VKiPT.Utilities
                 }
 
                 // итог
+                notes.AddRange(rep.Notes.Take(20));
+                if(rep.Notes.Count>20)notes.Add("Дополнительных замечаний: "+(rep.Notes.Count-20));
                 string modeText = mode == RiserMode.Rewrite ? "перезапись" : mode == RiserMode.StartFrom ? "новая нумерация с заданных номеров" : "с учётом текущих номеров";
                 var lines = rep.BySystem.OrderBy(k => k.Key, NaturalComparer.Instance)
                     .Select(k => $"{(k.Key.Length > 0 ? k.Key : "<без системы>")}: стояков {k.Value.risers}" +

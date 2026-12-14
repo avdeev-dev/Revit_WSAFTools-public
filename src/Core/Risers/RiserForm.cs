@@ -102,7 +102,7 @@ namespace VKiPT.Utilities
             Label(left,"{n} — номер стояка, {sys} — система. Ответвления: 2 → 2.1, 2.2.");
             Label(left,"3. Режим нумерации",true);
             _mode=new FluentChoice(_window,new[]{"Перезапись с 1","С заданных номеров","С учётом текущих"},Math.Max(0,Math.Min(2,_s.Mode)));left.Children.Add(_mode);
-            Label(left,"С учётом текущих: дополнить новые и исправить заменённые участки.");
+            Label(left,"С учётом текущих: номер берётся с нижнего пронумерованного участка, сохраняется по всей высоте. Новые стояки получают свободные номера.");
             _mode.Changed+=i=>UpdateEnabled();
 
             var right=new StackPanel();
@@ -112,6 +112,8 @@ namespace VKiPT.Utilities
             int sel=_uidoc.Selection.GetElementIds().Count;
             int scope=Math.Max(0,Math.Min(3,_s.Scope));if(scope==2&&sel==0)scope=0;
             _scope=new FluentChoice(_window,new[]{"Весь проект","Активный вид","Выбранные ("+sel+")","Начало стояка"},scope);_scope.SetOptionEnabled(2,sel>0);right.Children.Add(_scope);
+            Label(right,"Активный вид выбирает стояки по всей высоте проекта; существующие номера сохраняются, даже если на верхнем этаже части стояков нет.");
+            _scope.Changed+=i=>UpdateEnabled();
             Label(right,"5. Стояки, подъёмы и опуски",true);
             _nMinHeight=Number(right,"Минимальная высота стояка, мм",_s.MinRiserHeightMm,100,100000,1500);
             _cbLevel=Check(right,"Определять подъёмы / опуски также по уровням",_s.UseLevel);
@@ -121,7 +123,8 @@ namespace VKiPT.Utilities
             _tbShortFormat=Edit(right,"Формат подъёмов и опусков",_s.ShortFormat);
             Label(right,"6. Дополнительные настройки",true);
             _nMaxOffset=Number(right,"Макс. горизонтальное смещение / разветвление, мм",_s.MaxOffsetMm,100,100000,3000);
-            _cbTrunk=Check(right,"Основной стояк выше ответвления сохраняет номер; суффиксы .1, .2 — только у ответвлений",_s.KeepTrunkNumber);
+            _cbTrunk=Check(right,"Основной стояк выше ответвления всегда сохраняет номер; суффиксы .1, .2 — только у ответвлений",true);
+            _cbTrunk.IsEnabled=false;
             _cbLevel.Checked+=(o,e)=>UpdateEnabled();_cbLevel.Unchecked+=(o,e)=>UpdateEnabled();
             _cbShort.Checked+=(o,e)=>UpdateEnabled();_cbShort.Unchecked+=(o,e)=>UpdateEnabled();
             var a=_window.Panel(left);var b=_window.Panel(right);
@@ -130,6 +133,9 @@ namespace VKiPT.Utilities
         }
         void UpdateEnabled()
         {
+            bool activeView=_scope.SelectedIndex==(int)RiserScope.ActiveView;
+            _mode.SetOptionEnabled(0,!activeView);_mode.SetOptionEnabled(1,!activeView);
+            if(activeView&&_mode.SelectedIndex!=2)_mode.Select(2);
             _grid.Columns[3].IsReadOnly=_mode.SelectedIndex!=1;
             _cmbLevelRule.IsEnabled=_btnLevels.IsEnabled=_cbLevel.IsChecked==true;
             _tbShortFormat.IsEnabled=_cbShort.IsChecked==true;

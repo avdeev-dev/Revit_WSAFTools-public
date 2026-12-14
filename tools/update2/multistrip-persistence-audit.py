@@ -127,3 +127,17 @@ assert "DiagnosticRoutes.Add(candidate)" in gws and "DiagnosticSearchLimit" in g
 print("PASS: GWS physical surfaces, actual fixture elevation, diagnostic and compliant outputs")
 
 assert "TryInteriorProbe(hostPoint.Z" in gws and "if(lot.Samples.Count==0)" in gws
+
+# 4.8.17 — riser numbering is independent of active floor.
+riser_model=read("src/Core/Risers/RiserModel.cs")
+riser_numbering=read("src/Core/Risers/RiserNumbering.cs")
+riser_command=read("src/Core/Risers/RiserCommand.cs")
+riser_form=read("src/Core/Risers/RiserForm.cs")
+assert "LowestAnchor(candidates)" in riser_numbering and "RiserModel.BottomZ(pipe)" in riser_numbering
+assert "RiserContinuityPolicy.AssignNumbers" in riser_numbering and "!selected.Contains(u)" in riser_numbering
+assert "scope==RiserScope.ActiveView?RiserMode.KeepExisting" in riser_command
+assert "_mode.SetOptionEnabled(0,!activeView)" in riser_form
+assert "c.IsConnectedTo(r)" in riser_model and "UniqueContinuations(upward)" in riser_model
+assert "edge.nb==previous" in riser_model and "gap <= U.Mm(1000)" not in riser_model
+assert "if(!p.Set(u.NewValue))" in riser_numbering and "t.Commit()!=TransactionStatus.Committed" in riser_command
+print("PASS: riser global continuity, lower anchor, floor-safe numbering and checked writes")
