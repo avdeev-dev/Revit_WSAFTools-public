@@ -25,7 +25,7 @@ namespace VKiPT.Utilities.GwsLength
         public double MaxRouteLengthMm = 12000;
         public double ShaftConnectionMm = 1600;
         public bool UseShaftInitialDrop = false;
-        public double ShaftInitialDropMm = 800;
+        public double ShaftRiseStartMm = 800;
         public double SlabClearanceMm = 50;
         public double ObstacleClearanceMm = 100;
         public double GridStepMm = 100;
@@ -100,7 +100,9 @@ namespace VKiPT.Utilities.GwsLength
                         case "MaxRouteLengthMm": if (TryDouble(value, out number)) s.MaxRouteLengthMm = number; break;
                         case "ShaftConnectionMm": if (TryDouble(value, out number)) s.ShaftConnectionMm = number; break;
                         case "UseShaftInitialDrop": if (bool.TryParse(value, out boolean)) s.UseShaftInitialDrop = boolean; break;
-                        case "ShaftInitialDropMm": if (TryDouble(value, out number)) s.ShaftInitialDropMm = number; break;
+                        // 4.8.14 stored a drop distance, not an absolute start height.
+                        // Ignore the old key; the new independent height defaults to 800 mm.
+                        case "ShaftRiseStartMm": if (TryDouble(value, out number)) s.ShaftRiseStartMm = number; break;
                         case "SlabClearanceMm": if (TryDouble(value, out number)) s.SlabClearanceMm = number; break;
                         case "ObstacleClearanceMm": if (TryDouble(value, out number)) s.ObstacleClearanceMm = number; break;
                         case "GridStepMm": if (TryDouble(value, out number)) s.GridStepMm = number; break;
@@ -146,7 +148,7 @@ namespace VKiPT.Utilities.GwsLength
                     "MaxRouteLengthMm\t" + MaxRouteLengthMm.ToString(Inv),
                     "ShaftConnectionMm\t" + ShaftConnectionMm.ToString(Inv),
                     "UseShaftInitialDrop\t" + UseShaftInitialDrop,
-                    "ShaftInitialDropMm\t" + ShaftInitialDropMm.ToString(Inv),
+                    "ShaftRiseStartMm\t" + ShaftRiseStartMm.ToString(Inv),
                     "SlabClearanceMm\t" + SlabClearanceMm.ToString(Inv),
                     "ObstacleClearanceMm\t" + ObstacleClearanceMm.ToString(Inv),
                     "GridStepMm\t" + GridStepMm.ToString(Inv),
@@ -180,7 +182,7 @@ namespace VKiPT.Utilities.GwsLength
             SearchRadiusMm = Clamp(SearchRadiusMm, 1000, 50000, 12000);
             MaxRouteLengthMm = Clamp(MaxRouteLengthMm, 1000, 50000, 12000);
             ShaftConnectionMm = Clamp(ShaftConnectionMm, 200, 5000, 1600);
-            ShaftInitialDropMm = Clamp(ShaftInitialDropMm, 0, 5000, 800);
+            ShaftRiseStartMm = Clamp(ShaftRiseStartMm, 0, 5000, 800);
             SlabClearanceMm = Clamp(SlabClearanceMm, 0, 500, 50);
             ObstacleClearanceMm = Clamp(ObstacleClearanceMm, 0, 1000, 100);
             GridStepMm = Clamp(GridStepMm, 25, 500, 100);

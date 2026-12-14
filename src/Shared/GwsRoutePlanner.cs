@@ -80,20 +80,25 @@ namespace VKiPT.Utilities.GwsLength
             return null;
         }
 
-        // All distances in mm; preserve the requirement that the route is above the meter.
+        // All heights in mm above finished floor. The rise origin is independent
+        // of the meter and of the optional accounting of the initial down-leg.
         public static bool TryShaftVerticalLengths(double connectionHeight,double routeHeight,
-            bool enabled,double configuredDrop,out double initialDrop,out double rise)
+            bool enabled,double riseStartHeight,out double initialDrop,out double rise)
         {
             initialDrop=0;rise=0;
-            if(!Finite(connectionHeight)||!Finite(routeHeight)||connectionHeight<0||routeHeight<=connectionHeight)return false;
+            if(!Finite(connectionHeight)||!Finite(routeHeight)||!Finite(riseStartHeight)||
+                connectionHeight<0||riseStartHeight<0||routeHeight<=riseStartHeight)return false;
             if(enabled)
             {
-                if(!Finite(configuredDrop)||configuredDrop<0||configuredDrop>connectionHeight)return false;
-                initialDrop=configuredDrop;
+                if(riseStartHeight>connectionHeight||routeHeight<=connectionHeight)return false;
+                initialDrop=connectionHeight-riseStartHeight;
             }
-            rise=routeHeight-(connectionHeight-initialDrop);
-            return Finite(rise);
+            rise=routeHeight-riseStartHeight;
+            return Finite(rise)&&Finite(initialDrop);
         }
+
+        public static double SlabSearchStart(double connectionHeight,double riseStartHeight,bool enabled)
+            => enabled?Math.Max(connectionHeight,riseStartHeight):riseStartHeight;
 
         public static double RouteLength(double initialDrop,double rise,double horizontal,double fixtureDrop)
             => initialDrop+rise+horizontal+fixtureDrop;

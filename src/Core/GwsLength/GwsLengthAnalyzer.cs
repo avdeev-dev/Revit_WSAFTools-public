@@ -493,7 +493,8 @@ namespace VKiPT.Utilities.GwsLength
                     if(!floorZ.HasValue&&!boundary)floorZ=FloorAt(floors,scope,point,roomPoint);
                     if(!floorZ.HasValue)floorZ=NearbyFloor(floors,scope,roomIndex,room,roomPoint);
                     if(!floorZ.HasValue){LotIssue("не найден УЧП текущего этажа");continue;}
-                    double baseConnectionZ=floorZ.Value+Mm(settings.ShaftConnectionMm);
+                    double baseConnectionZ=floorZ.Value+Mm(GwsRoutePlanner.SlabSearchStart(settings.ShaftConnectionMm,
+                        settings.ShaftRiseStartMm,settings.UseShaftInitialDrop));
                     double ceilingLimit=Mm(GwsRoutePlanner.SlabSearchUpper(ToMm(room.LevelZ),ToMm(scope.Upper),
                         ToMm(room.Bounds.MaxZ),roomIndex.UpperLevels(lot,Mm(settings.RoomProbeMm)).Select(ToMm),
                         ToMm(baseConnectionZ),settings.SlabSearchHeightMm,ToMm(scope.FloorTolerance)));
@@ -513,10 +514,10 @@ namespace VKiPT.Utilities.GwsLength
                     if(!underside.HasValue){LotIssue("не найден низ перекрытия КР"+range);continue;}
                     double routeZ=underside.Value-Mm(settings.SlabClearanceMm);
                     if(!GwsRoutePlanner.TryShaftVerticalLengths(settings.ShaftConnectionMm,ToMm(routeZ-floorZ.Value),
-                        settings.UseShaftInitialDrop,settings.ShaftInitialDropMm,out double initialDrop,out double rise))
+                        settings.UseShaftInitialDrop,settings.ShaftRiseStartMm,out double initialDrop,out double rise))
                     {LotIssue("некорректная высота трассы или опуск от водомерного узла"+range);continue;}
                     shaftResult.PairDetails.Add(label+": УЧП "+ToMm(floorZ.Value).ToString("0")+" мм, низ КР "+ToMm(underside.Value).ToString("0")+" мм"+
-                        "; опуск от узла "+initialDrop.ToString("0")+" мм; начало подъёма от УЧП "+(settings.ShaftConnectionMm-initialDrop).ToString("0")+" мм"+range);
+                        "; опуск от узла "+initialDrop.ToString("0")+" мм; начало подъёма от УЧП "+settings.ShaftRiseStartMm.ToString("0")+" мм"+range);
                     shaftResult.LotShafts.Add(new GwsShaft
                     {
                         Element=element,Point=point,FloorZ=floorZ.Value,SlabUndersideZ=underside.Value,RouteZ=routeZ,InitialDropMm=initialDrop,RiseMm=rise,
@@ -709,7 +710,8 @@ namespace VKiPT.Utilities.GwsLength
                 Box bounds = Box.FromBoundingBox(bb, source.ToHost);
                 // Slab indexing must include the complete configured search band,
                 // even when an auxiliary host level lies below the structural slab.
-                double maxSlabZ=scope.Elevation+scope.FloorTolerance+Mm(settings.ShaftConnectionMm+settings.SlabSearchHeightMm);
+                double maxSlabZ=scope.Elevation+scope.FloorTolerance+Mm(GwsRoutePlanner.SlabSearchStart(settings.ShaftConnectionMm,settings.ShaftRiseStartMm,
+                    settings.UseShaftInitialDrop)+settings.SlabSearchHeightMm);
                 if(floor?!scope.NearFloor(bounds):(bounds.MaxZ<scope.Elevation-scope.FloorTolerance||bounds.MinZ>maxSlabZ))continue;
                 List<Solid> solids = GetSolids(element);
                 if (solids.Count == 0) continue;

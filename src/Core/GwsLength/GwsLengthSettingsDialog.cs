@@ -25,13 +25,13 @@ namespace VKiPT.Utilities.GwsLength
         readonly StackPanel root = new StackPanel();
         readonly ContentControl pageHost = new ContentControl();
         readonly UIElement[] pages = new UIElement[4];
-        readonly FluentNumberField searchRadius, maxLength, shaftHeight, slabGap, obstacleGap, gridStep, shaftInitialDrop;
+        readonly FluentNumberField searchRadius, maxLength, shaftHeight, slabGap, obstacleGap, gridStep, shaftRiseStart;
         readonly CheckBox useShaftInitialDrop;
         readonly FluentNumberField washbasinDrop, sinkDrop, bathDrop, showerDrop;
         readonly FluentNumberField roomProbe, floorProbe, floorDepth, slabSearch;
         readonly CheckBox drawAll, walls, structuralColumns, columns, genericModels, slabs;
         readonly TextBox materialKeywords;
-        TextBlock schemeShaftText, schemeGapText, schemeDropText, schemeInitialDropText, schemeFormula;
+        TextBlock schemeShaftText, schemeGapText, schemeDropText, schemeInitialDropText, schemeFormula, initialDropPreview;
         System.Windows.Shapes.Polyline schemeShaftRoute;
         bool familyListDirty = true;
 
@@ -45,10 +45,10 @@ namespace VKiPT.Utilities.GwsLength
             pages[1] = BuildFamiliesPage();
             BuildCalculationPage(out searchRadius, out maxLength, out shaftHeight, out slabGap,
                 out obstacleGap, out gridStep, out washbasinDrop, out sinkDrop, out bathDrop, out showerDrop,
-                out roomProbe, out floorProbe, out floorDepth, out slabSearch, out drawAll, out walls, out structuralColumns, out columns, out genericModels, out slabs, out materialKeywords, out useShaftInitialDrop, out shaftInitialDrop);
+                out roomProbe, out floorProbe, out floorDepth, out slabSearch, out drawAll, out walls, out structuralColumns, out columns, out genericModels, out slabs, out materialKeywords, out useShaftInitialDrop, out shaftRiseStart);
             pages[3] = BuildSchemePage();
             shaftHeight.Box.TextChanged += (s, e) => UpdateSchemeShaft();
-            shaftInitialDrop.Box.TextChanged += (s, e) => UpdateSchemeShaft();
+            shaftRiseStart.Box.TextChanged += (s, e) => UpdateSchemeShaft();
             useShaftInitialDrop.Checked += (s, e) => UpdateSchemeShaft();
             useShaftInitialDrop.Unchecked += (s, e) => UpdateSchemeShaft();
             slabGap.Box.TextChanged += (s, e) => UpdateSchemeGap();
@@ -199,9 +199,11 @@ namespace VKiPT.Utilities.GwsLength
             initialDropEnabled = dialog.Check("Учитывать опуск от водомерного узла", settings.UseShaftInitialDrop);
             initial.Children.Add(initialDropEnabled);
             var initialFields = new WrapPanel();
-            initialDrop = NumberCard(initialFields, "Величина опуска, мм", settings.ShaftInitialDropMm, 0, 5000);
+            initialDrop = NumberCard(initialFields, "Начало подъёма от УЧП, мм", settings.ShaftRiseStartMm, 0, 5000);
             initial.Children.Add(initialFields);
-            initial.Children.Add(dialog.Text("По умолчанию выключено. При включении опуск входит в общую длину, а подъём начинается с пониженной отметки.", 11, dialog.Muted));
+            initialDropPreview = dialog.Text("", 12, dialog.Ink);
+            initial.Children.Add(initialDropPreview);
+            initial.Children.Add(dialog.Text("Начало подъёма задаётся независимо от флажка. При включении в общую длину дополнительно входит разница между высотой узла и началом подъёма.", 11, dialog.Muted));
             page.Children.Add(dialog.Panel(initial));
 
             page.Children.Add(SectionTitle("Высота подключения сантехнических приборов от УЧП"));
@@ -291,23 +293,26 @@ namespace VKiPT.Utilities.GwsLength
         void UpdateSchemeShaft()
         {
             bool enabled = useShaftInitialDrop.IsChecked == true;
-            shaftInitialDrop.Box.IsEnabled = enabled;
             double height = shaftHeight.TryRead(out double h) ? h : settings.ShaftConnectionMm;
-            double amount = shaftInitialDrop.TryRead(out double d) ? d : settings.ShaftInitialDropMm;
-            double drop = enabled ? amount : 0;
+            double riseStart = shaftRiseStart.TryRead(out double d) ? d : settings.ShaftRiseStartMm;
+            double drop = enabled ? height-riseStart : 0;
+            bool valid = !enabled || drop>=0;
+            if(initialDropPreview!=null)
+                initialDropPreview.Text = !valid ? "Начало подъёма выше водомерного узла; опуск невозможен." :
+                    "Учитываемый опуск: "+drop.ToString("0",CultureInfo.CurrentCulture)+" мм";
             if (schemeShaftText != null)
-                schemeShaftText.Text = "Подключение: +" + height.ToString("0", CultureInfo.CurrentCulture) + " мм от УЧП";
+                schemeShaftText.Text = "Водомерный узел: +" + height.ToString("0", CultureInfo.CurrentCulture) + " мм от УЧП";
             if (schemeInitialDropText != null)
-                schemeInitialDropText.Text = !enabled ? "" : drop > height ? "Опуск превышает высоту подключения" :
-                    "Опуск от узла: " + drop.ToString("0", CultureInfo.CurrentCulture) + " мм\nНачало подъёма: +" + (height-drop).ToString("0", CultureInfo.CurrentCulture) + " мм";
+                schemeInitialDropText.Text = "Начало подъёма: +" + riseStart.ToString("0", CultureInfo.CurrentCulture) + " мм\n" +
+                    (!valid ? "Некорректная отметка начала подъёма" : "Учитываемый опуск: " + drop.ToString("0",CultureInfo.CurrentCulture)+" мм");
             if (schemeShaftRoute != null)
-                schemeShaftRoute.Points = enabled && drop > 0
-                    ? new PointCollection { new System.Windows.Point(110,225), new System.Windows.Point(110,250), new System.Windows.Point(140,250), new System.Windows.Point(140,95), new System.Windows.Point(540,95) }
+                schemeShaftRoute.Points = enabled && valid && drop > 0
+                    ? new PointCollection { new System.Windows.Point(110,185), new System.Windows.Point(110,225), new System.Windows.Point(140,225), new System.Windows.Point(140,95), new System.Windows.Point(540,95) }
                     : new PointCollection { new System.Windows.Point(110,225), new System.Windows.Point(110,95), new System.Windows.Point(540,95) };
             if (schemeFormula != null)
                 schemeFormula.Text = enabled
-                    ? "Подъём = отметка трассы − (УЧП шахты + высота узла − первоначальный опуск). Общая длина = первоначальный опуск + подъём + горизонталь + опуск к прибору."
-                    : "Подъём = (низ перекрытия − отступ) − (УЧП шахты + высота подключения). Общая длина = подъём + горизонталь + опуск к прибору.";
+                    ? "Подъём = отметка трассы − (УЧП шахты + высота начала подъёма). Первоначальный опуск = высота узла − высота начала подъёма. Общая длина = первоначальный опуск + подъём + горизонталь + опуск к прибору."
+                    : "Подъём = отметка трассы − (УЧП шахты + высота начала подъёма). Общая длина = подъём + горизонталь + опуск к прибору. Первоначальный опуск не учитывается.";
         }
 
         void UpdateSchemeGap()
@@ -361,20 +366,16 @@ namespace VKiPT.Utilities.GwsLength
                 return false;
 
             bool initialEnabled = useShaftInitialDrop.IsChecked == true;
-            double initialMm = settings.ShaftInitialDropMm;
-            if (initialEnabled)
-            {
-                if (!shaftInitialDrop.Validate(dialog, out initialMm)) return false;
-                if (initialMm > sh) { Warn("Опуск от водомерного узла не может превышать высоту подключения от УЧП."); return false; }
-            }
-            else if (shaftInitialDrop.TryRead(out double savedDrop)) initialMm = savedDrop;
+            if (!shaftRiseStart.Validate(dialog, out double riseStartMm)) return false;
+            if (initialEnabled && riseStartMm > sh)
+            { Warn("При учёте опуска начало подъёма не может быть выше водомерного узла."); return false; }
 
             settings.ArSourceKeys = ar;
             settings.KrSourceKeys = kr;
             settings.Families = selected;
             settings.SearchRadiusMm = sr; settings.MaxRouteLengthMm = ml;
             settings.ShaftConnectionMm = sh; settings.SlabClearanceMm = sg;
-            settings.UseShaftInitialDrop = initialEnabled; settings.ShaftInitialDropMm = initialMm;
+            settings.UseShaftInitialDrop = initialEnabled; settings.ShaftRiseStartMm = riseStartMm;
             settings.ObstacleClearanceMm = og; settings.GridStepMm = gs;
             settings.WashbasinDropMm = wb; settings.SinkDropMm = sk;
             settings.BathDropMm = bt; settings.ShowerTrayDropMm = dr;
