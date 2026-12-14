@@ -26,7 +26,7 @@ namespace VKiPT.Utilities.GwsLength
         readonly ContentControl pageHost = new ContentControl();
         readonly UIElement[] pages = new UIElement[4];
         readonly FluentNumberField searchRadius, maxLength, shaftHeight, slabGap, obstacleGap, gridStep, shaftRiseStart;
-        readonly CheckBox useShaftInitialDrop;
+        readonly CheckBox useShaftInitialDrop, showCompliantRoutes;
         readonly FluentNumberField washbasinDrop, sinkDrop, bathDrop, showerDrop;
         readonly FluentNumberField roomProbe, floorProbe, floorDepth, slabSearch;
         readonly CheckBox drawAll, walls, structuralColumns, columns, genericModels, slabs;
@@ -45,7 +45,7 @@ namespace VKiPT.Utilities.GwsLength
             pages[1] = BuildFamiliesPage();
             BuildCalculationPage(out searchRadius, out maxLength, out shaftHeight, out slabGap,
                 out obstacleGap, out gridStep, out washbasinDrop, out sinkDrop, out bathDrop, out showerDrop,
-                out roomProbe, out floorProbe, out floorDepth, out slabSearch, out drawAll, out walls, out structuralColumns, out columns, out genericModels, out slabs, out materialKeywords, out useShaftInitialDrop, out shaftRiseStart);
+                out roomProbe, out floorProbe, out floorDepth, out slabSearch, out drawAll, out walls, out structuralColumns, out columns, out genericModels, out slabs, out materialKeywords, out useShaftInitialDrop, out shaftRiseStart, out showCompliantRoutes);
             pages[3] = BuildSchemePage();
             shaftHeight.Box.TextChanged += (s, e) => UpdateSchemeShaft();
             shaftRiseStart.Box.TextChanged += (s, e) => UpdateSchemeShaft();
@@ -180,7 +180,7 @@ namespace VKiPT.Utilities.GwsLength
             out FluentNumberField rp, out FluentNumberField fp, out FluentNumberField fd, out FluentNumberField ss,
             out CheckBox all, out CheckBox useWalls, out CheckBox useStructuralColumns, out CheckBox useColumns,
             out CheckBox useGenericModels, out CheckBox useSlabs, out TextBox keywords,
-            out CheckBox initialDropEnabled, out FluentNumberField initialDrop)
+            out CheckBox initialDropEnabled, out FluentNumberField initialDrop, out CheckBox compliant)
         {
             var page = new StackPanel();
             page.Children.Add(dialog.Text("Все расстояния задаются в миллиметрах. Круг радиусом 12 000 мм — только предварительный отбор; окончательная проверка учитывает полную длину и обход препятствий.", 12, dialog.Muted));
@@ -234,8 +234,12 @@ namespace VKiPT.Utilities.GwsLength
             page.Children.Add(dialog.Text("Материал препятствий (одно из слов в имени материала). Для колонн без назначенного материала используется категория как консервативный признак.", 11, dialog.Muted));
             keywords = dialog.Edit(settings.ConcreteKeywords, 240);
             page.Children.Add(keywords);
-            all = dialog.Check("Показывать маршруты до всех доступных приборов (иначе — только до самого дальнего от каждой шахты)", settings.DrawAllRoutes);
+            page.Children.Add(SectionTitle("Отображение результатов"));
+            compliant = dialog.Check("Показывать допустимые маршруты зелёным", settings.ShowCompliantRoutes);
+            page.Children.Add(compliant);
+            all = dialog.Check("Показывать все проверенные пары (иначе — один допустимый и один диагностический результат на шахту)", settings.DrawAllRoutes);
             page.Children.Add(all);
+            page.Children.Add(dialog.Text("Зелёный — найден допустимый маршрут. Красный — превышение доказано; оранжевый — найден длинный маршрут, более короткий не подтверждён. Если маршрута нет, красная подпись может содержать только доказанную нижнюю границу.",11,dialog.Muted));
             pages[2] = page;
         }
 
@@ -382,6 +386,7 @@ namespace VKiPT.Utilities.GwsLength
             settings.RoomProbeMm = rp; settings.FloorProbeAboveMm = fp;
             settings.FloorSearchDepthMm = fd; settings.SlabSearchHeightMm = ss;
             settings.DrawAllRoutes = drawAll.IsChecked == true;
+            settings.ShowCompliantRoutes = showCompliantRoutes.IsChecked == true;
             settings.UseWalls = walls.IsChecked == true;
             settings.UseStructuralColumns = structuralColumns.IsChecked == true;
             settings.UseColumns = columns.IsChecked == true;

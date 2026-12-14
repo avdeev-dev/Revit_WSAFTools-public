@@ -81,6 +81,18 @@ internal static class GwsRoutePlannerTests
         check(!GwsRoutePlanner.CanMarkTooLong(3,2,false),"GWS unknown pair is not proof of excess");
         check(!GwsRoutePlanner.CanMarkTooLong(0,0,false),"GWS empty lot is not proof of excess");
         check(!GwsRoutePlanner.CanMarkTooLong(3,3,true),"GWS ambiguous lot membership is not proof of excess");
+        check(GwsRoutePlanner.TryInteriorProbe(19450,19450,22300,50,out double roomProbe)&&roomProbe>19450&&roomProbe<19500,"GWS floor-mounted fixture nudged inside its actual room only");
+        check(!GwsRoutePlanner.TryInteriorProbe(22950,19450,22300,50,out _),"GWS other storey never projected into room");
+        check(!GwsRoutePlanner.TryInteriorProbe(19000,19450,22300,50,out _),"GWS fixture below room rejected");
+        check(GwsRoutePlanner.SurfaceWithinBand(19450,18850,20050,0.001),"GWS real floor top within room level band");
+        check(!GwsRoutePlanner.SurfaceWithinBand(20100,18850,20050,0.001),"GWS floor top beyond ray boundary rejected");
+        check(GwsRoutePlanner.SlabIntersectsBand(22000,22300,20250,23550,0.001),"GWS actual slab within search band");
+        check(GwsRoutePlanner.SlabIntersectsBand(20000,20500,20250,23550,0.001),"GWS slab spanning start exposes true underside");
+        check(!GwsRoutePlanner.SlabIntersectsBand(19000,19450,20250,23550,0.001),"GWS current floor not treated as upper slab");
+        check(!GwsRoutePlanner.SlabIntersectsBand(24000,24300,20250,23550,0.001),"GWS next storey slab outside search band");
+        check(GwsRoutePlanner.DiagnosticSearchLimit(12000,12000)==24000&&GwsRoutePlanner.DiagnosticSearchLimit(40000,50000)==50000,"GWS bounded diagnostic length");
+        var longer=GwsRoutePlanner.Find(P(0,0),P(13000,0),new RouteRect[0],0,100,17000);
+        check(longer.Success&&Math.Abs(longer.LengthMm-13000)<1e-6,"GWS diagnostic route beyond 12 m");
         var invalid = GwsRoutePlanner.Find(P(double.NaN, 0), P(1, 1), new RouteRect[0], 0, 100, 1000);
         check(!invalid.Success, "GWS rejects non-finite coordinates");
 

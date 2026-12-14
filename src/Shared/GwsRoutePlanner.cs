@@ -106,6 +106,25 @@ namespace VKiPT.Utilities.GwsLength
         public static double HorizontalBudget(double maxLength,double initialDrop,double rise,double fixtureDrop)
             =>maxLength-initialDrop-rise-fixtureDrop;
 
+        public static bool TryInteriorProbe(double actual,double lower,double upper,double tolerance,out double inside)
+        {
+            inside=actual;
+            if(!Finite(actual)||!Finite(lower)||!Finite(upper)||!Finite(tolerance)||tolerance<=0||
+                upper<=lower||actual<lower-tolerance||actual>upper+tolerance)return false;
+            double inset=Math.Min(tolerance/5,(upper-lower)/4);
+            inside=Math.Max(lower+inset,Math.Min(upper-inset,actual));
+            return inside>lower&&inside<upper;
+        }
+
+        public static bool SurfaceWithinBand(double surface,double lower,double upper,double tolerance)
+            =>Finite(surface)&&Finite(lower)&&Finite(upper)&&Finite(tolerance)&&tolerance>=0&&surface>=lower-tolerance&&surface<=upper+tolerance;
+
+        public static bool SlabIntersectsBand(double low,double high,double lower,double upper,double tolerance)
+            =>Finite(low)&&Finite(high)&&low<=high&&high>lower+tolerance&&low<=upper+tolerance;
+
+        public static double DiagnosticSearchLimit(double maximum,double radius)
+            =>Math.Min(50000,Math.Max(maximum*2,radius));
+
         public static bool CanMarkTooLong(int fixtureCount,int provenTooLong,bool uncertainMembership)
             =>fixtureCount>0&&provenTooLong==fixtureCount&&!uncertainMembership;
 
@@ -141,10 +160,13 @@ namespace VKiPT.Utilities.GwsLength
             }
 
             double dx = goal.X - start.X, dy = goal.Y - start.Y;
-            int minX = (int)Math.Floor((Math.Min(0, dx) - maxLengthMm) / gridStepMm) - 1;
-            int maxX = (int)Math.Ceiling((Math.Max(0, dx) + maxLengthMm) / gridStepMm) + 1;
-            int minY = (int)Math.Floor((Math.Min(0, dy) - maxLengthMm) / gridStepMm) - 1;
-            int maxY = (int)Math.Ceiling((Math.Max(0, dy) + maxLengthMm) / gridStepMm) + 1;
+            // A path within the orthogonal length budget cannot excursion beyond
+            // the endpoint rectangle by more than half the unused length.
+            double excursion=Math.Max(0,(maxLengthMm-direct)/2);
+            int minX = (int)Math.Floor((Math.Min(0, dx) - excursion) / gridStepMm) - 1;
+            int maxX = (int)Math.Ceiling((Math.Max(0, dx) + excursion) / gridStepMm) + 1;
+            int minY = (int)Math.Floor((Math.Min(0, dy) - excursion) / gridStepMm) - 1;
+            int maxY = (int)Math.Ceiling((Math.Max(0, dy) + excursion) / gridStepMm) + 1;
             int width = maxX - minX + 1, height = maxY - minY + 1;
             long cellsLong = (long)width * height;
             if (width <= 0 || height <= 0 || cellsLong > maxCells)

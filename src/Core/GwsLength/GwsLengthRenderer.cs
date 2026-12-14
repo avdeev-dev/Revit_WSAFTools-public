@@ -22,6 +22,7 @@ namespace VKiPT.Utilities.GwsLength
         const string TextTypeName = "WFAS_GWS_Расчёт длины";
         static readonly Guid SchemaGuid = new Guid("2E8C4B13-5F7A-4C2B-9B5E-6D9A4F73C812");
         static readonly Color RouteColor = new Color(220, 45, 45);
+        static readonly Color CompliantColor = new Color(32, 155, 80);
         static readonly Color UnknownColor = new Color(230, 150, 25);
 
         internal static GwsRenderResult Apply(Document doc, ViewPlan view, GwsAnalysisResult analysis,
@@ -32,21 +33,26 @@ namespace VKiPT.Utilities.GwsLength
             var result = new GwsRenderResult();
             Schema schema = GetSchema();
             result.Deleted = DeleteOld(doc, view, schema);
-            var lineOverrides = new OverrideGraphicSettings();
-            lineOverrides.SetProjectionLineColor(RouteColor);
-            lineOverrides.SetCutLineColor(RouteColor);
-            lineOverrides.SetProjectionLineWeight(6);
-            lineOverrides.SetCutLineWeight(6);
-
             var routes = new List<GwsRouteCandidate>();
             foreach (var shaft in analysis.Shafts)
             {
                 if (cancelRequested()) throw new OperationCanceledException("Создание трасс ГВС отменено.");
-                if (settings.DrawAllRoutes) routes.AddRange(shaft.Reachable);
-                else if (shaft.DisplayRoute != null) routes.Add(shaft.DisplayRoute);
+                if(settings.ShowCompliantRoutes)
+                {
+                    if (settings.DrawAllRoutes) routes.AddRange(shaft.Reachable);
+                    else if (shaft.DisplayRoute != null) routes.Add(shaft.DisplayRoute);
+                }
+                if(settings.DrawAllRoutes)routes.AddRange(shaft.DiagnosticRoutes);
+                else
+                {
+                    var unserved=shaft.DiagnosticRoutes.Where(x=>analysis.Unserved.Any(f=>f.ElementId==x.Fixture.ElementId&&f.SourceKey==x.Fixture.SourceKey)).ToList();
+                    var pool=unserved.Count>0?unserved:shaft.Reachable.Count==0?shaft.DiagnosticRoutes:new List<GwsRouteCandidate>();
+                    var diagnostic=pool.OrderBy(x=>x.LowerBoundOnly).ThenBy(x=>x.TotalMm).FirstOrDefault();
+                    if(diagnostic!=null)routes.Add(diagnostic);
+                }
             }
 
-            TextNoteType textType = routes.Count > 0 ? GetTextType(doc, schema) : null;
+            var textTypes=new Dictionary<string,TextNoteType>(StringComparer.Ordinal);
             progress.Phase("Построение линий и подписей…", routes.Count);
             int current = 0;
             double z = view.GenLevel?.ProjectElevation ?? 0;
@@ -54,7 +60,17 @@ namespace VKiPT.Utilities.GwsLength
             foreach (GwsRouteCandidate route in routes)
             {
                 if (cancelRequested()) throw new OperationCanceledException("Создание трасс ГВС отменено.");
-                var points = route.Plan.Points;
+                bool compliant=route.TotalMm<=settings.MaxRouteLengthMm+1e-6&&!route.ProvenExcess&&!route.LowerBoundOnly;
+                string status=compliant?"OK":route.ProvenExcess?"Excess":"Unknown";
+                Color color=compliant?CompliantColor:route.ProvenExcess?RouteColor:UnknownColor;
+                if(!textTypes.TryGetValue(status,out var textType))
+                    textTypes[status]=textType=GetTextType(doc,schema,status,color);
+                var lineOverrides=new OverrideGraphicSettings();
+                lineOverrides.SetProjectionLineColor(color);
+                lineOverrides.SetCutLineColor(color);
+                lineOverrides.SetProjectionLineWeight(6);
+                lineOverrides.SetCutLineWeight(6);
+                var points = route.Plan?.Points??new List<RoutePoint>();
                 for (int i = 1; i < points.Count; i++)
                 {
                     XYZ a = new XYZ(Mm(points[i - 1].X), Mm(points[i - 1].Y), z);
@@ -66,9 +82,13 @@ namespace VKiPT.Utilities.GwsLength
                     result.Lines++;
                 }
 
-                XYZ labelPoint = LabelPoint(points, z);
-                string text = (route.InitialDropMm > 0 ? "Опуск от узла " + Format(route.InitialDropMm) + " м + " : "") +
-                    "Подъём " + Format(route.RiseMm) + " м + горизонталь " + Format(route.HorizontalMm) +
+                XYZ labelPoint = route.LowerBoundOnly
+                    ? new XYZ(route.Shaft.Point.X+Mm(180),route.Shaft.Point.Y+Mm(180),z)
+                    : LabelPoint(points,z);
+                string statusText=compliant?"Допустимый маршрут":route.LowerBoundOnly?"Доказанный минимум ≥ "+Format(route.TotalMm)+" м; маршрут не построен":
+                    route.ProvenExcess?"Превышение доказано":"Маршрут длиннее предела; более короткий не подтверждён";
+                string text = statusText+"\n"+(route.InitialDropMm > 0 ? "Опуск от узла " + Format(route.InitialDropMm) + " м + " : "") +
+                    "Подъём " + Format(route.RiseMm) + " м + "+(route.LowerBoundOnly?"минимум в плане ":"горизонталь ") + Format(route.HorizontalMm) +
                     " м + опуск " + Format(route.DropMm) + " м = " + Format(route.TotalMm) + " м\n" +
                     route.Shaft.DisplayName + " → " + route.Fixture.FamilyName + " / " + route.Fixture.TypeName +
                     "\nЛот "+route.Shaft.LotName+" №"+route.Shaft.LotNumber;
@@ -120,22 +140,24 @@ namespace VKiPT.Utilities.GwsLength
             return entity;
         }
 
-        static TextNoteType GetTextType(Document doc, Schema schema)
+        static TextNoteType GetTextType(Document doc, Schema schema,string status,Color color)
         {
             var types = new FilteredElementCollector(doc).OfClass(typeof(TextNoteType)).Cast<TextNoteType>().ToList();
-            var existing = types.FirstOrDefault(x => HasMarker(x, schema, "TextType"));
+            string marker="TextType:"+status;
+            var existing = types.FirstOrDefault(x => HasMarker(x, schema, marker));
             if (existing != null) return existing;
             TextNoteType baseType = doc.GetElement(doc.GetDefaultElementTypeId(ElementTypeGroup.TextNoteType)) as TextNoteType
                 ?? types.FirstOrDefault();
             if (baseType == null) throw new InvalidOperationException("В проекте отсутствует тип текстовой заметки Revit.");
             var names = new HashSet<string>(types.Select(x => x.Name), StringComparer.OrdinalIgnoreCase);
-            string name = TextTypeName;
+            string baseName=TextTypeName+" — "+(status=="OK"?"допустимо":status=="Excess"?"превышение":"не определено");
+            string name = baseName;
             int suffix = 2;
-            while (names.Contains(name)) name = TextTypeName + " (" + suffix++ + ")";
+            while (names.Contains(name)) name = baseName + " (" + suffix++ + ")";
             var type = (TextNoteType)baseType.Duplicate(name);
-            type.SetEntity(Marker(schema, "TextType"));
+            type.SetEntity(Marker(schema, marker));
             type.get_Parameter(BuiltInParameter.TEXT_SIZE)?.Set(Mm(2.5));
-            type.get_Parameter(BuiltInParameter.LINE_COLOR)?.Set(RouteColor.Red + RouteColor.Green * 256 + RouteColor.Blue * 65536);
+            type.get_Parameter(BuiltInParameter.LINE_COLOR)?.Set(color.Red + color.Green * 256 + color.Blue * 65536);
             return type;
         }
 

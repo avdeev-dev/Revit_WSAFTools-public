@@ -95,7 +95,7 @@ if "UnknownFilter:" not in gws_renderer or ".Run(doc, view, arSources" not in gw
 print("PASS: GWS active-floor and selected-lot contracts; proven length separated from unknown")
 
 assert 'DEFER fitting:' in multi and 'preserveIndividualSlope' in read("src/Core/MultiBuild/MultiBuildGeometry.cs")
-assert 'probeZ<shaftBounds.MinZ' in gws and 'шахта относится к другому уровню' not in gws
+assert 'probeZ>=box.MinZ' in gws and 'probeZ<=box.MaxZ' in gws and 'шахта относится к другому уровню' not in gws
 print("PASS: multistory shaft geometry and deferred fitting with individual pipe slope")
 
 # 4.8.13: shared shafts and slab search must remain connected to analysis.
@@ -116,3 +116,14 @@ assert "settings.ShaftRiseStartMm" in gws and "GwsRoutePlanner.SlabSearchStart" 
 assert '"ShaftRiseStartMm\\t"' in gws_settings
 assert "route.InitialDropMm" in gws_renderer and "ChooseShaftLot(" in gws_command
 print("PASS: GWS optional initial drop and one shaft / one lot integration")
+
+# 4.8.16 surface identity and compliant/diagnostic rendering.
+assert "FullVerticalSegments(item,x,y)" in gws and "SurfaceWithinBand(high,toZ,fromZ" in gws
+assert "item.Source.Key,sourceKey" in gws and "room.Source.Key" in gws
+assert "FindAtXY(point,probe,true)" in gws and "FindAtXY(p,probe,true)" in gws
+assert "ShowCompliantRoutes = true" in gws_settings and "settings.ShowCompliantRoutes" in gws_renderer
+assert "CompliantColor" in gws_renderer and "LowerBoundOnly" in gws_renderer
+assert "DiagnosticRoutes.Add(candidate)" in gws and "DiagnosticSearchLimit" in gws
+print("PASS: GWS physical surfaces, actual fixture elevation, diagnostic and compliant outputs")
+
+assert "TryInteriorProbe(hostPoint.Z" in gws and "if(lot.Samples.Count==0)" in gws

@@ -184,6 +184,8 @@ namespace VKiPT.Utilities.GwsLength
                     "Шахт с приборами в том же лоте: " + matchingShafts + "\n" +
                     "Обнаружено сантехнических приборов: " + analysis.FixtureCount + "\n" +
                     "Допустимых маршрутов (все пары): " + analysis.RouteCount + "\n" +
+                    "Диагностических результатов (включая нижние границы): "+analysis.Shafts.Sum(x=>x.DiagnosticRoutes.Count)+"\n" +
+                    "Зелёным: допустимые маршруты (если включено отображение).\n" +
                     "Приборов без допустимого маршрута: " + analysis.Unserved.Count + "\n" +
                     "Красным: подтверждённое превышение — " + rendered.FailedShafts + "\n" +
                     "Оранжевым: результат не определён — " + analysis.UnknownShaftIds.Count + "\n" +
