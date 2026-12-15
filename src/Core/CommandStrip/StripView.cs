@@ -46,7 +46,7 @@ namespace VKiPT.Utilities
         private DateTime taskDate=DateTime.Today;
         private bool showTasks,showVisibility;
         private bool fullLists;
-        private bool experimentalMenus;
+        private bool advancedMenus;
         private readonly HashSet<string> hiddenButtons;
         private readonly TkApp taskService;
         private readonly VisApp visService;
@@ -309,7 +309,7 @@ namespace VKiPT.Utilities
         private void RenderVisibility()
         {
             temporaryViewButton=null;
-            experimentalMenus=ExperimentalMode.Enabled;
+            advancedMenus=CommandStripSession.Enabled;
             ClearRow(visibilityRow);
             ClearRow(visibilityActions);
             if(visService==null||!showVisibility)return;
@@ -320,7 +320,7 @@ namespace VKiPT.Utilities
                 string key=group.Key;
                 if(!hiddenButtons.Contains(key))AddMenu(row,VisibilityGroupLabel(key)+" ▾",Ink,Surface,()=>VisibilityMenu(key));
             }
-            if(experimentalMenus)
+            if(advancedMenus)
             {
                 if(!hiddenButtons.Contains("quick-systems"))AddMenu(row,"Системы ▾",Accent,Surface,()=>QuickVisibilityMenu(true));
                 if(new[]{"quick-favorites","quick-views","quick-context","quick-commands"}.Any(x=>!hiddenButtons.Contains(x)))
@@ -422,7 +422,7 @@ namespace VKiPT.Utilities
             if(showVisibility)
             {
                 foreach(var key in groups.Keys)choices[key]=VisibilityGroupLabel(key);
-                if(ExperimentalMode.Enabled){choices["quick-systems"]="Системы (тест)";choices["quick-commands"]="Поиск команд (тест)";choices["quick-favorites"]="Избранные команды (тест)";choices["quick-views"]="Избранные виды (тест)";choices["quick-context"]="Контекст выделения (тест)";}
+                if(CommandStripSession.Enabled){choices["quick-systems"]="Системы";choices["quick-commands"]="Поиск команд";choices["quick-favorites"]="Избранные команды";choices["quick-views"]="Избранные виды";choices["quick-context"]="Контекст выделения";}
                 choices["temporary-view"]="Временный вид";
                 choices["vis-settings"]="Настройки видимости";
             }
@@ -463,7 +463,7 @@ namespace VKiPT.Utilities
             double height=fullLists?Math.Min(850,screen.Height*96.0/dpi-180):320;
             visView=visService.CreateStripView(groups[key],fullLists,Math.Max(280,width),Math.Max(200,height),PopupSurface,Ink,Muted,Accent,BlueBg,BorderBrushSoft);
             stack.Children.Add(visView);
-            if(key=="Связи"&&ExperimentalMode.Enabled)
+            if(key=="Связи"&&CommandStripSession.Enabled)
             {
                 var advanced=Button("Группы и профили…",Muted,Surface);
                 advanced.Click+=(s,e)=>{ReleaseVisibility();stack.Children.Clear();stack.Children.Add(QuickVisibilityMenu(false));};
@@ -472,11 +472,11 @@ namespace VKiPT.Utilities
             return stack;
         }
 
-        // The first Multi-ribbon 2.0 modules are opt-in through the existing Test mode.
-        // No new Loader entry point, no API call from WPF, no full model scan on hover.
+        // Unified strip functions in both ribbon modes. Native commands still
+        // respect the visible ribbon, permissions and exact PostCommand identity.
         private FrameworkElement QuickVisibilityMenu(bool systems)
         {
-            var stack=MenuHeader(systems?"Системы · Тест":"Группы связей · Тест");
+            var stack=MenuHeader(systems?"Системы":"Группы связей");
             var hint=Label(systems
                 ?"Трубы, фитинги, арматура и изоляция основной модели на активном виде. Фильтр вида скрывает только элементы систем основной модели. Связи сохраняются. Сброс удаляет фильтр WFAS."
                 :"Выберите несколько связанных файлов. Изменяется обычная настройка видимости типов на активном виде; для временной работы включите «Временный вид» заранее. Модели связей не редактируются.",Muted);
@@ -537,7 +537,7 @@ namespace VKiPT.Utilities
             bool busy=false,loaded=false;
             int request=0;
 
-            bool Alive()=>!closed && ExperimentalMode.Enabled && stack.IsLoaded;
+            bool Alive()=>!closed && CommandStripSession.Enabled && stack.IsLoaded;
             IEnumerable<VisApp.QuickVisibilityRow> Filtered()
             {
                 if(data==null)return Enumerable.Empty<VisApp.QuickVisibilityRow>();
@@ -547,7 +547,7 @@ namespace VKiPT.Utilities
             }
             void UpdateButtons()
             {
-                bool available=data!=null&&!busy&&ExperimentalMode.Enabled;
+                bool available=data!=null&&!busy&&CommandStripSession.Enabled;
                 bool editable=available&&(!systems||!data.TemporaryActive);
                 list.IsEnabled=editable;search.IsEnabled=editable;onlyFavorites.IsEnabled=editable;
                 all.IsEnabled=editable;clear.IsEnabled=editable;refresh.IsEnabled=!busy;
@@ -717,7 +717,7 @@ namespace VKiPT.Utilities
 
         private FrameworkElement QuickCommandsMenu(bool favoritesOnly)
         {
-            var stack=MenuHeader(favoritesOnly?"Избранные команды · Тест":"Поиск команд · Тест");
+            var stack=MenuHeader(favoritesOnly?"Избранные команды":"Поиск команд");
             stack.Children.Add(Label("Команды текущего режима. ★ — закрепить, название — запросить запуск в Revit. Недоступные команды не запускаются.",Muted));
             var search=new TextBox{Margin=new Thickness(3),MinHeight=26,ToolTip="Поиск по названию, разделу или назначению"};
             StripFluentStyle.StyleSearch(search,PopupSurface,Ink,BorderBrushSoft,Accent);
@@ -735,7 +735,7 @@ namespace VKiPT.Utilities
             VisApp.QuickCommandData data=null;
             bool busy=false,loaded=false;
             int request=0;
-            bool Alive()=>loaded&&!closed&&ExperimentalMode.Enabled;
+            bool Alive()=>loaded&&!closed&&CommandStripSession.Enabled;
             void Render()
             {
                 list.Children.Clear();
@@ -816,7 +816,7 @@ namespace VKiPT.Utilities
 
         private FrameworkElement QuickToolsMenu()
         {
-            var stack=MenuHeader("Инструменты · Тест");
+            var stack=MenuHeader("Инструменты");
             stack.Children.Add(Label("Быстрый доступ к избранному, видам, контекстным командам и поиску.",Muted));
             var tabs=new WrapPanel();stack.Children.Add(tabs);
             var content=new ContentControl();stack.Children.Add(content);
@@ -845,7 +845,7 @@ namespace VKiPT.Utilities
 
         private FrameworkElement QuickViewsMenu()
         {
-            var stack=MenuHeader("Избранные виды · Тест");
+            var stack=MenuHeader("Избранные виды");
             stack.Children.Add(Label("Планы, разрезы, фасады и ортогональные 3D-виды текущей модели. ★ — закрепить; название — открыть.",Muted));
             var search=new TextBox{Margin=new Thickness(3),MinHeight=26,ToolTip="Поиск по названию или типу вида"};
             StripFluentStyle.StyleSearch(search,PopupSurface,Ink,BorderBrushSoft,Accent);
@@ -860,7 +860,7 @@ namespace VKiPT.Utilities
             var favorites=QuickViewPreferences.Parse(StripLocal.Read(file));
             VisApp.QuickViewData data=null;
             bool busy=false,loaded=false;int request=0;
-            bool Alive()=>loaded&&!closed&&ExperimentalMode.Enabled;
+            bool Alive()=>loaded&&!closed&&CommandStripSession.Enabled;
             void Render()
             {
                 list.Children.Clear();search.IsEnabled=!busy;only.IsEnabled=!busy;refresh.IsEnabled=!busy;
@@ -917,7 +917,7 @@ namespace VKiPT.Utilities
 
         private FrameworkElement QuickSelectionMenu()
         {
-            var stack=MenuHeader("Контекст выделения · Тест");
+            var stack=MenuHeader("Контекст выделения");
             stack.Children.Add(Label("Сведения о текущем выделении. Обновите после его изменения. Отметки Z — относительно внутреннего начала модели.",Muted));
             var status=Label("Чтение выделения…",Muted);stack.Children.Add(status);
             var list=new StackPanel();stack.Children.Add(FluentScroll.Create(list,PopupSurface,BorderBrushSoft,Accent,300));
@@ -929,7 +929,7 @@ namespace VKiPT.Utilities
             tools.Children.Add(refresh);tools.Children.Add(expand);
             VisApp.QuickSelectionData data=null;
             bool busy=false,loaded=false;int request=0;
-            bool Alive()=>loaded&&!closed&&ExperimentalMode.Enabled;
+            bool Alive()=>loaded&&!closed&&CommandStripSession.Enabled;
             void Render()
             {
                 list.Children.Clear();commandPanel.Children.Clear();
@@ -962,7 +962,7 @@ namespace VKiPT.Utilities
                         commandPanel.Children.Add(run);
                     }
                 }
-                if(commands.Count==0)commandPanel.Children.Add(Label(data==null?"Загрузите выделение.":"Для текущего выделения нет доступных команд в режиме «Тест».",Muted));
+                if(commands.Count==0)commandPanel.Children.Add(Label(data==null?"Загрузите выделение.":"Для текущего выделения нет доступных команд в текущем режиме.",Muted));
                 refresh.IsEnabled=!busy;expand.IsEnabled=!busy&&data!=null&&data.CanSelectSystems;
             }
             void Load(string notice=null)
@@ -1019,7 +1019,7 @@ namespace VKiPT.Utilities
         internal void Pulse()
         {
             if(closed)return;
-            if(experimentalMenus!=ExperimentalMode.Enabled){CloseMenu();RenderTasks();RenderVisibility();}
+            if(advancedMenus!=CommandStripSession.Enabled){CloseMenu();RenderTasks();RenderVisibility();}
             UpdateTemporaryViewButton();
             if(showTasks&&!flyout.IsOpen&&(taskSignature!=TaskSignature()||taskDate!=DateTime.Today)){taskDate=DateTime.Today;CloseMenu();RenderTasks();RenderVisibility();}
             StripNative.GetWindowThreadProcessId(StripNative.GetForegroundWindow(),out var fg);

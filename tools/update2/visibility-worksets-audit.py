@@ -57,10 +57,10 @@ assert "NativeGraphicsOpened" not in pane and "NativeGraphicsOpened" not in stri
 print("PASS: link type, explicit workset settings, pending guard, wrapped names; no redundant VG shortcuts")
 
 # Multi-ribbon 2.0: experiment-only, click-to-load, transaction/API guards.
-assert 'experimentalMenus=ExperimentalMode.Enabled;' in strip
-assert 'if(experimentalMenus)' in strip and 'QuickVisibilityMenu(true)' in strip
+assert 'advancedMenus=CommandStripSession.Enabled;' in strip
+assert 'if(advancedMenus)' in strip and 'QuickVisibilityMenu(true)' in strip
 assert 'AddMenu(row,"Группы связей ▾"' not in strip and 'if(hover)' in strip
-assert 'if(experimentalMenus!=ExperimentalMode.Enabled)' in strip
+assert 'if(advancedMenus!=CommandStripSession.Enabled)' in strip
 assert 'RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM' in app and 'InsulationLiningBase' in app
 assert 'RequireQuickVisibility();' in app and 'Bridge.TryRun(app=>' in app
 assert 'v.IsolateElementsTemporary(ids)' not in app and 'v.HideElementsTemporary(ids)' not in app
@@ -139,3 +139,8 @@ assert 'ids.Length>5000' in app and 'Take(5001)' in app
 assert 'ReadContextCommands(app,data.Context,data.Ids,elements)' in app
 assert 'content.Content=choice.Item3()' in strip
 print("PASS: light/dark theme rebuild, WPF DPI rounding, Fluent scroll and bounded on-demand selection analysis")
+
+assert 'ExperimentalMode.Enabled' not in strip and 'if (!CommandStripSession.Enabled || !Permissions.Allowed("VisPane"))' in app
+assert 'ExperimentalMode.Enabled' not in multi and '(тест)' not in multi
+assert 'QuickCommandAllowed(child)' in app and 'if (!panel.Visible) continue;' in app
+print("PASS: unified multi-ribbon advanced controls, permissions and current-mode native dispatch")

@@ -389,8 +389,8 @@ namespace VKiPT.Utilities
 
         static void RequireQuickVisibility()
         {
-            if (!ExperimentalMode.Enabled || !Permissions.Allowed("VisPane"))
-                throw new InvalidOperationException("Быстрая видимость доступна только в режиме «Тест» при наличии прав.");
+            if (!CommandStripSession.Enabled || !Permissions.Allowed("VisPane"))
+                throw new InvalidOperationException("Быстрая видимость недоступна: мультилента отключена или нет прав.");
         }
 
         // The filter contains only host element IDs, not linked instances.

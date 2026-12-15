@@ -63,7 +63,7 @@ print("PASS: versioned state codec and regression tests are wired")
 registry=read("src/Shared/ToolsRegistryCatalog.cs")
 multi=read("src/Core/MultiBuild/MultiBuild.cs")
 diag=read("src/Core/Common/LogSender.cs")
-for token in ('bool stripPanel=p.Name=="Мультилента"', '(stripPanel||TestPanels.Contains(p.Name)==TestMode)', 'TestMode?"Мультилента 2.0":"Мультилента"'):
+for token in ('bool toolsPanel=p.Name=="Инструменты"', '(toolsPanel||TestPanels.Contains(p.Name)==TestMode)', 'RibbonPanel tk = app.CreateRibbonPanel(TabName, "Инструменты")', 'tk.AddStackedItems(', 'Button("VKiPT_FindSelected","Найти выбранное"'):
     if token not in loader:
         raise SystemExit("Shared ribbon launch regression: "+token)
 for token in ('id == "Tasks"', 'id == "VisPane"', 'id == "MultiStripSettings"'):
@@ -146,3 +146,12 @@ assert "GwsRoutePlanner.FindShortest(start,end" in gws and "GwsRoutePlanner.Pref
 assert "fixtureSlab.HasValue" in gws and "if(unreliable||result.Count==0)" not in gws
 assert "occupiedLabels" in gws_renderer and "НЕ трасса" in gws_renderer and "route.Unverified" in gws_renderer
 print("PASS: GWS non-orthogonal paths, shaft interior priority, local slab and separate diagnostic guides")
+
+assert 'new PulldownButtonData("VKiPT_MultiStrip"' not in loader and 'CreateRibbonPanel(TabName, "Найти выбранное")' not in loader
+assert 'CreateRibbonPanel(TabName, "Мультилента")' not in loader
+assert 'VKiPT_MultiStripSettings' in loader and 'items.UnionWith(new[]{"VKiPT_Tasks","VKiPT_VisPane","VKiPT_MultiStripSettings"})' in loader
+export=read("src/Core/ViewExport/ViewExportService.cs")
+assert 'DwgOutputFiles.PublishFlat(stage,o.Folder)' in export and 'res.Add(Path.Combine(o.Folder,name+".dwg"))' in export
+assert 'string runFolder=ExportDirectory(o.Folder,"DWG")' not in export
+assert 'DwgOutputFilesTests.Run(Check);' in program
+print("PASS: compact shared tools panel and flat DWG bundle publication")

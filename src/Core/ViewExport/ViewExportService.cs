@@ -305,7 +305,6 @@ namespace VKiPT.Utilities
                 Set(opt, "HideScopeBox", true); Set(opt, "HideReferencePlane", true); Set(opt, "HideUnreferenceViewTags", true);
             }
             var res = new List<string>();
-            string runFolder=ExportDirectory(o.Folder,"DWG");
             var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var targets = views.Where(v => v.ViewType != ViewType.Schedule && v.ViewType != ViewType.PanelSchedule).ToList();
             WithTemp<bool>(doc, "Экспорт DWG", o.DwgLinks == 2 ? (Action)(() => HideLinks(doc, targets)) : null, () =>
@@ -313,28 +312,31 @@ namespace VKiPT.Utilities
                 foreach (var v in views)
                 {
                     if (v.ViewType == ViewType.Schedule || v.ViewType == ViewType.PanelSchedule) { problems.Add($"«{v.Name}»: спецификацию в DWG не выгрузить."); continue; }
-                    string name=DocumentationSafety.UniqueName(FileName(doc,v,o.Mask),n=>names.Contains(n)||File.Exists(Path.Combine(runFolder,n+".dwg")));
+                    string name=DocumentationSafety.UniqueName(FileName(doc,v,o.Mask),n=>names.Contains(n)||
+                        File.Exists(Path.Combine(o.Folder,n+".dwg"))||Directory.Exists(Path.Combine(o.Folder,n+".dwg")));
                     names.Add(name);
-                    string target=Path.Combine(runFolder,name+".dwg");
+                    string stage=ExportDirectory(o.Folder,"WFAS_DWG_временно");
                     try
                     {
-                        if(doc.Export(runFolder,name,new List<ElementId>{v.Id},opt)&&Produced(target))res.Add(target);
-                        else problems.Add($"«{v.Name}»: Revit не выгрузил вид.");
+                        string target=Path.Combine(stage,name+".dwg");
+                        if(!doc.Export(stage,name,new List<ElementId>{v.Id},opt)||!Produced(target))
+                            throw new InvalidOperationException("Revit не выгрузил вид.");
+                        if(o.DeletePcp)
+                            foreach(var pcp in Directory.GetFiles(stage,"*.pcp"))File.Delete(pcp);
+                        DwgOutputFiles.PublishFlat(stage,o.Folder);
+                        res.Add(Path.Combine(o.Folder,name+".dwg"));
                     }
                     catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
                     catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
-                    catch (Exception ex) { problems.Add($"«{v.Name}»: {ex.Message}"); }
+                    catch (Exception error) { problems.Add($"«{v.Name}»: {error.Message}. Промежуточные файлы (если созданы): {stage}"); }
+                    finally
+                    {
+                        // Never delete a nonempty recovery directory.
+                        try{if(Directory.Exists(stage)&&!Directory.EnumerateFileSystemEntries(stage).Any())Directory.Delete(stage);}catch{}
+                    }
                 }
                 return true;
             });
-            if (o.DeletePcp)
-                try
-                {
-                    // Only files in the newly created, private run directory.
-                    foreach(var pcp in Directory.GetFiles(runFolder,"*.pcp"))
-                        try { File.Delete(pcp); } catch { }
-                }
-                catch { }
             if (res.Count > 0) { o.LastDwg = SizeText(res); o.Save(); }
             return res;
         }

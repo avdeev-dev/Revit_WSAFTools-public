@@ -179,6 +179,7 @@ static class Program
         SectionTests();
         SheetTests();
         SafetyTests();
+        DwgOutputFilesTests.Run(Check);
         BundleTests.Run(Check);
         HotUpdateTests.Run(Check);
         PipeSpacingTests.Run(Check);

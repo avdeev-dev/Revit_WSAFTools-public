@@ -246,11 +246,6 @@ namespace VKiPT.Utilities.Loader
             app.Idling += RegisterContextMenuOnce;
 #endif
 
-            // ===== Найти выбранное: зум активного вида к выделенным элементам
-            RibbonPanel fnd = app.CreateRibbonPanel(TabName, "Найти выбранное");
-            fnd.AddItem(Button("VKiPT_FindSelected", "Найти\nвыбранное", asm, typeof(FindSelectedCommand), "findsel",
-                "Выделите элемент (или несколько, в т.ч. элемент связи) и нажмите — активный вид приблизится к ним, вид не переключается."));
-
             // ===== Поворот элемента по оси: тройник с ответвлением и т. п. — вокруг оси присоединённой трубы
             RibbonPanel rax = app.CreateRibbonPanel(TabName, "Поворот элемента по оси");
             rax.AddItem(Button("VKiPT_RotateAxis", "Поворот\nпо оси", asm, typeof(RotateAxisCommand), "rotaxis",
@@ -287,19 +282,15 @@ namespace VKiPT.Utilities.Loader
             });
 
 
-            RibbonPanel tk = app.CreateRibbonPanel(TabName, "Мультилента");
-            var stripMenu = tk.AddItem(new PulldownButtonData("VKiPT_MultiStrip","Мультилента")
-            {
-                ToolTip="Независимое включение и выключение лент задач и видимости; общие настройки.",
-                LargeImage=Icon("tasks32.png"),Image=Icon("tasks16.png")
-            }) as PulldownButton;
-            IconOf["VKiPT_MultiStrip"]="tasks";
-            if(stripMenu!=null)
-            {
-                stripMenu.AddPushButton(Button("VKiPT_Tasks","Лента задач",asm,typeof(TasksCommand),"tasks","Включить / выключить ленту задач."));
-                stripMenu.AddPushButton(Button("VKiPT_VisPane","Лента видимости",asm,typeof(VisPaneCommand),"vispane","Включить / выключить ленту видимости."));
-                stripMenu.AddPushButton(Button("VKiPT_MultiStripSettings","Настройки мультиленты",asm,typeof(MultiStripSettingsCommand),"settings","Размер, положение, режим списков и видимые кнопки обеих лент."));
-            }
+            // One shared Tools panel, direct compact controls. Existing button
+            // identities are retained; there is no intermediate strip pulldown.
+            RibbonPanel tk = app.CreateRibbonPanel(TabName, "Инструменты");
+            tk.AddStackedItems(
+                Button("VKiPT_Tasks","Лента задач",asm,typeof(TasksCommand),"tasks","Включить / выключить ленту задач."),
+                Button("VKiPT_VisPane","Лента видимости",asm,typeof(VisPaneCommand),"vispane","Включить / выключить ленту видимости."));
+            tk.AddStackedItems(
+                Button("VKiPT_MultiStripSettings","Настройки мультиленты",asm,typeof(MultiStripSettingsCommand),"settings","Размер, положение, режим списков и видимые кнопки обеих лент."),
+                Button("VKiPT_FindSelected","Найти выбранное",asm,typeof(FindSelectedCommand),"findsel","Выделите элемент (в том числе элемент связи) — активный вид приблизится к нему, вид не переключается."));
             AppDomain.CurrentDomain.SetData("VKiPT.CommandStrip.Enabled",commandStrip);
             app.Idling += StartTasksAndCommandStripPump;
             if(!Update2Boundary.Active) app.Idling += HotUpdateQueue.OnIdle;
@@ -376,7 +367,7 @@ namespace VKiPT.Utilities.Loader
             ["Расстановка отверстий"] = "Боксы отверстий в местах пересечения сетей с конструкциями связей КР и АР: зазоры (в т.ч. по ЗнП), ориентация по конструкции, объединение, шахты.",
             ["Оформление"] = "Оформление планов: марки и размеры на виде, выравнивание марок, размещение видов на листах и переименование.",
             ["Условные обозначения"] = "Таблица условных обозначений трубопроводных систем выбранного вида: обозначение, наименование и линия цвета системы.",
-            ["Найти выбранное"] = "Приблизить активный вид к выделенным элементам (и элементам связей), не открывая другие виды.",
+            ["Инструменты"] = "Ленты задач и видимости, общие настройки мультиленты и приближение к выбранным элементам.",
             ["Поворот элемента по оси"] = "Поворот выбранных элементов (тройник с ответвлением, отвод, арматура) вокруг оси присоединённой трубы с учётом её уклона без разрыва соединений.",
             ["Рыба для схем"] = "Заготовка принципиальной схемы ВК: этажи, корпуса, паркинг и выбранные помещения из связей АР на чертёжном виде.",
             ["Фильтры видов"] = "Видимость связей и категорий, 10 быстрых кнопок с настройками вида, быстрое создание фильтров видов.",
@@ -538,6 +529,7 @@ namespace VKiPT.Utilities.Loader
             try
             {
                 string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"WFAS_Tools",file);
+                if(!File.Exists(path))path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"VKiPT_Utilities",file);
                 return new HashSet<string>(File.Exists(path)?File.ReadAllLines(path,System.Text.Encoding.UTF8):new string[0],StringComparer.Ordinal);
             }
             catch{return new HashSet<string>(StringComparer.Ordinal);}
@@ -547,20 +539,22 @@ namespace VKiPT.Utilities.Loader
         {
             var hidden=Hidden("ribbon_hidden.txt");
             var items=Hidden("ribbon_hidden_items.txt");
+            // Migrate old whole-panel hiding to the corresponding individual controls.
+            if(hidden.Contains("Мультилента")||items.Contains("VKiPT_MultiStrip"))
+                items.UnionWith(new[]{"VKiPT_Tasks","VKiPT_VisPane","VKiPT_MultiStripSettings"});
+            if(hidden.Contains("Найти выбранное"))items.Add("VKiPT_FindSelected");
             foreach(var p in app.GetRibbonPanels(TabName))
             {
                 if(p.Name==SettingsPanel)continue;
-                // The shared entry point must be present in both modes. Its
-                // experimental controls are gated by ExperimentalReady in Core.
-                bool stripPanel=p.Name=="Мультилента";
-                try{p.Visible=(stripPanel||TestPanels.Contains(p.Name)==TestMode)&&!hidden.Contains(p.Name);}catch{}
+                // One shared utility panel in both modes. Experimental commands
+                // elsewhere retain their own mode/permission gates.
+                bool toolsPanel=p.Name=="Инструменты";
+                try{p.Visible=(toolsPanel||TestPanels.Contains(p.Name)==TestMode)&&!hidden.Contains(p.Name);}catch{}
                 foreach(var it in p.GetItems())
                 {
                     try
                     {
                         it.Visible=!items.Contains(it.Name);
-                        if(stripPanel&&it.Name=="VKiPT_MultiStrip")
-                            it.ItemText=TestMode?"Мультилента 2.0":"Мультилента";
                     }catch{}
                     if(it is PulldownButton pd)
                         foreach(var c in pd.GetItems())try{c.Visible=!items.Contains(c.Name);}catch{}

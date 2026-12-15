@@ -17,9 +17,15 @@ namespace VKiPT.Utilities
     {
         const string Tab = "ВКиПТ Утилиты";
         const string SettingsPanel = "Настройки";
-        static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "ribbon_hidden.txt");
+        static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WFAS_Tools", "ribbon_hidden.txt");
 
-        static string ItemsPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "ribbon_hidden_items.txt");
+        static string ItemsPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WFAS_Tools", "ribbon_hidden_items.txt");
+
+        static HashSet<string> ReadHidden(string path)
+        {
+            if(!File.Exists(path))path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"VKiPT_Utilities",Path.GetFileName(path));
+            return new HashSet<string>(File.Exists(path)?File.ReadAllLines(path):Array.Empty<string>(),StringComparer.Ordinal);
+        }
 
         /// <summary>Служебные пункты, видимостью которых управляет сам плагин (списки задач и папок экспорта).</summary>
         static bool Skip(string name) => !Permissions.ButtonAllowed(name) || name.StartsWith("VKiPT_TaskSlot") || name.StartsWith("VKiPT_ExpFolder") && name != "VKiPT_ExpFolders";
@@ -36,8 +42,11 @@ namespace VKiPT.Utilities
             List<Autodesk.Revit.UI.RibbonPanel> panels;
             try{panels=data.Application.GetRibbonPanels(Tab).Where(p=>p.Name!=SettingsPanel).ToList();}
             catch(Exception ex){TaskDialog.Show("Настройка ленты","Вкладка плагина не найдена: "+ex.Message);return Result.Failed;}
-            var savedPanels=new HashSet<string>(File.Exists(FilePath)?File.ReadAllLines(FilePath):Array.Empty<string>());
-            var savedItems=new HashSet<string>(File.Exists(ItemsPath)?File.ReadAllLines(ItemsPath):Array.Empty<string>());
+            var savedPanels=ReadHidden(FilePath);
+            var savedItems=ReadHidden(ItemsPath);
+            if(savedPanels.Contains("Мультилента")||savedItems.Contains("VKiPT_MultiStrip"))
+                savedItems.UnionWith(new[]{"VKiPT_Tasks","VKiPT_VisPane","VKiPT_MultiStripSettings"});
+            if(savedPanels.Contains("Найти выбранное"))savedItems.Add("VKiPT_FindSelected");
             var d=new FluentDialog(data.Application.MainWindowHandle,"Настройка ленты — "+VersionInfo.Full,650,740,470,440);
             var root=new C.DockPanel{LastChildFill=true};
             var top=new C.StackPanel();
