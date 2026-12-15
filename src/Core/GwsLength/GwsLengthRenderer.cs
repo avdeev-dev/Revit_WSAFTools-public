@@ -95,7 +95,7 @@ namespace VKiPT.Utilities.GwsLength
                 string statusText=compliant?"Допустимо":route.LowerBoundOnly?"Оценка "+(route.ProvenExcess?"≥ ":"≈ ")+Format(route.TotalMm)+" м; НЕ трасса":
                     route.Unverified?"Маршрут: зазор/КР не подтверждён":excess?"Превышение":"Длинный маршрут; минимум не доказан";
                 string text=statusText+"\n"+(route.LowerBoundOnly?"":"Всего "+Format(route.TotalMm)+" м; ")+
-                    "Лот "+route.Shaft.LotNumber+"\nШ "+route.Shaft.Element.Id.Value+" → прибор "+route.Fixture.ElementId;
+                    "Лот "+route.Shaft.LotNumber+(route.InitialDropMm>0?"; опуск "+Format(route.InitialDropMm)+" м":"")+"\nШ "+route.Shaft.Element.Id.Value+" → прибор "+route.Fixture.ElementId;
                 TextNote note=TextNote.Create(doc,view.Id,labelPoint,text,textType.Id);
                 note.SetEntity(Marker(schema,"Label"));
                 // Use actual rendered note bounds in view coordinates, not
