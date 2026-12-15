@@ -190,7 +190,7 @@ namespace VKiPT.Utilities.GwsLength
             sh = NumberCard(fields, "Подключение к шахте от УЧП", settings.ShaftConnectionMm, 200, 5000);
             sg = NumberCard(fields, "Отступ от низа перекрытия", settings.SlabClearanceMm, 0, 500);
             og = NumberCard(fields, "Зазор от препятствий", settings.ObstacleClearanceMm, 0, 1000);
-            gs = NumberCard(fields, "Шаг поиска маршрута", settings.GridStepMm, 25, 500);
+            gs = NumberCard(fields, "Шаг старого сеточного поиска (не используется)", settings.GridStepMm, 25, 500);
             page.Children.Add(SectionTitle("Основные параметры"));
             page.Children.Add(fields);
 
@@ -239,7 +239,7 @@ namespace VKiPT.Utilities.GwsLength
             page.Children.Add(compliant);
             all = dialog.Check("Показывать все проверенные пары (иначе — один допустимый и один диагностический результат на шахту)", settings.DrawAllRoutes);
             page.Children.Add(all);
-            page.Children.Add(dialog.Text("Зелёный — найден допустимый маршрут. Красный — превышение доказано; оранжевый — найден длинный маршрут, более короткий не подтверждён. Если маршрута нет, красная подпись может содержать только доказанную нижнюю границу.",11,dialog.Muted));
+            page.Children.Add(dialog.Text("Зелёный — допустимая расчётная трасса. Красный — подтверждённая длинная трасса; оранжевый — неопределённость. Тонкая оранжевая линия с подписью «НЕ трасса» показывает направление и нижнюю оценку, а не обход.",11,dialog.Muted));
             pages[2] = page;
         }
 
@@ -281,7 +281,7 @@ namespace VKiPT.Utilities.GwsLength
             page.Children.Add(new Border { Background = dialog.Card, BorderBrush = dialog.BorderBrushSoft, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(8), Child = canvas });
             schemeFormula = dialog.Text("", 12);
             page.Children.Add(schemeFormula);
-            page.Children.Add(dialog.Text("Маршрут прокладывается ортогонально в плане. Если прямой участок пересекает препятствие, алгоритм ищет обходной путь и учитывает его фактическую длину.", 11, dialog.Muted));
+            page.Children.Add(dialog.Text("Маршрут идёт по кратчайшим прямым отрезкам под любым углом. При препятствии ищется обход. Тонкая оранжевая линия — только направление до прибора, не подтверждённая трасса.", 11, dialog.Muted));
             return page;
         }
 

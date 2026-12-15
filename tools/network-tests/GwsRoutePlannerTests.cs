@@ -8,6 +8,20 @@ internal static class GwsRoutePlannerTests
 
     internal static void Run(Action<bool, string> check)
     {
+        var diagonal=GwsRoutePlanner.FindShortest(P(0,0),P(3000,4000),new RouteRect[0],100,5000);
+        check(diagonal.Success&&diagonal.Points.Count==2&&Math.Abs(diagonal.LengthMm-5000)<1e-6,"GWS diagonal route exact 3-4-5");
+        var detour=GwsRoutePlanner.FindShortest(P(0,0),P(1000,0),new[]{R(400,-100,600,100)},0,1100);
+        check(detour.Success&&detour.LengthMm>1000&&detour.LengthMm<1100,"GWS arbitrary-angle detour shorter than orthogonal");
+        bool collision=false;
+        for(int k=1;k<detour.Points.Count;k++)collision|=GwsRoutePlanner.IntersectsRectangle(detour.Points[k-1],detour.Points[k],R(400,-100,600,100));
+        check(!collision,"GWS diagonal detour never intersects physical rectangle");
+        check(!GwsRoutePlanner.FindShortest(P(0,0),P(1000,0),new[]{R(400,-5000,600,5000)},0,2000).Success,"GWS wall cannot be bypassed inside budget");
+        check(!GwsRoutePlanner.FindShortest(P(0,0),P(1000,0),new[]{R(-10,-10,10,10)},0,2000).Success,"GWS endpoint inside actual obstacle not waived");
+        check(!GwsRoutePlanner.FindShortest(P(0,0),P(1000,0),new[]{R(-50,-50,-25,50)},50,2000).Success&&
+            GwsRoutePlanner.FindShortest(P(0,0),P(1000,0),new[]{R(-50,-50,-25,50)},0,2000).Success,"GWS clearance-only failure distinguishable from collision");
+        check(GwsRoutePlanner.PreferredShaftLot(new[]{"A"},new[]{"A","B","MOP"})=="A","GWS shaft center wins over adjacent rooms");
+        check(GwsRoutePlanner.PreferredShaftLot(new string[0],new[]{"A","B"})==null,"GWS internal ambiguity not guessed");
+        check(GwsRoutePlanner.PreferredShaftLot(new string[0],new[]{"A","a"})=="A","GWS single interior lot preferred");
         var clear = GwsRoutePlanner.Find(P(0, 0), P(1000, 1000), new RouteRect[0], 0, 100, 2500);
         check(clear.Success && Math.Abs(clear.LengthMm - 2000) < 1e-6, "GWS direct orthogonal route");
         check(clear.Points.Count >= 2 && clear.Points[0].X == 0 && clear.Points[0].Y == 0 &&

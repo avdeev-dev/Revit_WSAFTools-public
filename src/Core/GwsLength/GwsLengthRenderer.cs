@@ -10,6 +10,7 @@ namespace VKiPT.Utilities.GwsLength
     internal sealed class GwsRenderResult
     {
         public int Lines;
+        public int GuideLines;
         public int Notes;
         public int Deleted;
         public int FailedShafts;
@@ -53,6 +54,9 @@ namespace VKiPT.Utilities.GwsLength
             }
 
             var textTypes=new Dictionary<string,TextNoteType>(StringComparer.Ordinal);
+            var occupiedLabels=new List<RouteRect>();
+            XYZ right=view.RightDirection,up=view.UpDirection;
+            double labelPad=Mm(2*Math.Max(1,view.Scale));
             progress.Phase("Построение линий и подписей…", routes.Count);
             int current = 0;
             double z = view.GenLevel?.ProjectElevation ?? 0;
@@ -60,40 +64,53 @@ namespace VKiPT.Utilities.GwsLength
             foreach (GwsRouteCandidate route in routes)
             {
                 if (cancelRequested()) throw new OperationCanceledException("Создание трасс ГВС отменено.");
-                bool compliant=route.TotalMm<=settings.MaxRouteLengthMm+1e-6&&!route.ProvenExcess&&!route.LowerBoundOnly;
-                string status=compliant?"OK":route.ProvenExcess?"Excess":"Unknown";
-                Color color=compliant?CompliantColor:route.ProvenExcess?RouteColor:UnknownColor;
+                bool compliant=route.TotalMm<=settings.MaxRouteLengthMm+1e-6&&!route.ProvenExcess&&!route.LowerBoundOnly&&!route.Unverified;
+                bool excess=route.ProvenExcess&&!route.LowerBoundOnly&&!route.Unverified;
+                string status=compliant?"OK":excess?"Excess":"Unknown";
+                Color color=compliant?CompliantColor:excess?RouteColor:UnknownColor;
                 if(!textTypes.TryGetValue(status,out var textType))
                     textTypes[status]=textType=GetTextType(doc,schema,status,color);
                 var lineOverrides=new OverrideGraphicSettings();
                 lineOverrides.SetProjectionLineColor(color);
                 lineOverrides.SetCutLineColor(color);
-                lineOverrides.SetProjectionLineWeight(6);
-                lineOverrides.SetCutLineWeight(6);
-                var points = route.Plan?.Points??new List<RoutePoint>();
+                lineOverrides.SetProjectionLineWeight(route.LowerBoundOnly?1:4);
+                lineOverrides.SetCutLineWeight(route.LowerBoundOnly?1:4);
+                // A thin orange straight guide is not a route. It identifies
+                // the tested pair even if the solver could not build a path.
+                var points = route.Plan?.Points??new List<RoutePoint>{
+                    new RoutePoint(ToMm(route.Shaft.Point.X),ToMm(route.Shaft.Point.Y)),
+                    new RoutePoint(ToMm(route.Fixture.Point.X),ToMm(route.Fixture.Point.Y))};
                 for (int i = 1; i < points.Count; i++)
                 {
                     XYZ a = new XYZ(Mm(points[i - 1].X), Mm(points[i - 1].Y), z);
                     XYZ b = new XYZ(Mm(points[i].X), Mm(points[i].Y), z);
                     if (a.DistanceTo(b) < minLength) continue;
                     DetailCurve curve = doc.Create.NewDetailCurve(view, Line.CreateBound(a, b));
-                    curve.SetEntity(Marker(schema, "Route"));
+                    curve.SetEntity(Marker(schema, route.LowerBoundOnly?"Guide":"Route"));
                     view.SetElementOverrides(curve.Id, lineOverrides);
-                    result.Lines++;
+                    if(route.LowerBoundOnly)result.GuideLines++;else result.Lines++;
                 }
 
-                XYZ labelPoint = route.LowerBoundOnly
-                    ? new XYZ(route.Shaft.Point.X+Mm(180),route.Shaft.Point.Y+Mm(180),z)
-                    : LabelPoint(points,z);
-                string statusText=compliant?"Допустимый маршрут":route.LowerBoundOnly?"Доказанный минимум ≥ "+Format(route.TotalMm)+" м; маршрут не построен":
-                    route.ProvenExcess?"Превышение доказано":"Маршрут длиннее предела; более короткий не подтверждён";
-                string text = statusText+"\n"+(route.InitialDropMm > 0 ? "Опуск от узла " + Format(route.InitialDropMm) + " м + " : "") +
-                    "Подъём " + Format(route.RiseMm) + " м + "+(route.LowerBoundOnly?"минимум в плане ":"горизонталь ") + Format(route.HorizontalMm) +
-                    " м + опуск " + Format(route.DropMm) + " м = " + Format(route.TotalMm) + " м\n" +
-                    route.Shaft.DisplayName + " → " + route.Fixture.FamilyName + " / " + route.Fixture.TypeName +
-                    "\nЛот "+route.Shaft.LotName+" №"+route.Shaft.LotNumber;
-                TextNote note = TextNote.Create(doc, view.Id, labelPoint, text, textType.Id);
-                note.SetEntity(Marker(schema, "Label"));
+                XYZ labelPoint=LabelPoint(points,z);
+                string statusText=compliant?"Допустимо":route.LowerBoundOnly?"Оценка "+(route.ProvenExcess?"≥ ":"≈ ")+Format(route.TotalMm)+" м; НЕ трасса":
+                    route.Unverified?"Маршрут: зазор/КР не подтверждён":excess?"Превышение":"Длинный маршрут; минимум не доказан";
+                string text=statusText+"\n"+(route.LowerBoundOnly?"":"Всего "+Format(route.TotalMm)+" м; ")+
+                    "Лот "+route.Shaft.LotNumber+"\nШ "+route.Shaft.Element.Id.Value+" → прибор "+route.Fixture.ElementId;
+                TextNote note=TextNote.Create(doc,view.Id,labelPoint,text,textType.Id);
+                note.SetEntity(Marker(schema,"Label"));
+                // Use actual rendered note bounds in view coordinates, not
+                // fixed world offsets. Move down until no existing note overlaps.
+                doc.Regenerate();
+                RouteRect box=NoteBounds(note,view,right,up,labelPoint);
+                for(int attempt=0;attempt<=occupiedLabels.Count;attempt++)
+                {
+                    var overlaps=occupiedLabels.Where(other=>BoxesOverlap(box,other,labelPad)).ToList();
+                    if(overlaps.Count==0)break;
+                    double delta=overlaps.Min(other=>other.MinY)-labelPad-box.MaxY-labelPad;
+                    ElementTransformUtils.MoveElement(doc,note.Id,up*delta);
+                    box=new RouteRect(box.MinX,box.MinY+delta,box.MaxX,box.MaxY+delta);
+                }
+                occupiedLabels.Add(box);
                 result.Notes++;
                 progress.Report(++current);
             }
@@ -234,17 +251,34 @@ namespace VKiPT.Utilities.GwsLength
             return false;
         }
 
+        static bool BoxesOverlap(RouteRect a,RouteRect b,double pad)
+            =>a.MinX<b.MaxX+pad&&a.MaxX>b.MinX-pad&&a.MinY<b.MaxY+pad&&a.MaxY>b.MinY-pad;
+
+        static RouteRect NoteBounds(TextNote note,View view,XYZ right,XYZ up,XYZ anchor)
+        {
+            var bb=note.get_BoundingBox(view);
+            if(bb!=null)
+            {
+                var pts=(from x in new[]{bb.Min.X,bb.Max.X} from y in new[]{bb.Min.Y,bb.Max.Y}
+                    from z in new[]{bb.Min.Z,bb.Max.Z} select bb.Transform.OfPoint(new XYZ(x,y,z))).ToList();
+                return new RouteRect(pts.Min(p=>p.DotProduct(right)),pts.Min(p=>p.DotProduct(up)),
+                    pts.Max(p=>p.DotProduct(right)),pts.Max(p=>p.DotProduct(up)));
+            }
+            double x0=anchor.DotProduct(right),y0=anchor.DotProduct(up);
+            return new RouteRect(x0-Mm(2*view.Scale),y0-Mm(24*view.Scale),x0+Mm(100*view.Scale),y0+Mm(4*view.Scale));
+        }
+
         static XYZ LabelPoint(IList<RoutePoint> points, double z)
         {
             if (points == null || points.Count == 0) return new XYZ(0, 0, z);
             double total = 0;
             for (int i = 1; i < points.Count; i++)
-                total += Math.Abs(points[i].X - points[i - 1].X) + Math.Abs(points[i].Y - points[i - 1].Y);
+                total += GwsRoutePlanner.Euclidean(points[i],points[i-1]);
             double target = total / 2, walked = 0;
             for (int i = 1; i < points.Count; i++)
             {
                 RoutePoint a = points[i - 1], b = points[i];
-                double length = Math.Abs(b.X - a.X) + Math.Abs(b.Y - a.Y);
+                double length = GwsRoutePlanner.Euclidean(a,b);
                 if (walked + length >= target)
                 {
                     double t = length <= 1e-8 ? 0 : (target - walked) / length;
@@ -261,5 +295,6 @@ namespace VKiPT.Utilities.GwsLength
 
         static string Format(double mm) => (mm / 1000.0).ToString("0.00", System.Globalization.CultureInfo.CurrentCulture);
         static double Mm(double value) => UnitUtils.ConvertToInternalUnits(value, UnitTypeId.Millimeters);
+        static double ToMm(double value)=>UnitUtils.ConvertFromInternalUnits(value,UnitTypeId.Millimeters);
     }
 }

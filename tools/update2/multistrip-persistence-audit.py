@@ -107,7 +107,7 @@ print("PASS: GWS multi-lot and slab search integration")
 # 4.8.14: optional initial down-leg and exclusive shaft-lot assignment.
 gws_settings=read("src/Core/GwsLength/GwsLengthSettings.cs")
 gws_dialog=read("src/Core/GwsLength/GwsLengthSettingsDialog.cs")
-for token in ("TryShaftVerticalLengths", "GwsRoutePlanner.RouteLength(shaft.InitialDropMm", "GwsRoutePlanner.HorizontalBudget(settings.MaxRouteLengthMm,shaft.InitialDropMm", "GwsRoutePlanner.ResolveShaftLot", "Take(1).ToList()"):
+for token in ("TryShaftVerticalLengths", "GwsRoutePlanner.RouteLength(pairInitial", "GwsRoutePlanner.HorizontalBudget(settings.MaxRouteLengthMm,pairInitial", "GwsRoutePlanner.ResolveShaftLot", "Take(1).ToList()"):
     assert token in gws, "GWS initial drop or exclusive lot regression: "+token
 assert "UseShaftInitialDrop = false" in gws_settings and "ShaftRiseStartMm = 800" in gws_settings
 assert "initialEnabled && riseStartMm > sh" in gws_dialog and "shaftRiseStart.Validate(dialog" in gws_dialog
@@ -141,3 +141,8 @@ assert "c.IsConnectedTo(r)" in riser_model and "UniqueContinuations(upward)" in 
 assert "edge.nb==previous" in riser_model and "gap <= U.Mm(1000)" not in riser_model
 assert "if(!p.Set(u.NewValue))" in riser_numbering and "t.Commit()!=TransactionStatus.Committed" in riser_command
 print("PASS: riser global continuity, lower anchor, floor-safe numbering and checked writes")
+
+assert "GwsRoutePlanner.FindShortest(start,end" in gws and "GwsRoutePlanner.PreferredShaftLot" in gws
+assert "fixtureSlab.HasValue" in gws and "if(unreliable||result.Count==0)" not in gws
+assert "occupiedLabels" in gws_renderer and "НЕ трасса" in gws_renderer and "route.Unverified" in gws_renderer
+print("PASS: GWS non-orthogonal paths, shaft interior priority, local slab and separate diagnostic guides")

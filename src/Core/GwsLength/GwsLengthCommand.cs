@@ -189,7 +189,7 @@ namespace VKiPT.Utilities.GwsLength
                     "Приборов без допустимого маршрута: " + analysis.Unserved.Count + "\n" +
                     "Красным: подтверждённое превышение — " + rendered.FailedShafts + "\n" +
                     "Оранжевым: результат не определён — " + analysis.UnknownShaftIds.Count + "\n" +
-                    "Построено линий: " + rendered.Lines + "; подписей: " + rendered.Notes + "\n" +
+                    "Построено сегментов трасс: " + rendered.Lines + "; диагностических направлений (НЕ трассы): "+rendered.GuideLines+"; подписей: " + rendered.Notes + "\n" +
                     "Фильтр: " + rendered.FilterName +
                     shaftDetails + assignments + unserved + issues + warnings + (report==null?"":"\n\nПодробный расчёт: "+report)
             };
