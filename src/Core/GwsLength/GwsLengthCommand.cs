@@ -150,7 +150,7 @@ namespace VKiPT.Utilities.GwsLength
             string shaftDetails = analysis.Shafts.Count == 0 ? "" :
                 "\n\nПо шахтам (доступные / приборов в лоте):\n" +
                 string.Join("\n", analysis.Shafts.Take(8).Select(x => x.Shaft.DisplayName + ": " +
-                    x.Reachable.Count + " / " + x.MatchingFixtureCount + " (лот: "+x.Shaft.LotName+" №"+x.Shaft.LotNumber+")" +
+                    x.Reachable.Count + " / " + x.MatchingFixtureCount + "; назначено "+analysis.Assignments.Count(y=>y.Shaft.Element.Id==x.Shaft.Element.Id)+" (лот: "+x.Shaft.LotName+" №"+x.Shaft.LotNumber+")" +
                     (x.DisplayRoute != null ? " — " + (x.DisplayRoute.TotalMm / 1000.0).ToString("0.00", System.Globalization.CultureInfo.CurrentCulture) + " м" : "")));
             string assignments = analysis.Assignments.Count == 0 ? "" :
                 "\n\nНазначение приборов (первые 8):\n" +
@@ -169,7 +169,7 @@ namespace VKiPT.Utilities.GwsLength
             {
                 report=LogSender.SavePreview("WFAS GWS "+VersionInfo.Version+"\nУровень: "+analysis.LevelName+
                     "\nШахты: "+selectedShafts+"; приборы: "+analysis.FixtureCount+
-                    "\nПолы АР: "+analysis.FloorCount+"; плиты КР: "+analysis.SlabCount+"; препятствия: "+analysis.ObstacleCount+shaftDetails+issues+pairs+
+                    "\nПолы АР: "+analysis.FloorCount+"; плиты КР: "+analysis.SlabCount+"; препятствия: "+analysis.ObstacleCount+shaftDetails+assignments+unserved+issues+pairs+
                     "\n\nВсе замечания:\n"+string.Join("\n",analysis.Warnings));
             }
             catch(Exception ex){warnings+="\nНе удалось сохранить подробный отчёт: "+ex.Message;}
@@ -184,6 +184,8 @@ namespace VKiPT.Utilities.GwsLength
                     "Шахт с приборами в том же лоте: " + matchingShafts + "\n" +
                     "Обнаружено сантехнических приборов: " + analysis.FixtureCount + "\n" +
                     "Допустимых маршрутов (все пары): " + analysis.RouteCount + "\n" +
+                    "Назначено приборов уникальным шахтам: "+analysis.Assignments.Count+"\n" +
+                    "Показано расчётных/диагностических пар: "+rendered.DisplayedRoutes+"; отметок непроверенных шахт: "+rendered.UnknownShaftNotes+"\n" +
                     "Диагностических результатов (включая нижние границы): "+analysis.Shafts.Sum(x=>x.DiagnosticRoutes.Count)+"\n" +
                     "Зелёным: допустимые маршруты (если включено отображение).\n" +
                     "Приборов без допустимого маршрута: " + analysis.Unserved.Count + "\n" +

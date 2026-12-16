@@ -373,6 +373,7 @@ namespace VKiPT.Utilities.GwsLength
     {
         public List<GwsShaftResult> Shafts = new List<GwsShaftResult>();
         public List<GwsRouteCandidate> Assignments = new List<GwsRouteCandidate>();
+        public List<GwsRouteCandidate> DiagnosticAssignments = new List<GwsRouteCandidate>();
         public List<GwsFixture> Unserved = new List<GwsFixture>();
         public List<ElementId> FailedShaftIds = new List<ElementId>();
         public List<ElementId> UnknownShaftIds = new List<ElementId>();
@@ -543,7 +544,27 @@ namespace VKiPT.Utilities.GwsLength
                     if(nearby.HasValue&&(!underside.HasValue||nearby.Value<underside.Value)){underside=nearby;slabEvidence=nearbyEvidence;}
                     if(!underside.HasValue&&!boundary)
                         underside=NearestSlabUndersideAbove(slabs,point.X,point.Y,baseConnectionZ,ceilingLimit,out slabEvidence);
-                    string range="; диапазон Z "+ToMm(baseConnectionZ).ToString("0")+"…"+ToMm(ceilingLimit).ToString("0")+" мм; верх помещения АР "+ToMm(room.Bounds.MaxZ).ToString("0")+"; следующий уровень основы "+ToMm(scope.Upper).ToString("0")+"; плит в индексе "+result.SlabCount;
+                    double firstLimit=ceilingLimit;
+                    if(!underside.HasValue)
+                    {
+                        double expanded=Mm(GwsRoutePlanner.ExpandedSlabSearchUpper(ToMm(ceilingLimit),ToMm(room.Bounds.MaxZ),
+                            ToMm(baseConnectionZ),settings.SlabSearchHeightMm,ToMm(scope.FloorTolerance)));
+                        if(expanded>ceilingLimit+GeometryTolerance)
+                        {
+                            ceilingLimit=expanded;
+                            foreach(var sample in lot.Samples)
+                            {
+                                var hit=NearestSlabUndersideAbove(slabs,sample.X,sample.Y,baseConnectionZ,ceilingLimit,out string evidence);
+                                if(hit.HasValue&&(!underside.HasValue||hit.Value<underside.Value)){underside=hit;slabEvidence=evidence;}
+                            }
+                            var hitNearby=NearbySlab(slabs,roomIndex,room,shaftBounds,point,baseConnectionZ,ceilingLimit,out string evidenceNearby);
+                            if(hitNearby.HasValue&&(!underside.HasValue||hitNearby.Value<underside.Value)){underside=hitNearby;slabEvidence=evidenceNearby;}
+                            if(!underside.HasValue&&!boundary)
+                                underside=NearestSlabUndersideAbove(slabs,point.X,point.Y,baseConnectionZ,ceilingLimit,out slabEvidence);
+                        }
+                    }
+                    string range="; диапазон Z "+ToMm(baseConnectionZ).ToString("0")+"…"+ToMm(ceilingLimit).ToString("0")+" мм; верх помещения АР "+ToMm(room.Bounds.MaxZ).ToString("0")+"; следующий уровень основы "+ToMm(scope.Upper).ToString("0")+"; плит в индексе "+result.SlabCount+
+                        (ceilingLimit>firstLimit+GeometryTolerance?"; повторный поиск по высоте помещения (первый предел "+ToMm(firstLimit).ToString("0")+" мм)":"");
                     if(!underside.HasValue){LotIssue("не найден низ перекрытия КР"+range);continue;}
                     double routeZ=underside.Value-Mm(settings.SlabClearanceMm);
                     if(!GwsRoutePlanner.TryShaftVerticalLengths(settings.ShaftConnectionMm,ToMm(routeZ-floorZ.Value),
@@ -755,7 +776,6 @@ namespace VKiPT.Utilities.GwsLength
                 bool incomplete=shaftResult.IncompleteGeometry||shaftResult.ConfirmedLots.Any(uncertainLots.Contains);
                 if(shaftResult.Reachable.Count>0)
                 {
-                    shaftResult.DisplayRoute=shaftResult.Reachable.OrderByDescending(x=>x.TotalMm).First();
                     if(shaftResult.IncompleteGeometry)result.UnknownShaftIds.Add(shaftResult.Shaft.Element.Id);
                 }
                 else if(GwsRoutePlanner.CanMarkTooLong(shaftResult.MatchingFixtureCount,shaftResult.ProvenTooLong,incomplete))
@@ -767,20 +787,21 @@ namespace VKiPT.Utilities.GwsLength
                 }
             }
 
-            foreach (GwsFixture fixture in fixtures)
-            {
-                var options = result.Shafts.SelectMany(x => x.Reachable)
-                    .Where(x => x.Fixture.ElementId == fixture.ElementId &&
-                                string.Equals(x.Fixture.SourceKey, fixture.SourceKey, StringComparison.Ordinal))
-                    .OrderBy(x => x.TotalMm).ToList();
-                if (options.Count > 0) result.Assignments.Add(options[0]);
-                else result.Unserved.Add(fixture);
-            }
+            // The assignment is global within the selected lot: a fixture
+            // has one winning admissible shaft, based on the FULL route length.
+            result.Assignments=GwsRoutePlanner.BestPerFixture(result.Shafts.SelectMany(x=>x.Reachable),
+                x=>Tuple.Create(x.Fixture.SourceKey,x.Fixture.ElementId),x=>0,x=>x.TotalMm,x=>x.Shaft.Element.Id.Value);
+            var served=new HashSet<Tuple<string,long>>(result.Assignments.Select(x=>Tuple.Create(x.Fixture.SourceKey,x.Fixture.ElementId)));
+            result.Unserved=fixtures.Where(f=>!served.Contains(Tuple.Create(f.SourceKey,f.ElementId))).ToList();
+            // No diagnostic duplicates for a served fixture or between shafts.
+            // Prefer a confirmed real path over an unverified path or an estimate.
+            result.DiagnosticAssignments=GwsRoutePlanner.BestPerFixture(
+                result.Shafts.SelectMany(x=>x.DiagnosticRoutes).Where(x=>!served.Contains(Tuple.Create(x.Fixture.SourceKey,x.Fixture.ElementId))),
+                x=>Tuple.Create(x.Fixture.SourceKey,x.Fixture.ElementId),x=>x.LowerBoundOnly?2:x.Unverified?1:0,x=>x.TotalMm,x=>x.Shaft.Element.Id.Value);
             foreach (GwsShaftResult shaftResult in result.Shafts)
             {
-                var assigned = result.Assignments.Where(x => x.Shaft.Element.Id == shaftResult.Shaft.Element.Id).ToList();
-                if (assigned.Count > 0)
-                    shaftResult.DisplayRoute = assigned.OrderByDescending(x => x.TotalMm).First();
+                shaftResult.DisplayRoute=result.Assignments.Where(x=>x.Shaft.Element.Id==shaftResult.Shaft.Element.Id)
+                    .OrderByDescending(x=>x.TotalMm).ThenBy(x=>x.Fixture.ElementId).FirstOrDefault();
             }
 
             result.RouteCount = result.Shafts.Sum(x => x.Reachable.Count);

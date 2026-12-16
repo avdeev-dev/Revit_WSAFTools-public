@@ -115,7 +115,7 @@ namespace VKiPT.Utilities.GwsLength
                         case "FloorProbeAboveMm": if (TryDouble(value, out number)) s.FloorProbeAboveMm = number; break;
                         case "FloorSearchDepthMm": if (TryDouble(value, out number)) s.FloorSearchDepthMm = number; break;
                         case "SlabSearchHeightMm": if (TryDouble(value, out number)) s.SlabSearchHeightMm = number; break;
-                        case "DrawAllRoutes": if (bool.TryParse(value, out boolean)) s.DrawAllRoutes = boolean; break;
+                        case "DrawAllAssignedRoutes": if (bool.TryParse(value, out boolean)) s.DrawAllRoutes = boolean; break;
                         case "ShowCompliantRoutes": if (bool.TryParse(value,out boolean)) s.ShowCompliantRoutes=boolean; break;
                         case "UseWalls": if (bool.TryParse(value, out boolean)) s.UseWalls = boolean; break;
                         case "UseStructuralColumns": if (bool.TryParse(value, out boolean)) s.UseStructuralColumns = boolean; break;
@@ -162,7 +162,7 @@ namespace VKiPT.Utilities.GwsLength
                     "FloorProbeAboveMm\t" + FloorProbeAboveMm.ToString(Inv),
                     "FloorSearchDepthMm\t" + FloorSearchDepthMm.ToString(Inv),
                     "SlabSearchHeightMm\t" + SlabSearchHeightMm.ToString(Inv),
-                    "DrawAllRoutes\t" + DrawAllRoutes,
+                    "DrawAllAssignedRoutes\t" + DrawAllRoutes,
                     "ShowCompliantRoutes\t" + ShowCompliantRoutes,
                     "UseWalls\t" + UseWalls,
                     "UseStructuralColumns\t" + UseStructuralColumns,

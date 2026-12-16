@@ -8,6 +8,17 @@ internal static class GwsRoutePlannerTests
 
     internal static void Run(Action<bool, string> check)
     {
+        check(GwsRoutePlanner.ExpandedSlabSearchUpper(23300,24000,20250,10000,600)==24600,"GWS high room fallback includes actual 24000 slab");
+        check(GwsRoutePlanner.ExpandedSlabSearchUpper(23300,24000,20250,3400,600)==23650,"GWS expanded cap respects configured distance");
+        check(GwsRoutePlanner.ExpandedSlabSearchUpper(25000,24000,20250,10000,600)==25000,"GWS no shrinking initial valid band");
+        var pairs=new[]{(shaft:3184231L,fixture:2931692L,length:10440d,rank:0),(shaft:3204512L,fixture:2931692L,length:11410d,rank:0),
+            (shaft:3184231L,fixture:2931693L,length:10320d,rank:0),(shaft:3204512L,fixture:2931693L,length:11930d,rank:0)};
+        var winners=GwsRoutePlanner.BestPerFixture(pairs,x=>x.fixture,x=>x.rank,x=>x.length,x=>x.shaft);
+        check(winners.Count==2&&winners.All(x=>x.shaft==3184231L),"GWS report reproduction no duplicate serving shafts");
+        var farthest=GwsRoutePlanner.FarthestPerShaft(winners,x=>x.shaft,x=>x.length,x=>x.fixture);
+        check(farthest.Count==1&&farthest[0].fixture==2931692L,"GWS report reproduction only farthest assigned valid route 10.44 m");
+        var diagnostic=GwsRoutePlanner.BestPerFixture(new[]{(shaft:1L,fixture:10L,length:15000d,rank:0),(shaft:2L,fixture:10L,length:13000d,rank:0),(shaft:3L,fixture:10L,length:12001d,rank:2)},x=>x.fixture,x=>x.rank,x=>x.length,x=>x.shaft);
+        check(diagnostic.Count==1&&diagnostic[0].shaft==2,"GWS diagnostic selects one shortest confirmed path rather than unbuilt estimate");
         var diagonal=GwsRoutePlanner.FindShortest(P(0,0),P(3000,4000),new RouteRect[0],100,5000);
         check(diagonal.Success&&diagonal.Points.Count==2&&Math.Abs(diagonal.LengthMm-5000)<1e-6,"GWS diagonal route exact 3-4-5");
         var detour=GwsRoutePlanner.FindShortest(P(0,0),P(1000,0),new[]{R(400,-100,600,100)},0,1100);

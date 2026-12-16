@@ -67,6 +67,21 @@ namespace VKiPT.Utilities.GwsLength
             return Math.Min(storyUpper+tolerance,connection+searchHeight);
         }
 
+        // A narrow occupied-level cap is a first pass, not a reason to omit
+        // a real high room. Retry only up to the actual room extent and the
+        // configured total search distance; a ray/solid hit is still required.
+        public static double ExpandedSlabSearchUpper(double initial,double roomTop,double connection,double searchHeight,double tolerance)
+            =>Math.Max(initial,Math.Min(roomTop+tolerance,connection+searchHeight));
+
+        // Exactly one winning shaft per fixture. Ranking is used for
+        // diagnostics only; admissible candidates have equal rank.
+        public static List<T> BestPerFixture<T,TKey>(IEnumerable<T> candidates,Func<T,TKey> fixture,
+            Func<T,int> rank,Func<T,double> length,Func<T,long> shaft)
+            =>candidates.GroupBy(fixture).Select(g=>g.OrderBy(rank).ThenBy(length).ThenBy(shaft).First()).ToList();
+
+        public static List<T> FarthestPerShaft<T>(IEnumerable<T> assigned,Func<T,long> shaft,Func<T,double> length,Func<T,long> fixture)
+            =>assigned.GroupBy(shaft).Select(g=>g.OrderByDescending(length).ThenBy(fixture).First()).ToList();
+
         // One shaft belongs to exactly one lot on this story. Multiple geometrical
         // candidates need an explicit choice; never fan out or infer by order.
         public static string ResolveShaftLot(IEnumerable<string> candidates,string chosen)

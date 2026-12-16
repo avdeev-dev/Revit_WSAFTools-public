@@ -155,3 +155,9 @@ assert 'DwgOutputFiles.PublishFlat(stage,o.Folder)' in export and 'res.Add(Path.
 assert 'string runFolder=ExportDirectory(o.Folder,"DWG")' not in export
 assert 'DwgOutputFilesTests.Run(Check);' in program
 print("PASS: compact shared tools panel and flat DWG bundle publication")
+
+assert "ExpandedSlabSearchUpper" in gws and "BestPerFixture" in gws and "DiagnosticAssignments" in gws
+assert "FarthestPerShaft(analysis.Assignments" in gws_renderer and "routes.AddRange(shaft.Reachable)" not in gws_renderer
+assert "note.AddLeader(TextNoteLeaderTypes.TNLT_STRAIGHT_L)" in gws_renderer and "leader.End=leaderEnd" in gws_renderer
+assert "DrawAllAssignedRoutes" in gws_settings and "UnknownShaftNotes" in gws_renderer
+print("PASS: GWS room-height retry, unique fixture assignment, compact leader-backed display")

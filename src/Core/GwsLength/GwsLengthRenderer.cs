@@ -12,6 +12,8 @@ namespace VKiPT.Utilities.GwsLength
         public int Lines;
         public int GuideLines;
         public int Notes;
+        public int DisplayedRoutes;
+        public int UnknownShaftNotes;
         public int Deleted;
         public int FailedShafts;
         public string FilterName;
@@ -34,24 +36,17 @@ namespace VKiPT.Utilities.GwsLength
             var result = new GwsRenderResult();
             Schema schema = GetSchema();
             result.Deleted = DeleteOld(doc, view, schema);
-            var routes = new List<GwsRouteCandidate>();
-            foreach (var shaft in analysis.Shafts)
-            {
-                if (cancelRequested()) throw new OperationCanceledException("Создание трасс ГВС отменено.");
-                if(settings.ShowCompliantRoutes)
-                {
-                    if (settings.DrawAllRoutes) routes.AddRange(shaft.Reachable);
-                    else if (shaft.DisplayRoute != null) routes.Add(shaft.DisplayRoute);
-                }
-                if(settings.DrawAllRoutes)routes.AddRange(shaft.DiagnosticRoutes);
-                else
-                {
-                    var unserved=shaft.DiagnosticRoutes.Where(x=>analysis.Unserved.Any(f=>f.ElementId==x.Fixture.ElementId&&f.SourceKey==x.Fixture.SourceKey)).ToList();
-                    var pool=unserved.Count>0?unserved:shaft.Reachable.Count==0?shaft.DiagnosticRoutes:new List<GwsRouteCandidate>();
-                    var diagnostic=pool.OrderBy(x=>x.LowerBoundOnly).ThenBy(x=>x.TotalMm).FirstOrDefault();
-                    if(diagnostic!=null)routes.Add(diagnostic);
-                }
-            }
+            // Compact mode: at most one farthest assigned valid and one
+            // farthest assigned unresolved fixture per shaft. Even full mode
+            // draws one winning pair per fixture, never every alternative.
+            var routes=new List<GwsRouteCandidate>();
+            if(settings.ShowCompliantRoutes)
+                routes.AddRange(settings.DrawAllRoutes?analysis.Assignments:
+                    GwsRoutePlanner.FarthestPerShaft(analysis.Assignments,x=>x.Shaft.Element.Id.Value,x=>x.TotalMm,x=>x.Fixture.ElementId));
+            routes.AddRange(settings.DrawAllRoutes?analysis.DiagnosticAssignments:
+                GwsRoutePlanner.FarthestPerShaft(analysis.DiagnosticAssignments,x=>x.Shaft.Element.Id.Value,x=>x.TotalMm,x=>x.Fixture.ElementId));
+            routes=routes.OrderBy(x=>x.Shaft.Element.Id.Value).ThenBy(x=>x.LowerBoundOnly).ThenBy(x=>x.Fixture.ElementId).ToList();
+            result.DisplayedRoutes=routes.Count;
 
             var textTypes=new Dictionary<string,TextNoteType>(StringComparer.Ordinal);
             var occupiedLabels=new List<RouteRect>();
@@ -91,11 +86,14 @@ namespace VKiPT.Utilities.GwsLength
                     if(route.LowerBoundOnly)result.GuideLines++;else result.Lines++;
                 }
 
-                XYZ labelPoint=LabelPoint(points,z);
+                // The leader end is on the drawn route, not on the displaced text.
+                XYZ leaderEnd=RouteAnchor(points,z);
+                XYZ labelPoint=leaderEnd+right*Mm(7*Math.Max(1,view.Scale))+up*Mm(4*Math.Max(1,view.Scale));
                 string statusText=compliant?"Допустимо":route.LowerBoundOnly?"Оценка "+(route.ProvenExcess?"≥ ":"≈ ")+Format(route.TotalMm)+" м; НЕ трасса":
                     route.Unverified?"Маршрут: зазор/КР не подтверждён":excess?"Превышение":"Длинный маршрут; минимум не доказан";
-                string text=statusText+"\n"+(route.LowerBoundOnly?"":"Всего "+Format(route.TotalMm)+" м; ")+
-                    "Лот "+route.Shaft.LotNumber+(route.InitialDropMm>0?"; опуск "+Format(route.InitialDropMm)+" м":"")+"\nШ "+route.Shaft.Element.Id.Value+" → прибор "+route.Fixture.ElementId;
+                string text=(route.LowerBoundOnly?statusText:Format(route.TotalMm)+" м — "+statusText)+
+                    "\nШ "+route.Shaft.Element.Id.Value+" · лот "+route.Shaft.LotNumber+
+                    (route.InitialDropMm>0?"; опуск "+Format(route.InitialDropMm)+" м":"");
                 TextNote note=TextNote.Create(doc,view.Id,labelPoint,text,textType.Id);
                 note.SetEntity(Marker(schema,"Label"));
                 // Use actual rendered note bounds in view coordinates, not
@@ -111,8 +109,40 @@ namespace VKiPT.Utilities.GwsLength
                     box=new RouteRect(box.MinX,box.MinY+delta,box.MaxX,box.MaxY+delta);
                 }
                 occupiedLabels.Add(box);
+                Leader leader=note.AddLeader(TextNoteLeaderTypes.TNLT_STRAIGHT_L);
+                leader.End=leaderEnd;
                 result.Notes++;
                 progress.Report(++current);
+            }
+
+            // A selected shaft with no confirmed geometry must be visible
+            // even if there is no pair from which to draw a line.
+            foreach(var id in analysis.UnknownShaftIds.Distinct().Where(id=>!analysis.Shafts.Any(s=>s.Shaft.Element.Id==id)))
+            {
+                if(cancelRequested())throw new OperationCanceledException();
+                var bb=doc.GetElement(id)?.get_BoundingBox(null);
+                if(bb==null)continue;
+                XYZ anchor=bb.Transform.OfPoint((bb.Min+bb.Max)*0.5);
+                anchor=new XYZ(anchor.X,anchor.Y,z);
+                XYZ labelPoint=anchor+right*Mm(7*Math.Max(1,view.Scale))+up*Mm(4*Math.Max(1,view.Scale));
+                if(!textTypes.TryGetValue("Unknown",out var textType))
+                    textTypes["Unknown"]=textType=GetTextType(doc,schema,"Unknown",UnknownColor);
+                TextNote note=TextNote.Create(doc,view.Id,labelPoint,"Ш "+id.Value+" — не проверена\nНет подтверждённой геометрии",textType.Id);
+                note.SetEntity(Marker(schema,"Label"));
+                doc.Regenerate();
+                RouteRect box=NoteBounds(note,view,right,up,labelPoint);
+                for(int attempt=0;attempt<=occupiedLabels.Count;attempt++)
+                {
+                    var overlaps=occupiedLabels.Where(other=>BoxesOverlap(box,other,labelPad)).ToList();
+                    if(overlaps.Count==0)break;
+                    double delta=overlaps.Min(other=>other.MinY)-2*labelPad-box.MaxY;
+                    ElementTransformUtils.MoveElement(doc,note.Id,up*delta);
+                    box=new RouteRect(box.MinX,box.MinY+delta,box.MaxX,box.MaxY+delta);
+                }
+                occupiedLabels.Add(box);
+                Leader leader=note.AddLeader(TextNoteLeaderTypes.TNLT_STRAIGHT_L);
+                leader.End=anchor;
+                result.UnknownShaftNotes++;result.Notes++;
             }
 
             result.FailedShafts = analysis.FailedShaftIds.Distinct().Count();
@@ -268,7 +298,7 @@ namespace VKiPT.Utilities.GwsLength
             return new RouteRect(x0-Mm(2*view.Scale),y0-Mm(24*view.Scale),x0+Mm(100*view.Scale),y0+Mm(4*view.Scale));
         }
 
-        static XYZ LabelPoint(IList<RoutePoint> points, double z)
+        static XYZ RouteAnchor(IList<RoutePoint> points, double z)
         {
             if (points == null || points.Count == 0) return new XYZ(0, 0, z);
             double total = 0;
@@ -284,13 +314,12 @@ namespace VKiPT.Utilities.GwsLength
                     double t = length <= 1e-8 ? 0 : (target - walked) / length;
                     double x = a.X + (b.X - a.X) * t;
                     double y = a.Y + (b.Y - a.Y) * t;
-                    if (Math.Abs(b.X - a.X) >= Math.Abs(b.Y - a.Y)) y += 180;
-                    else x += 180;
+                    // Exact point on the polyline (no label offset here).
                     return new XYZ(Mm(x), Mm(y), z);
                 }
                 walked += length;
             }
-            return new XYZ(Mm(points[points.Count - 1].X + 180), Mm(points[points.Count - 1].Y + 180), z);
+            return new XYZ(Mm(points[points.Count - 1].X), Mm(points[points.Count - 1].Y), z);
         }
 
         static string Format(double mm) => (mm / 1000.0).ToString("0.00", System.Globalization.CultureInfo.CurrentCulture);
