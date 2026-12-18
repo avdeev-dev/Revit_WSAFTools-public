@@ -30,19 +30,21 @@ namespace VKiPT.Utilities
         }
         internal void Suspend()
         {
-            if(closed)return;
-            view.CloseMenu();
-            if(IsVisible)Hide();
-            lastPlacement="";
+            if(closed||(!IsVisible&&lastPlacement.Length==0))return;
+            try{view.CloseMenu();}
+            finally
+            {
+                try{if(IsVisible)Hide();}
+                finally{lastPlacement="";}
+            }
         }
-        internal void Place(int l,int t,int r,int b)
+        internal void Place(int l,int t,int r,int b,uint dpi)
         {
             if(closed)return;
             int width=r-l,height=b-t;
             if(width<280||height<160||!StripNative.IsWindow(owner)){Suspend();return;}
             view.Pulse();
             var h=new WindowInteropHelper(this).EnsureHandle();
-            uint dpi=StripNative.GetDpiForWindow(owner);
             if(dpi==0)dpi=96;
             int margin=Math.Max(8,(int)Math.Round(12*dpi/96.0));
             int targetWidth=width-2*margin;
@@ -52,12 +54,29 @@ namespace VKiPT.Utilities
             if(lastPlacement!=placement||!IsVisible)
             {
                 view.CloseMenu();
-                if(!IsVisible)Show();
-                if(!StripNative.SetWindowPos(h,IntPtr.Zero,x,y,targetWidth,targetHeight,StripNative.NoActivateNoZOrder))
-                    throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+                if(!IsVisible)
+                {
+                    PositionOwnWindow(h,x,y,targetWidth,targetHeight);
+                    Show();
+                }
+                PositionOwnWindow(h,x,y,targetWidth,targetHeight);
                 lastPlacement=placement;
                 StripLocal.Log("Position "+placement);
             }
+        }
+        // Never move, enable, reparent or subclass a document-view HWND.
+        // SetWindowPos is restricted to this WPF window, in the owner's process.
+        private void PositionOwnWindow(IntPtr h,int x,int y,int width,int height)
+        {
+            if(h==IntPtr.Zero||h==owner||h!=new WindowInteropHelper(this).Handle
+                ||!StripNative.IsWindow(h)||!StripNative.IsWindow(owner))
+                throw new InvalidOperationException("Command strip window handle unavailable.");
+            StripNative.GetWindowThreadProcessId(h,out var windowPid);
+            StripNative.GetWindowThreadProcessId(owner,out var ownerPid);
+            if(windowPid==0||windowPid!=ownerPid)
+                throw new InvalidOperationException("Command strip window owner changed.");
+            if(!StripNative.SetWindowPos(h,IntPtr.Zero,x,y,width,height,StripNative.NoActivateNoZOrder))
+                throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
         }
     }
 }

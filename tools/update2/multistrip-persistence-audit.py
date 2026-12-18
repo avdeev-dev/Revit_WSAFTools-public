@@ -161,3 +161,20 @@ assert "FarthestPerShaft(analysis.Assignments" in gws_renderer and "routes.AddRa
 assert "note.AddLeader(TextNoteLeaderTypes.TNLT_STRAIGHT_L)" in gws_renderer and "leader.End=leaderEnd" in gws_renderer
 assert "DrawAllAssignedRoutes" in gws_settings and "UnknownShaftNotes" in gws_renderer
 print("PASS: GWS room-height retry, unique fixture assignment, compact leader-backed display")
+
+# 4.8.21: never edit Revit's internal document pane in the active runtime.
+window=read("src/Core/CommandStrip/StripWindow.cs")
+gate=read("src/Core/CommandStrip/StripPlacementGate.cs")
+core_project=read("src/Core/VKiPT.Utilities.Core.csproj")
+assert "EmbeddedStrip" not in session and "HwndSource" not in session
+assert "CreateContents(false)" in session and "CreateContents(true)" not in session
+assert 'Compile Remove="CommandStrip/EmbeddedStrip.cs"' in core_project
+assert "new WindowInteropHelper(w).Owner=app.MainWindowHandle" in session
+assert "placementGate.Observe(sample)" in session and 'SuspendWindows("waiting for stable view layout",false)' in session
+assert "StripPlacementGate.TryFit" in session and "placementGate.Reset()" in session
+assert "GetOpenUIViews()" in session and "v.Dispose()" in session
+assert "ShowActivated=false" in window and "Topmost=false" in window
+assert "h!=new WindowInteropHelper(this).Handle" in window and "windowPid!=ownerPid" in window
+assert "String.Equals(previous,sample,StringComparison.Ordinal)" in gate
+assert "StripPlacementGateTests.Run(Check);" in program and "StripPlacementGate.cs" in read("tools/network-tests/NetworkTests.csproj")
+print("PASS: owned-window only, no document pane modification, stable layout gate and guarded own HWND")

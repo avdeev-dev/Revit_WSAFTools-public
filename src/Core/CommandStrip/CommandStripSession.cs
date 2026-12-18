@@ -65,7 +65,8 @@ namespace VKiPT.Utilities
         private readonly UIApplication ui;
         private readonly TkApp tasks;
         private readonly VisApp visibility;
-        private EmbeddedStrip embedded;
+        private readonly StripPlacementGate placementGate=new StripPlacementGate();
+        private string placementStatus="";
         private readonly List<StripView> contents=new List<StripView>();
         private bool showTasks,showVisibility;
         private readonly List<StripWindow> windows=new List<StripWindow>();
@@ -183,13 +184,13 @@ namespace VKiPT.Utilities
         }
         private void Open()
         {
-            StripLocal.Log("START command strip independent positions; Revit="+ui.Application.VersionNumber+" "+ui.Application.VersionBuild);
+            StripLocal.Log("START command strip owned-window mode (no Revit visual-tree changes); Revit="+ui.Application.VersionNumber+" "+ui.Application.VersionBuild);
             Rebuild(ui);
         }
         private void CloseHosts()
         {
-            try{embedded?.Dispose();}catch(Exception ex){CrashLog.Write(ex,"командная строка: отключение");}
-            embedded=null;
+            placementGate.Reset();
+            placementStatus="";
             foreach(var w in windows.ToArray())
                 try{w.Close();}catch(Exception ex){CrashLog.Write(ex,"командная строка: окно");}
             windows.Clear();
@@ -206,22 +207,18 @@ namespace VKiPT.Utilities
                 dark=FluentTheme.RevitDark();
                 if(showTasks)tasks?.RefreshStripTasks();
                 if(showVisibility)visibility?.PrepareStrip(app);
-                CreateContents(true);
-                try{embedded=EmbeddedStrip.Attach(app,contents.ToArray());}
-                catch(Exception ex)
+                // Do not embed into Revit's document-pane Grid. Native HwndHost can
+                // be destroyed/reparented before the next Idling tick during view tiling.
+                // Keep both strips in our independent, Revit-owned WPF windows instead.
+                CreateContents(false);
+                foreach(var v in contents)
                 {
-                    StripLocal.Log("Embedded rejected; fallback: "+ex.GetType().Name);
-                    CloseHosts();
-                    CreateContents(false);
-                    foreach(var v in contents)
-                    {
-                        var w=new StripWindow(app.MainWindowHandle,v,false);
-                        new WindowInteropHelper(w).Owner=app.MainWindowHandle;
-                        windows.Add(w);
-                        w.Closed+=(s,e)=>RequestClose(v.HasTasks,v.HasVisibility);
-                    }
-                    Place(app);
+                    var w=new StripWindow(app.MainWindowHandle,v,false);
+                    new WindowInteropHelper(w).Owner=app.MainWindowHandle;
+                    windows.Add(w);
+                    w.Closed+=(sender,e)=>RequestClose(v.HasTasks,v.HasVisibility);
                 }
+                // Place only after two valid, identical Idling layout samples.
                 dirty=false;
             }
             finally{rebuilding=false;}
@@ -235,46 +232,84 @@ namespace VKiPT.Utilities
                 if(app.ActiveUIDocument==null){restoreAttempted=false;Dispose();return;}
                 if(!showTasks&&!showVisibility){Dispose();return;}
                 if(showVisibility)visibility?.PrepareStrip(app);
-                if(embedded!=null&&!embedded.Check(app)){Dispose();return;}
                 if(dirty||dark!=FluentTheme.RevitDark())
                 {
                     if(StripNative.IsIconic(app.MainWindowHandle))return;
                     Rebuild(app);
                     return;
                 }
-                if(embedded==null&&windows.Count>0)Place(app);
-                else if(embedded==null)Dispose();
+                if(windows.Count>0)Place(app);
+                else Dispose();
             }
             catch(Exception ex){StripLocal.Log("Check failed: "+ex.GetType().Name);CrashLog.Write(ex,"командная строка: проверка");Dispose();}
         }
-        private void SuspendWindows(){foreach(var w in windows)w.Suspend();}
+        private void ReportPlacement(string status)
+        {
+            if(placementStatus==status)return;
+            placementStatus=status;
+            StripLocal.Log("OWNED layout "+status);
+        }
+        private void SuspendWindows(string reason,bool reset=true)
+        {
+            if(reset)placementGate.Reset();
+            ReportPlacement(reason);
+            foreach(var w in windows)
+                try{w.Suspend();}catch(Exception ex){CrashLog.Write(ex,"командная строка: скрытие окна");}
+        }
         private void Place(UIApplication app)
         {
             if(windows.Count==0)return;
-            var uidoc=app.ActiveUIDocument;
-            if(uidoc==null||StripNative.IsIconic(app.MainWindowHandle)){SuspendWindows();return;}
-            var id=uidoc.ActiveGraphicalView?.Id;
-            var views=uidoc.GetOpenUIViews();
             try
             {
-                var matches=views.Where(v=>v.ViewId==id).ToArray();
-                if(matches.Length!=1){SuspendWindows();return;}
-                using(var drawing=app.DrawingAreaExtents)
-                using(var rect=matches[0].GetWindowRectangle())
+                var uidoc=app.ActiveUIDocument;
+                var owner=app.MainWindowHandle;
+                if(uidoc==null||!StripNative.IsWindow(owner)||StripNative.IsIconic(owner))
+                {SuspendWindows("suspended: no active document or main window");return;}
+                var active=uidoc.ActiveGraphicalView;
+                var id=active?.Id;
+                if(id==null){SuspendWindows("suspended: no graphical view");return;}
+                var views=uidoc.GetOpenUIViews();
+                StripScreenRect bounds;
+                string sample;
+                uint dpi=StripNative.GetDpiForWindow(owner);
+                if(dpi==0)dpi=96;
+                try
                 {
-                    if(!StripNative.GetWindowRect(app.MainWindowHandle,out var main)){SuspendWindows();return;}
-                    int l=Math.Max(main.Left,Math.Max(drawing.Left,rect.Left));
-                    int t=Math.Max(main.Top,Math.Max(drawing.Top,rect.Top));
-                    int r=Math.Min(main.Right,Math.Min(drawing.Right,rect.Right));
-                    int b=Math.Min(main.Bottom,Math.Min(drawing.Bottom,rect.Bottom));
-                    uint dpi=StripNative.GetDpiForWindow(app.MainWindowHandle);
-                    if(dpi==0)dpi=96;
-                    int reserved=contents.Sum(v=>v.StripHeight+24);
-                    if(b-t<Math.Max(160,(int)Math.Ceiling((reserved+64)*dpi/96.0))){SuspendWindows();return;}
-                    foreach(var w in windows)w.Place(l,t,r,b);
+                    var matches=views.Where(v=>v.ViewId==id).ToArray();
+                    if(matches.Length!=1){SuspendWindows("suspended: ambiguous view window");return;}
+                    using(var drawing=app.DrawingAreaExtents)
+                    using(var rect=matches[0].GetWindowRectangle())
+                    {
+                        if(!StripNative.GetWindowRect(owner,out var main))
+                        {SuspendWindows("suspended: main window geometry unavailable");return;}
+                        var mainRect=new StripScreenRect(main.Left,main.Top,main.Right,main.Bottom);
+                        var drawingRect=new StripScreenRect(drawing.Left,drawing.Top,drawing.Right,drawing.Bottom);
+                        var viewRect=new StripScreenRect(rect.Left,rect.Top,rect.Right,rect.Bottom);
+                        int reserved=contents.Sum(v=>v.StripHeight+24);
+                        if(!StripPlacementGate.TryFit(mainRect,drawingRect,viewRect,dpi,reserved,out bounds))
+                        {SuspendWindows("suspended: view outside main drawing area or too small");return;}
+                        // No document names/paths or native Revit child handles in diagnostics.
+                        sample=active.UniqueId+"|"+views.Count+"|"+mainRect+"|"+drawingRect+"|"+viewRect+"|"+dpi;
+                    }
                 }
+                finally
+                {
+                    foreach(var v in views)
+                        try{v.Dispose();}catch(Exception ex){CrashLog.Write(ex,"командная строка: освобождение UIView");}
+                }
+                if(!placementGate.Observe(sample))
+                {SuspendWindows("waiting for stable view layout",false);return;}
+                foreach(var w in windows)w.Place(bounds.Left,bounds.Top,bounds.Right,bounds.Bottom,dpi);
+                ReportPlacement("stable");
             }
-            finally{foreach(var v in views)v.Dispose();}
+            catch(Exception ex)
+            {
+                // A transient layout/API or window failure must hide the strips, not
+                // permanently close the session or attempt to repair Revit's HWNDs.
+                string reason="suspended: placement failed ("+ex.GetType().Name+")";
+                if(placementStatus!=reason)CrashLog.Write(ex,"командная строка: размещение");
+                SuspendWindows(reason);
+            }
         }
         public void Dispose()
         {

@@ -185,6 +185,7 @@ static class Program
         PipeSpacingTests.Run(Check);
         PipeSpacingOptionsTests.Run(Check);
         CommandStripStateTests.Run(Check);
+        StripPlacementGateTests.Run(Check);
         InheritElevationTests.Run(Check);
         VisLinkNameTests.Run(Check);
         QuickCommandPreferencesTests.Run(Check);
