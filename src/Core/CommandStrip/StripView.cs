@@ -17,7 +17,8 @@ namespace VKiPT.Utilities
         private readonly Brush PopupSurface;
         private readonly ControlTemplate buttonTemplate;
         private Brush Surface=B("#E5E8EB"), ButtonFill;
-        private readonly bool darkTheme;
+        private readonly bool darkTheme,adaptiveCompact,adaptiveCopy;
+        private bool adaptiveActive;
         private readonly Brush Ink=B("#172435"), Muted=B("#52647A"),
             BorderBrushSoft=B("#D9E1E9"), Accent=B("#1766BF"), BlueBg=B("#E6F0FC"),
             Red=B("#A92432"), RedBg=B("#FDE9EC"), Amber=B("#855000"), AmberBg=B("#FFF1D6");
@@ -60,9 +61,10 @@ namespace VKiPT.Utilities
         private readonly Dictionary<Button,Func<FrameworkElement>> menus=new Dictionary<Button,Func<FrameworkElement>>();
         private static string VisibilityGroupLabel(string key)
             =>key=="Связи"?"Связанные файлы":key=="РН связей"?"Рабочие наборы":key;
-        internal StripView(IntPtr owner, bool dark, bool embedded, TkApp taskService, VisApp visService,bool showTasks,bool showVisibility,bool? atTop=null)
+        internal StripView(IntPtr owner, bool dark, bool embedded, TkApp taskService, VisApp visService,bool showTasks,bool showVisibility,bool? atTop=null,bool adaptiveCompact=false,bool adaptiveCopy=false)
         {
-            this.owner=owner; this.taskService=taskService; this.visService=visService; top=atTop??StripLocal.LoadTop(); density=StripLocal.LoadDensity();darkTheme=dark;
+            this.adaptiveCompact=adaptiveCompact;this.adaptiveCopy=adaptiveCopy;adaptiveActive=!adaptiveCopy;
+            this.owner=owner; this.taskService=taskService; this.visService=visService; top=atTop??StripLocal.LoadTop(); density=adaptiveCompact?StripDensity.Minimal:StripLocal.LoadDensity();darkTheme=dark;
             this.showTasks=showTasks;this.showVisibility=showVisibility;
             fullLists=StripLocal.Read("command-strip-list.txt")!="compact";
             hiddenButtons=StripLocal.LoadHiddenButtons();
@@ -122,6 +124,7 @@ namespace VKiPT.Utilities
                 StripLocal.Log("Density "+density);
             };
             service.Children.Add(densityButton);
+            if(adaptiveCompact)densityButton.Visibility=Visibility.Collapsed;
             AddMenu(service,"⚙",Muted,Surface,SettingsMenu);
             var exit=Button("×",Muted,Surface);exit.ToolTip=showTasks&&showVisibility?"Закрыть обе ленты":"Закрыть эту ленту";
             exit.Click+=(s,e)=>CloseRequested?.Invoke();service.Children.Add(exit);
@@ -149,7 +152,22 @@ namespace VKiPT.Utilities
             PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape){CloseMenu();e.Handled=true;}};
             Unloaded+=(s,e)=>CloseMenu();
             ApplyDensity();
+            if(adaptiveCopy){IsEnabled=false;ToolTip="Активируйте этот вид Revit";ToolTipService.SetShowOnDisabled(this,true);}
             StripLocal.Log("Strip initialized; density="+density);
+        }
+        internal bool OwnsAdaptiveInput(DependencyObject source)
+        {
+            if(source==null||!(source is Visual))return false;
+            return ReferenceEquals(this,source)||IsAncestorOf(source)||
+                (flyout.IsOpen&&(ReferenceEquals(flyoutBody,source)||flyoutBody.IsAncestorOf(source)));
+        }
+        internal void SetAdaptiveActive(bool value)
+        {
+            if(!adaptiveCopy||closed||adaptiveActive==value)return;
+            if(!value)CloseMenu();
+            adaptiveActive=value;IsEnabled=value;
+            ToolTip=value?null:"Активируйте этот вид Revit";
+            UpdateTemporaryViewButton();
         }
         internal void UseHostBackground(FrameworkElement header)
         {
@@ -201,7 +219,7 @@ namespace VKiPT.Utilities
         }
         internal void ReloadSettings()
         {
-            CloseMenu();top=StripLocal.LoadTop();density=StripLocal.LoadDensity();
+            CloseMenu();top=StripLocal.LoadTop();density=adaptiveCompact?StripDensity.Minimal:StripLocal.LoadDensity();
             fullLists=StripLocal.Read("command-strip-list.txt")!="compact";
             hiddenButtons.Clear();
             hiddenButtons.UnionWith(StripLocal.LoadHiddenButtons());
@@ -213,6 +231,7 @@ namespace VKiPT.Utilities
         }
         private void AddStripLabel(StackPanel row,string title,Brush color,bool bold)
         {
+            if(adaptiveCompact&&(title=="Видимость"||title=="Задачи"))return;
             var label=Label(title,color,bold);
             label.FontSize=density==StripDensity.Standard?12:11;
             label.Margin=new Thickness(3,0,3,0);
@@ -232,9 +251,27 @@ namespace VKiPT.Utilities
             return b;
         }
         private static TextBlock Label(string s,Brush color,bool bold=false)=>new TextBlock{Text=s,Foreground=color,FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(5,0,5,0),TextWrapping=TextWrapping.Wrap};
+        private string CompactTitle(string title)
+        {
+            if(!adaptiveCompact)return title;
+            if(title.StartsWith("Просрочено "))return "Проср. "+title.Substring("Просрочено ".Length);
+            if(title.StartsWith("Сегодня "))return "Сег. "+title.Substring("Сегодня ".Length);
+            switch(title)
+            {
+                case "Связанные файлы ▾":return "Связи ▾";
+                case "Рабочие наборы ▾":return "РН ▾";
+                case "Аннотации ▾":return "Анн. ▾";
+                case "Элементы ▾":return "Эл. ▾";
+                case "Инструменты ▾":return "Инстр. ▾";
+                case "Все задачи":return "Все";
+                case "+ Задача":return "+";
+                default:return title;
+            }
+        }
         private void AddMenu(StackPanel row,string title,Brush fg,Brush bg,Func<FrameworkElement> build,bool hover=true)
         {
-            var button=Button(title,fg,bg);
+            var button=Button(CompactTitle(title),fg,bg);
+            if(adaptiveCompact)button.ToolTip=title;
             SizeStripButton(button);
             menus[button]=build;
             if(hover)
@@ -257,8 +294,8 @@ namespace VKiPT.Utilities
         }
         private void AddAction(StackPanel row,string title,Action action,string tooltip=null)
         {
-            var button=Button(title,Accent,Surface);
-            if(tooltip!=null)button.ToolTip=tooltip;
+            var button=Button(CompactTitle(title),Accent,Surface);
+            if(tooltip!=null||adaptiveCompact)button.ToolTip=tooltip??title;
             SizeStripButton(button);
             button.Click+=(s,e)=>CrashLog.Safe(()=>{CloseMenu();action();},"командная строка");
             row.Children.Add(button);
@@ -340,11 +377,12 @@ namespace VKiPT.Utilities
         private void UpdateTemporaryViewButton()
         {
             if(temporaryViewButton==null||visService==null)return;
-            bool enabled=visService.TemporaryViewState(out bool active);
+            bool active=false;
+            bool enabled=adaptiveActive&&visService.TemporaryViewState(out active);
             temporaryViewButton.IsEnabled=enabled;
             temporaryViewButton.Background=active?temporaryOn:temporaryOff;
             temporaryViewButton.Foreground=active?temporaryActiveInk:temporaryInk;
-            temporaryViewButton.Content=active?"✓ Временный вид":"Временный вид";
+            temporaryViewButton.Content=adaptiveCompact?(active?"✓ ВВ":"ВВ"):(active?"✓ Временный вид":"Временный вид");
             temporaryViewButton.ToolTip=TemporaryViewTip+(enabled?"":"\nНедоступно или выполняется изменение.")+(string.IsNullOrEmpty(visService.TemporaryViewError)?"":"\n"+visService.TemporaryViewError);
         }
         private StackPanel MenuHeader(string title)
@@ -990,7 +1028,7 @@ namespace VKiPT.Utilities
 
         private void OpenMenu(Button b,Func<FrameworkElement> build,bool pin)
         {
-            if(closed||!IsVisible||b==null||build==null)return;
+            if(closed||!IsEnabled||!IsVisible||b==null||build==null)return;
             closeTimer.Stop();
             if(!ReferenceEquals(active,b)||!flyout.IsOpen)
             {

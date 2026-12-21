@@ -61,6 +61,23 @@ namespace VKiPT.Utilities
     {
         internal const string Key="VKiPT.CommandStrip.Session";
         private static bool restoreAttempted;
+        private static bool adaptiveRequested,adaptiveFaulted;
+        internal static bool AdaptiveAllowed=>!adaptiveFaulted
+            && AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.TestMode") is bool test&&test
+            && AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.ExperimentalReady") is bool ready&&ready;
+        internal static bool AdaptiveRequested=>adaptiveRequested&&AdaptiveAllowed;
+        internal static void SetAdaptiveRequested(bool value)
+        {
+            adaptiveRequested=value&&AdaptiveAllowed;
+            if(!adaptiveRequested)SuspendAdaptiveForNativeOperation();
+            ReloadSettings();
+        }
+        internal static void MarkAdaptiveFaulted(){adaptiveFaulted=true;adaptiveRequested=false;}
+        internal static bool SuspendAdaptiveForNativeOperation()
+        {
+            return !(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession session)||session.adaptive==null||session.adaptive.Suspend();
+        }
+        internal static void StopAdaptive(){SetAdaptiveRequested(false);}
         internal static bool Enabled=>AppDomain.CurrentDomain.GetData("VKiPT.CommandStrip.Enabled") is bool value&&value;
         private readonly UIApplication ui;
         private readonly TkApp tasks;
@@ -70,6 +87,7 @@ namespace VKiPT.Utilities
         private readonly List<StripView> contents=new List<StripView>();
         private bool showTasks,showVisibility;
         private readonly List<StripWindow> windows=new List<StripWindow>();
+        private AdaptiveStripSession adaptive;
         private bool dirty, rebuilding, dark;
         private readonly Stopwatch clock=Stopwatch.StartNew();
         private long next;
@@ -161,9 +179,9 @@ namespace VKiPT.Utilities
             dirty=true;
             StripLocal.SaveSections(showTasks,showVisibility);
         }
-        private StripView Create(bool native,bool taskSection,bool visibilitySection,bool atTop)
+        private StripView Create(bool native,bool taskSection,bool visibilitySection,bool atTop,bool adaptiveCompact=false,bool adaptiveCopy=false)
         {
-            var v=new StripView(ui.MainWindowHandle,dark,native,tasks,visibility,taskSection,visibilitySection,atTop);
+            var v=new StripView(ui.MainWindowHandle,dark,native,tasks,visibility,taskSection,visibilitySection,atTop,adaptiveCompact,adaptiveCopy);
             v.CloseRequested+=()=>RequestClose(taskSection,visibilitySection);
             v.MoveRequested+=position=>{
                 if(taskSection)StripLocal.SaveTop(true,position);
@@ -182,6 +200,22 @@ namespace VKiPT.Utilities
                 if(showVisibility)contents.Add(Create(native,false,true,visTop));
             }
         }
+        private StripView[] CreateAdaptiveContents(bool compact)
+        {
+            bool taskTop=StripLocal.LoadTop(true),visTop=StripLocal.LoadTop(false);
+            var result=new List<StripView>();
+            try
+            {
+                if(showTasks&&showVisibility&&taskTop==visTop)result.Add(Create(true,true,true,taskTop,compact,true));
+                else
+                {
+                    if(showTasks)result.Add(Create(true,true,false,taskTop,compact,true));
+                    if(showVisibility)result.Add(Create(true,false,true,visTop,compact,true));
+                }
+                return result.ToArray();
+            }
+            catch{foreach(var v in result)v.Dispose();throw;}
+        }
         private void Open()
         {
             StripLocal.Log("START command strip owned-window mode (no Revit visual-tree changes); Revit="+ui.Application.VersionNumber+" "+ui.Application.VersionBuild);
@@ -189,6 +223,11 @@ namespace VKiPT.Utilities
         }
         private void CloseHosts()
         {
+            if(adaptive!=null)
+            {
+                try{adaptive.Dispose();}catch(Exception ex){MarkAdaptiveFaulted();CrashLog.Write(ex,"мультилента: снятие адаптивной панели");}
+                adaptive=null;
+            }
             placementGate.Reset();
             placementStatus="";
             foreach(var w in windows.ToArray())
@@ -207,9 +246,8 @@ namespace VKiPT.Utilities
                 dark=FluentTheme.RevitDark();
                 if(showTasks)tasks?.RefreshStripTasks();
                 if(showVisibility)visibility?.PrepareStrip(app);
-                // Do not embed into Revit's document-pane Grid. Native HwndHost can
-                // be destroyed/reparented before the next Idling tick during view tiling.
-                // Keep both strips in our independent, Revit-owned WPF windows instead.
+                // Default: independent Revit-owned windows. The opt-in experiment below
+                // is isolated from this unchanged fallback.
                 CreateContents(false);
                 foreach(var v in contents)
                 {
@@ -217,6 +255,13 @@ namespace VKiPT.Utilities
                     new WindowInteropHelper(w).Owner=app.MainWindowHandle;
                     windows.Add(w);
                     w.Closed+=(sender,e)=>RequestClose(v.HasTasks,v.HasVisibility);
+                }
+                // The normal owned windows are always present as fallback. No internal Revit
+                // pane inspection or input hook unless the user opts in during this Test session.
+                if(AdaptiveRequested&&AdaptiveLayoutPolicy.Supported(app.Application.VersionNumber,app.Application.VersionBuild))
+                {
+                    try{adaptive=new AdaptiveStripSession(app,CreateAdaptiveContents,()=>SuspendWindows("adaptive attached"));}
+                    catch(Exception ex){MarkAdaptiveFaulted();CrashLog.Write(ex,"мультилента: запуск адаптивного режима");}
                 }
                 // Place only after two valid, identical Idling layout samples.
                 dirty=false;
@@ -231,6 +276,12 @@ namespace VKiPT.Utilities
             {
                 if(app.ActiveUIDocument==null){restoreAttempted=false;Dispose();return;}
                 if(!showTasks&&!showVisibility){Dispose();return;}
+                if(adaptive!=null&&!AdaptiveRequested)
+                {
+                    adaptiveRequested=false;
+                    adaptive.Dispose();adaptive=null;
+                    placementGate.Reset();
+                }
                 if(showVisibility)visibility?.PrepareStrip(app);
                 if(dirty||dark!=FluentTheme.RevitDark())
                 {
@@ -238,6 +289,7 @@ namespace VKiPT.Utilities
                     Rebuild(app);
                     return;
                 }
+                if(adaptive!=null&&adaptive.Tick(app))return;
                 if(windows.Count>0)Place(app);
                 else Dispose();
             }

@@ -162,7 +162,7 @@ assert "note.AddLeader(TextNoteLeaderTypes.TNLT_STRAIGHT_L)" in gws_renderer and
 assert "DrawAllAssignedRoutes" in gws_settings and "UnknownShaftNotes" in gws_renderer
 print("PASS: GWS room-height retry, unique fixture assignment, compact leader-backed display")
 
-# 4.8.21: never edit Revit's internal document pane in the active runtime.
+# 4.8.21 safe default: never edit Revit's internal document pane in the ordinary mode.
 window=read("src/Core/CommandStrip/StripWindow.cs")
 gate=read("src/Core/CommandStrip/StripPlacementGate.cs")
 core_project=read("src/Core/VKiPT.Utilities.Core.csproj")
@@ -177,4 +177,28 @@ assert "ShowActivated=false" in window and "Topmost=false" in window
 assert "h!=new WindowInteropHelper(this).Handle" in window and "windowPid!=ownerPid" in window
 assert "String.Equals(previous,sample,StringComparison.Ordinal)" in gate
 assert "StripPlacementGateTests.Run(Check);" in program and "StripPlacementGate.cs" in read("tools/network-tests/NetworkTests.csproj")
-print("PASS: owned-window only, no document pane modification, stable layout gate and guarded own HWND")
+print("PASS: owned-window default, stable layout gate and guarded own HWND")
+
+# 4.8.22: explicitly opted-in, build-locked multi-pane experiment only.
+adaptive=read("src/Core/CommandStrip/AdaptiveStripSession.cs")
+pane=read("src/Core/CommandStrip/AdaptivePaneHost.cs")
+policy=read("src/Core/CommandStrip/AdaptiveLayoutPolicy.cs")
+strip=read("src/Core/CommandStrip/StripView.cs")
+settings=read("src/Core/CommandStrip/MultiStripSettingsCommand.cs")
+assert 'if(AdaptiveRequested&&AdaptiveLayoutPolicy.Supported(' in session
+assert 'private static bool adaptiveRequested,adaptiveFaulted;' in session
+assert 'AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.TestMode")' in session
+assert 'CommandStripSession.StopAdaptive();' in host
+assert 'adaptive.IsChecked==true' in settings and 'Возможен сбой Revit' in settings
+assert 'input.PreProcessInput+=BeforeInput;' in adaptive and 'input.PreProcessInput-=BeforeInput;' in adaptive
+assert 'ui.ViewActivated+=OnViewActivated;' in adaptive and 'ui.ViewActivated-=OnViewActivated;' in adaptive
+assert 'Idling+=' not in adaptive and 'Idling +=' not in adaptive
+assert 'if(activeIndex!=active)' in adaptive and 'attached[active].SetActive(true)' in adaptive
+assert 'foreach(var h in attached)h.SetActive(false)' in adaptive and 'MarkAdaptiveFaulted()' in adaptive
+assert 'TryMap(app,candidates' in adaptive and 'GeometrySeparated(owner)' in adaptive
+assert 'SetParent(' not in pane and 'EnableWindow(' not in pane and 'UpdateLayout(' not in pane
+assert 'Grid.SetRow(document' in pane and 'grid.RowDefinitions.Remove(topRow)' in pane
+assert 'bool enabled=adaptiveActive&&' in strip and '!IsEnabled||!IsVisible' in strip
+assert 'AdaptiveLayoutPolicyTests.Run(Check);' in program and 'AdaptiveLayoutPolicy.cs' in read("tools/network-tests/NetworkTests.csproj")
+assert 'now-since>=500' in policy and 'notBefore=now+750' in policy
+print("PASS: adaptive opt-in, session-only fault gate, input/activation cleanup, active-view-only actions, guarded layout and rollback")

@@ -14,7 +14,7 @@ namespace VKiPT.Utilities
     {
         public Result Execute(ExternalCommandData data,ref string message,ElementSet elements)
         {
-            if(!CommandStripSession.Enabled)return Result.Cancelled;
+            if(!CommandStripSession.Enabled||!CommandStripSession.SuspendAdaptiveForNativeOperation())return Result.Cancelled;
             var options=new[]{
                 new[]{"mine","Мои задачи"},new[]{"late","Просрочено"},new[]{"today","Сегодня"},new[]{"chips","Карточки со сроками"},
                 new[]{"new","Новая задача"},new[]{"all","Все задачи"},new[]{"refresh","Обновить задачи"},
@@ -33,6 +33,15 @@ namespace VKiPT.Utilities
             var taskPosition=Choice("Лента задач",new[]{"Сверху","Снизу"},StripLocal.LoadTop(true)?0:1);
             var visPosition=Choice("Лента видимости",new[]{"Сверху","Снизу"},StripLocal.LoadTop(false)?0:1);
             var lists=Choice("Списки видимости",new[]{"Полный","Компактный"},StripLocal.Read("command-strip-list.txt")=="compact"?1:0);
+            C.CheckBox adaptive=null;
+            if(CommandStripSession.AdaptiveAllowed&&AdaptiveLayoutPolicy.Supported(data.Application.Application.VersionNumber,data.Application.Application.VersionBuild))
+            {
+                adaptive=d.Check("ТЕСТ — закрепить мультиленту отдельно в каждом окне вида",CommandStripSession.AdaptiveRequested);
+                stack.Children.Add(adaptive);
+                var experimental=d.Text("Эксперимент: внутренний интерфейс Revit не является публичным API. Возможен сбой Revit. Проверяйте на сохранённой тестовой модели. Режим выключается при выходе из «Тест» и после перезапуска.",12,d.Muted);
+                experimental.TextWrapping=W.TextWrapping.Wrap;
+                experimental.Margin=new W.Thickness(5);stack.Children.Add(experimental);
+            }
             var groups=new C.Grid{Margin=new W.Thickness(0,8,0,4)};
             groups.ColumnDefinitions.Add(new C.ColumnDefinition());groups.ColumnDefinitions.Add(new C.ColumnDefinition());
             var taskList=new C.StackPanel();var visList=new C.StackPanel();
@@ -53,6 +62,7 @@ namespace VKiPT.Utilities
                 StripLocal.SaveTop(true,taskPosition.SelectedIndex==0);StripLocal.SaveTop(false,visPosition.SelectedIndex==0);
                 StripLocal.Save("command-strip-list.txt",lists.SelectedIndex==0?"full":"compact");
                 StripLocal.SaveHiddenButtons(hidden,checks.ContainsKey("quick-commands"),checks.ContainsKey("quick-favorites"));
+                if(adaptive!=null)CommandStripSession.SetAdaptiveRequested(adaptive.IsChecked==true);
                 CommandStripSession.ReloadSettings();return true;
             });
             return d.ShowDialog()==true?Result.Succeeded:Result.Cancelled;

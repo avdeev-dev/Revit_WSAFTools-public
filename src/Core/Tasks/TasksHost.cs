@@ -143,6 +143,7 @@ namespace VKiPT.Utilities
         /// <summary>При старте Revit (событие простоя): запустить напоминания без окна, если это включено в настройках.</summary>
         public static void StopExperimental(UIApplication app)
         {
+            CommandStripSession.StopAdaptive();
             AutoInsulation.Unregister(app);
             AutoInsulation.Enabled=false;
             AutoInsulation.UpdateButton();
