@@ -24,10 +24,10 @@ internal static class AdaptiveLayoutPolicyTests
             !AdaptiveLayoutPolicy.Compact(1,1000)&&AdaptiveLayoutPolicy.Compact(1,500),"adaptive density by pane count and width");
         var gate=new AdaptiveAttachGate();
         gate.Suspend(0);
-        check(!gate.Observe("A",749)&&!gate.Observe("A",750)&&!gate.Observe("A",1249)&&gate.Observe("A",1250),"adaptive cooldown and stable samples");
-        check(!gate.Observe("B",1500)&&gate.Observe("B",2000),"adaptive changed layout must settle");
-        gate.Suspend(2100);
-        check(!gate.Observe("B",2849)&&!gate.Observe("B",2850)&&gate.Observe("B",3350),"adaptive gesture resets stability");
-        check(!gate.Observe(null,3500)&&!gate.Observe("B",4250),"adaptive invalid sample resets gate");
+        check(!gate.Observe("A",999)&&!gate.Observe("A",1000)&&!gate.Observe("A",1999)&&gate.Observe("A",2000),"adaptive cooldown and stable samples");
+        check(!gate.Observe("B",2250)&&!gate.Observe("B",3249)&&gate.Observe("B",3250),"adaptive changed layout must settle");
+        gate.Suspend(3300);
+        check(!gate.Observe("B",4299)&&!gate.Observe("B",4300)&&!gate.Observe("B",5299)&&gate.Observe("B",5300),"adaptive gesture resets stability");
+        check(!gate.Observe(null,5500)&&!gate.Observe("B",6500),"adaptive invalid sample resets gate");
     }
 }

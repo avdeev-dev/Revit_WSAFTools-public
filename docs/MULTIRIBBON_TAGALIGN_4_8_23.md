@@ -1,0 +1,14 @@
+# WFAS Tools 4.8.23 — Revit 2024 pilot
+
+## Multiribbon
+- Keep the 4.8.22 exact Revit build allowlist, Test-mode opt-in and session-only setting. No native HWND reparenting, subclassing, EnableWindow or forced UpdateLayout. No additional Idling loop.
+- Attached panel copies reserve actual drawing space in each verified visible pane (up to six); only the active graphical view copy accepts commands. The single-view density and compact multiple-view design are preserved.
+- Detach before ViewActivating, DialogBoxShowing, outside WPF mouse/key presses; revalidate after ViewActivated. Check the physical mouse state, owner foreground, native host root ancestry and significant secondary top-level windows of the Revit process (including floating views inside the main window's screen bounds). Unknown layout, dialog, another modeless window or loss of foreground may hide the strip deliberately.
+- No ordinary owned-strip HWNDs are created while the attached pilot runs. After cooldown of at least one second, require another second of unchanged geometry and DPI before attaching. Validate actual separation and outer pane bounds before enabling buttons; size/move changes cause suspension. Failed integrity, attachment or rollback disables the pilot for this Revit session; no automatic fallback window at the moment of the fault. Restart if rollback was incomplete. Ordinary owned-window mode also checks foreground/secondary windows.
+- Revit's internal layout is unsupported; native-only operations can still bypass the guards. This is not a proof of crash immunity. Use a saved disposable model for acceptance, including tile 2/3 views, switch and drag tabs, resize, float/dock a view, dialog, close view, switch Test/Work, close model, restart. See previous pilot documentation for activation.
+
+## Tag alignment
+- Fixed hard-coded left endpoint: read both ends of the family shelf along the text axis, resolve the leader side from the original elbow, free end or projected point on the local element, then move by the actual shelf-edge offset. Horizontal and vertical tags supported; unrelated/rotated orientation rejected. No assumptions about TagHeadPosition being the label center. Use measured label-only extent when shelf geometry is unavailable; tell the user it is an estimate.
+- Same geometry used for stacked, row, align-together and update of remembered groups. Preserve the sample tag's leader in align-together. The sample angle, when available, is derived from its elbow-to-end segment.
+- Test asymmetric widths, left/right leaders and mixed sides, vertical tags, 45/60/90 degrees, sample mode, grouped update; verify actual Revit-generated leader connections and family shelf geometry on the user's model. Automated geometry tests do not render real tag families.
+- No schema migration, new Loader/Bootstrap or other product changes.

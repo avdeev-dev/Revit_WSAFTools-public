@@ -246,8 +246,15 @@ namespace VKiPT.Utilities
                 dark=FluentTheme.RevitDark();
                 if(showTasks)tasks?.RefreshStripTasks();
                 if(showVisibility)visibility?.PrepareStrip(app);
-                // Default: independent Revit-owned windows. The opt-in experiment below
-                // is isolated from this unchanged fallback.
+                // Never keep separate strip HWNDs alive while experimenting with Revit's
+                // document layout. If attachment is temporarily unsafe, show nothing.
+                if(AdaptiveRequested&&AdaptiveLayoutPolicy.Supported(app.Application.VersionNumber,app.Application.VersionBuild))
+                {
+                    try{adaptive=new AdaptiveStripSession(app,CreateAdaptiveContents);}
+                    catch(Exception ex){MarkAdaptiveFaulted();CrashLog.Write(ex,"мультилента: запуск адаптивного режима");Dispose();}
+                    dirty=false;
+                    return;
+                }
                 CreateContents(false);
                 foreach(var v in contents)
                 {
@@ -255,13 +262,6 @@ namespace VKiPT.Utilities
                     new WindowInteropHelper(w).Owner=app.MainWindowHandle;
                     windows.Add(w);
                     w.Closed+=(sender,e)=>RequestClose(v.HasTasks,v.HasVisibility);
-                }
-                // The normal owned windows are always present as fallback. No internal Revit
-                // pane inspection or input hook unless the user opts in during this Test session.
-                if(AdaptiveRequested&&AdaptiveLayoutPolicy.Supported(app.Application.VersionNumber,app.Application.VersionBuild))
-                {
-                    try{adaptive=new AdaptiveStripSession(app,CreateAdaptiveContents,()=>SuspendWindows("adaptive attached"));}
-                    catch(Exception ex){MarkAdaptiveFaulted();CrashLog.Write(ex,"мультилента: запуск адаптивного режима");}
                 }
                 // Place only after two valid, identical Idling layout samples.
                 dirty=false;
@@ -281,6 +281,10 @@ namespace VKiPT.Utilities
                     adaptiveRequested=false;
                     adaptive.Dispose();adaptive=null;
                     placementGate.Reset();
+                    // A fault stays fail-closed for this session; no automatic replacement
+                    // WPF windows during the same native layout transition.
+                    if(adaptiveFaulted){Dispose();return;}
+                    dirty=true;
                 }
                 if(showVisibility)visibility?.PrepareStrip(app);
                 if(dirty||dark!=FluentTheme.RevitDark())
@@ -289,7 +293,11 @@ namespace VKiPT.Utilities
                     Rebuild(app);
                     return;
                 }
-                if(adaptive!=null&&adaptive.Tick(app))return;
+                if(adaptive!=null)
+                {
+                    adaptive.Tick(app);
+                    return;
+                }
                 if(windows.Count>0)Place(app);
                 else Dispose();
             }
@@ -317,6 +325,8 @@ namespace VKiPT.Utilities
                 var owner=app.MainWindowHandle;
                 if(uidoc==null||!StripNative.IsWindow(owner)||StripNative.IsIconic(owner))
                 {SuspendWindows("suspended: no active document or main window");return;}
+                if(!AdaptiveNativeGuard.Safe(owner,h=>windows.Any(w=>w.OwnsWindow(h))))
+                {SuspendWindows("suspended: foreground or secondary native window");return;}
                 var active=uidoc.ActiveGraphicalView;
                 var id=active?.Id;
                 if(id==null){SuspendWindows("suspended: no graphical view");return;}

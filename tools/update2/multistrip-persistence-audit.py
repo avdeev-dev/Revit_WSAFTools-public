@@ -200,5 +200,27 @@ assert 'SetParent(' not in pane and 'EnableWindow(' not in pane and 'UpdateLayou
 assert 'Grid.SetRow(document' in pane and 'grid.RowDefinitions.Remove(topRow)' in pane
 assert 'bool enabled=adaptiveActive&&' in strip and '!IsEnabled||!IsVisible' in strip
 assert 'AdaptiveLayoutPolicyTests.Run(Check);' in program and 'AdaptiveLayoutPolicy.cs' in read("tools/network-tests/NetworkTests.csproj")
-assert 'now-since>=500' in policy and 'notBefore=now+750' in policy
+assert 'now-since>=1000' in policy and 'notBefore=now+1000' in policy
 print("PASS: adaptive opt-in, session-only fault gate, input/activation cleanup, active-view-only actions, guarded layout and rollback")
+
+# 4.8.23: suspend before native activation and dialog, no simultaneously live owned HWNDs.
+native=read("src/Core/CommandStrip/AdaptiveNativeGuard.cs")
+for event,handler in (("ViewActivating","OnViewActivating"),("ViewActivated","OnViewActivated"),("DialogBoxShowing","OnDialogShowing")):
+    assert f"ui.{event}+={handler};" in adaptive and f"ui.{event}-={handler};" in adaptive
+assert "BeforeNativeChange" in adaptive and "try{Suspend();}" in adaptive
+assert "AdaptiveNativeGuard.Safe(owner" in adaptive and "AdaptiveNativeGuard.PointerPressed()" in adaptive
+assert "EnumWindows(" in native and "GetAncestor(" in native and "GetAsyncKeyState(" in native
+assert "SetWindowPos(" not in native and "SetParent(" not in native and "EnableWindow(" not in native
+assert "AdaptiveNativeGuard.RootedIn(host.Handle,owner)" in pane and "OwnsPopup" in strip
+assert session.index("adaptive=new AdaptiveStripSession")<session.index("CreateContents(false)") and "adaptive.Tick(app);\n                    return;" in session
+assert "if(adaptiveFaulted){Dispose();return;}" in session
+print("PASS: adaptive pre-activation/dialog detach, native secondary-window gate, no parallel fallback HWNDs, fail-closed fault")
+
+tags=read("src/Core/TagAlign/TagAlignService.cs")
+edge=read("src/Core/TagAlign/TagShelfEdge.cs")
+assert tags.count("MeasureShelf(ti,view,u,d,saved[t.Id])")==2
+assert "Project(previous.Elbow),Project(previous.End),Project(element)" in tags
+assert "shelfLeft = Math.Min(a, b)" in tags and "shelfRight = Math.Max(a, b)" in tags
+assert tags.count("TagShelfEdge.Translation(")==2 and "TagShelfEdgeTests.Run(Check);" in program
+assert "right-cue.Value<cue.Value-left-tolerance" in edge
+print("PASS: tag shelf endpoints, leader-side evidence, alignment and regression test wiring")

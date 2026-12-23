@@ -28,6 +28,8 @@ namespace VKiPT.Utilities
             view.LayoutChanged+=()=>lastPlacement="";
             Closed+=(s,e)=>{closed=true;view.Dispose();};
         }
+        internal bool OwnsWindow(IntPtr hwnd)=>!closed&&hwnd!=IntPtr.Zero&&
+            (new WindowInteropHelper(this).Handle==hwnd||view.OwnsPopup(hwnd));
         internal void Suspend()
         {
             if(closed||(!IsVisible&&lastPlacement.Length==0))return;

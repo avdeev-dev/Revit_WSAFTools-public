@@ -25,6 +25,13 @@ namespace VKiPT.Utilities
         private int assignedDocRow,assignedSpan;
         internal FrameworkElement Pane=>pane;
         internal double Width=>pane.ActualWidth;
+        internal string OuterLayoutStamp()
+        {
+            // Outer pane bounds do not include the resize of its content caused by the strip.
+            var a=pane.PointToScreen(new Point(0,0));
+            var b=pane.PointToScreen(new Point(pane.ActualWidth,pane.ActualHeight));
+            return Math.Round(a.X)+","+Math.Round(a.Y)+","+Math.Round(b.X)+","+Math.Round(b.Y);
+        }
         private bool HasTop=>views.Any(v=>v.AtTop);
         private bool HasBottom=>views.Any(v=>!v.AtTop);
 
@@ -64,7 +71,7 @@ namespace VKiPT.Utilities
             if(host==null||!ReferenceEquals(PresentationSource.FromVisual(pane),PresentationSource.FromVisual(host)))return false;
             StripNative.GetWindowThreadProcessId(owner,out var ownerPid);
             StripNative.GetWindowThreadProcessId(host.Handle,out var hostPid);
-            if(ownerPid==0||hostPid!=ownerPid||!StripNative.GetWindowRect(host.Handle,out var r)||
+            if(ownerPid==0||hostPid!=ownerPid||!AdaptiveNativeGuard.RootedIn(host.Handle,owner)||!StripNative.GetWindowRect(host.Handle,out var r)||
                 !StripNative.GetWindowRect(owner,out var main))return false;
             rect=new StripScreenRect(r.Left,r.Top,r.Right,r.Bottom);
             return rect.Valid&&r.Left>=main.Left&&r.Top>=main.Top&&r.Right<=main.Right&&r.Bottom<=main.Bottom;
@@ -154,6 +161,7 @@ namespace VKiPT.Utilities
             return true;
         }
 
+        internal bool OwnsPopup(IntPtr hwnd)=>hwnd!=IntPtr.Zero&&views.Any(v=>v.OwnsPopup(hwnd));
         internal bool OwnsInput(System.Windows.DependencyObject source)=>views.Any(v=>v.OwnsAdaptiveInput(source));
         internal void SetActive(bool active)
         {

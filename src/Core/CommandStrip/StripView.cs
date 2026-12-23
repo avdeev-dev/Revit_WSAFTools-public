@@ -155,6 +155,8 @@ namespace VKiPT.Utilities
             if(adaptiveCopy){IsEnabled=false;ToolTip="Активируйте этот вид Revit";ToolTipService.SetShowOnDisabled(this,true);}
             StripLocal.Log("Strip initialized; density="+density);
         }
+        internal bool OwnsPopup(IntPtr hwnd) => hwnd!=IntPtr.Zero&&flyout.IsOpen&&
+            PresentationSource.FromVisual(flyoutBody) is HwndSource source&&source.Handle==hwnd;
         internal bool OwnsAdaptiveInput(DependencyObject source)
         {
             if(source==null||!(source is Visual))return false;

@@ -38,7 +38,7 @@ namespace VKiPT.Utilities
             {
                 adaptive=d.Check("ТЕСТ — закрепить мультиленту отдельно в каждом окне вида",CommandStripSession.AdaptiveRequested);
                 stack.Children.Add(adaptive);
-                var experimental=d.Text("Эксперимент: внутренний интерфейс Revit не является публичным API. Возможен сбой Revit. Проверяйте на сохранённой тестовой модели. Режим выключается при выходе из «Тест» и после перезапуска.",12,d.Muted);
+                var experimental=d.Text("Эксперимент: внутренний интерфейс Revit не является публичным API. Возможен сбой Revit. Проверяйте на сохранённой тестовой модели. При смене вида, перетаскивании, диалоге или плавающем окне панель снимается и возвращается только после стабилизации компоновки. Режим выключается при выходе из «Тест» и после перезапуска.",12,d.Muted);
                 experimental.TextWrapping=W.TextWrapping.Wrap;
                 experimental.Margin=new W.Thickness(5);stack.Children.Add(experimental);
             }

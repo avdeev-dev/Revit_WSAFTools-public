@@ -23,7 +23,7 @@ namespace VKiPT.Utilities
                 var tags = TagAlignService.PickTags(uidoc);
                 if (tags.Count == 0) return Result.Cancelled;
                 string res = TagAlignService.Align(uidoc.Document, uidoc.ActiveView, tags, Stacked, TagAlignOptions.Load());
-                if (res.StartsWith("Выберите") || res.StartsWith("У выбранных")) TaskDialog.Show(title, res);
+                if (res.StartsWith("Выберите") || res.StartsWith("У выбранных") || res.Contains("полка в семействе не найдена") || res.Contains("не удалось")) TaskDialog.Show(title, res);
                 return Result.Succeeded;
             }
             catch (Exception ex)
@@ -74,7 +74,7 @@ namespace VKiPT.Utilities
                 body.Children.Add(dialog.Text("Выноски",13));
                 var cLead=FluentTable.Combo(dialog,new[]{"не трогать","параллельно, под углом 45°","параллельно, под углом 60°","вертикально (90° к полке)","параллельно, как у образца"});
                 cLead.SelectedIndex=Math.Max(0,Math.Min(4,leadMode));body.Children.Add(cLead);
-                body.Children.Add(dialog.Panel(dialog.Text("Выноска идёт из начала полки к элементу под выбранным углом; точка на трубе подбирается так, чтобы угол был точным.",12,dialog.Muted)));
+                body.Children.Add(dialog.Panel(dialog.Text("Начало полки определяется с левой или правой стороны марки, со стороны выноски. Если линия полки не доступна, используется габарит без выноски; угол подбирается по геометрии элемента.",12,dialog.Muted)));
                 dialog.SetBody(dialog.Scroll(body));dialog.SetActions("Продолжить",()=>{tagMode=cTag.SelectedIndex;leadMode=cLead.SelectedIndex;return true;});
                 if(dialog.ShowDialog()!=true)return Result.Cancelled;
                 try { System.IO.File.WriteAllText(FilePath, tagMode + "|" + leadMode); } catch { }

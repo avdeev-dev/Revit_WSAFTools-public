@@ -64,7 +64,7 @@ namespace VKiPT.Utilities
     }
 
     /// <summary>
-    /// Выравнивание марок, как на рабочих чертежах ВК. Марки выравниваются по началу полки (левому краю), размер марки — без выноски.
+    /// Выравнивание марок, как на рабочих чертежах ВК. Марки выравниваются по началу полки со стороны выноски (левый или правый край), размер марки — без выноски.
     /// «Друг под другом»: столбик марок, общая линия идёт вдоль столбика — от дальней трубы до последней полки.
     /// «Друг за другом»: общая линия идёт поперёк труб на уровне полки первой марки, от начала полки вниз — стойка до последней полки,
     /// остальные марки — под первой. Линии — линиями детализации (по умолчанию, не зависят от семейства марки) или выносками марок.
@@ -77,7 +77,9 @@ namespace VKiPT.Utilities
             public IndependentTag Tag;
             public XYZ Head;
             public double U0, U1, D0, D1;       // габарит марки без выноски: вдоль текста (u) и вниз (d)
-            public double ShelfD, ShelfU0;      // полка: уровень и начало (из геометрии семейства; иначе — по габариту)
+            public double ShelfD, ShelfU0;      // уровень и фактический край со стороны выноски
+            public double ShelfLeft, ShelfRight;
+            public bool RightSide;
             public bool HasShelf;
             public Reference Ref;
             public XYZ ElemPt;
@@ -125,7 +127,8 @@ namespace VKiPT.Utilities
         {
             if(tags.Any(t=>t==null||!t.IsValidObject||t.OwnerViewId!=view.Id||t.Pinned||t.IsOrphaned))
                 throw new InvalidOperationException("Выберите незакреплённые марки активного вида с действительными ссылками.");
-            if(tags.Select(t=>t.Id).Distinct().Count()!=tags.Count||tags.Any(t=>t.TagOrientation!=tags[0].TagOrientation))
+            if(tags.Select(t=>t.Id).Distinct().Count()!=tags.Count||tags.Any(t=>t.TagOrientation!=tags[0].TagOrientation)||
+                (tags[0].TagOrientation!=TagOrientation.Horizontal&&tags[0].TagOrientation!=TagOrientation.Vertical))
                 throw new InvalidOperationException("Выберите разные марки одинаковой ориентации.");
             if(!completeGroups)return;
             var selected=new HashSet<ElementId>(tags.Select(t=>t.Id));
@@ -215,8 +218,7 @@ namespace VKiPT.Utilities
                         }
                     }
                     catch { }
-                    ti.HasShelf = Shelf(t, view, u, d, out ti.ShelfD, out ti.ShelfU0);
-                    if (!ti.HasShelf) { ti.ShelfD = ti.D1; ti.ShelfU0 = ti.U0; }
+                    MeasureShelf(ti,view,u,d,saved[t.Id]);
                     infos.Add(ti);
                 }
                 noShelf = infos.Count(x => !x.HasShelf);
@@ -253,6 +255,7 @@ namespace VKiPT.Utilities
                         x.Tag.TagHeadPosition = x.Head + u * du + d * dd;
                         x.Head = x.Head + u * du + d * dd;
                         x.U0 += du; x.U1 += du; x.D0 += dd; x.D1 += dd; x.ShelfU0 += du; x.ShelfD += dd;
+                        x.ShelfLeft += du; x.ShelfRight += du;
                         moved++;
                     }
                     catch (Exception ex) { throw new InvalidOperationException("Не удалось переместить марку.",ex); }
@@ -263,7 +266,8 @@ namespace VKiPT.Utilities
                 for (int k = 0; k < infos.Count; k++)
                 {
                     var x = infos[k];
-                    Move(x, lineU - x.ShelfU0, topShelf + k * step - x.ShelfD);
+                    Move(x, TagShelfEdge.Translation(lineU,x.ShelfLeft,x.ShelfRight,x.RightSide),
+                        topShelf + k * step - x.ShelfD);
                 }
                 first = infos[0];
                 double lineD = topShelf;                       // «друг за другом»: общая линия поперёк труб — на уровне полки первой марки
@@ -353,7 +357,7 @@ namespace VKiPT.Utilities
                 if(tr.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил выравнивание.");
             }
             return $"Марок выровнено: {tags.Count} (передвинуто {moved}), шаг между полками {o.StepMm:0.#} мм." +
-                   (noShelf > 0 ? $" У {noShelf} марок полка в семействе не найдена — выровнены по габариту." : "") +
+                   (noShelf > 0 ? $" У {noShelf} марок полка в семействе не найдена — начало полки оценено по габариту без выноски." : "") +
                    (o.LeaderMode == 0 ? $" Линий нарисовано: {lines}." :
                     o.LeaderMode == 1 ? $" Выносок выстроено: {leaders}" + (leaderFail > 0 ? $", не удалось: {leaderFail} (семейство не допускает свободный конец)" : "") + "." : "");
         }
@@ -397,8 +401,6 @@ namespace VKiPT.Utilities
                                     c.Add(bb.Transform.OfPoint(new XYZ(cx,cy,cz)));
                         ti.U0 = c.Min(p => Dot(p, u)); ti.U1 = c.Max(p => Dot(p, u)); ti.D0 = c.Min(p => Dot(p, d)); ti.D1 = c.Max(p => Dot(p, d));
                     }
-                    ti.HasShelf = Shelf(t, view, u, d, out ti.ShelfD, out ti.ShelfU0);
-                    if (!ti.HasShelf) { ti.ShelfD = ti.D1; ti.ShelfU0 = ti.U0; if (all.Count > 0) noShelf++; }
                     try
                     {
                         var el = ti.Ref == null ? null : doc.GetElement(ti.Ref);
@@ -409,6 +411,8 @@ namespace VKiPT.Utilities
                         }
                     }
                     catch { }
+                    MeasureShelf(ti,view,u,d,saved[t.Id]);
+                    if(!ti.HasShelf)noShelf++;
                     infos[t.Id] = ti;
                 }
                 var refInfo = reference != null && infos.ContainsKey(reference.Id) ? infos[reference.Id] : null;
@@ -419,13 +423,16 @@ namespace VKiPT.Utilities
                     {
                         if (t.Id == reference.Id) continue;
                         var x = infos[t.Id];
-                        double du = tagMode == 2 ? refInfo.ShelfU0 - x.ShelfU0 : 0, dd = tagMode == 1 ? refInfo.ShelfD - x.ShelfD : 0;
+                        double du = tagMode == 2 ? TagShelfEdge.Translation(refInfo.ShelfU0,x.ShelfLeft,x.ShelfRight,x.RightSide) : 0,
+                            dd = tagMode == 1 ? refInfo.ShelfD - x.ShelfD : 0;
                         if (Math.Abs(du) < 1e-9 && Math.Abs(dd) < 1e-9) continue;
                         try
                         {
                             var nh = x.Head + u * du + d * dd;
                             t.TagHeadPosition = nh;
                             x.Head = nh; x.ShelfU0 += du; x.ShelfD += dd;
+                            x.ShelfLeft += du; x.ShelfRight += du;
+                            x.U0 += du; x.U1 += du; x.D0 += dd; x.D1 += dd;
                             moved++;
                         }
                         catch (Exception ex) { throw new InvalidOperationException("Не удалось переместить марку.",ex); }
@@ -446,7 +453,8 @@ namespace VKiPT.Utilities
                             XYZ e = rs.End ?? (refInfo.ElemPt != null ? Nearest(refInfo, ShelfPoint(refInfo, u, d)) : null);
                             if (e != null)
                             {
-                                XYZ s0 = ShelfPoint(refInfo, u, d);
+                                XYZ s0 = rs.Elbow ?? ShelfPoint(refInfo, u, d);
+                                if(s0.DistanceTo(e)<1e-9)s0=ShelfPoint(refInfo,u,d);
                                 double au = Math.Abs(Dot(e, u) - Dot(s0, u)), ad = Math.Abs(Dot(e, d) - Dot(s0, d));
                                 if (au + ad > 1e-6) ang = Math.Atan2(ad, au) * 180 / Math.PI;
                             }
@@ -456,6 +464,7 @@ namespace VKiPT.Utilities
                     foreach (var t in all)
                     {
                         if (leaderMode == 0) break;
+                        if(reference!=null&&t.Id==reference.Id){saved[t.Id].Restore(t);continue;}
                         var x = infos[t.Id];
                         if (x.Ref == null || x.ElemPt == null) { saved[t.Id].Restore(t); continue; }
                         try
@@ -481,7 +490,7 @@ namespace VKiPT.Utilities
             }
             return (tagMode != 0 ? $"Марок выровнено: {moved}. " : "") +
                    (leaderMode != 0 ? $"Выносок выровнено: {leaders}" + (leaderFail > 0 ? $", не удалось: {leaderFail}" : "") + ". " : "") +
-                   (noShelf > 0 ? $"У {noShelf} марок полка в семействе не найдена — по габариту." : "");
+                   (noShelf > 0 ? $"У {noShelf} марок полка в семействе не найдена — край оценён по габариту без выноски." : "");
         }
 
         /// <summary>Начало полки марки — точка в пространстве (в плоскости марки).</summary>
@@ -490,7 +499,12 @@ namespace VKiPT.Utilities
 
         static XYZ Nearest(TagInfo x, XYZ p)
         {
-            if (x.ElemCurve is Line l) return l.Project(p)?.XYZPoint ?? x.ElemPt;
+            if(x.ElemCurve is Line l&&l.IsBound)
+            {
+                XYZ a=l.GetEndPoint(0), dir=l.GetEndPoint(1)-a;
+                double square=dir.DotProduct(dir);
+                if(square>1e-12)return a+dir*Math.Max(0,Math.Min(1,(p-a).DotProduct(dir)/square));
+            }
             return x.ElemPt;
         }
 
@@ -523,23 +537,43 @@ namespace VKiPT.Utilities
         /// Полка марки — самая длинная линия семейства вдоль текста (геометрия марки на этом виде): её уровень и начало.
         /// Габарит марки для этого не годится — у семейств поле подписи обычно больше самой надписи.
         /// </summary>
-        static bool Shelf(IndependentTag t, View view, XYZ u, XYZ d, out double shelfD, out double shelfU0)
+        static void MeasureShelf(TagInfo x,View view,XYZ u,XYZ d,LeaderState previous)
         {
-            shelfD = shelfU0 = 0;
+            x.HasShelf=Shelf(x.Tag,view,u,d,out x.ShelfD,out x.ShelfLeft,out x.ShelfRight);
+            if(!x.HasShelf)
+            {
+                x.ShelfD=x.D1;
+                x.ShelfLeft=x.U0;
+                x.ShelfRight=x.U1;
+            }
+            XYZ element=x.ElemPt==null?null:Nearest(x,x.Head);
+            double? Project(XYZ p)=>p==null?(double?)null:Dot(p,u);
+            x.RightSide=TagShelfEdge.Right(x.ShelfLeft,x.ShelfRight,U.Mm(0.5),
+                Project(previous.Elbow),Project(previous.End),Project(element));
+            x.ShelfU0=TagShelfEdge.Anchor(x.ShelfLeft,x.ShelfRight,x.RightSide);
+        }
+
+        static bool Shelf(IndependentTag t, View view, XYZ u, XYZ d, out double shelfD, out double shelfLeft,out double shelfRight)
+        {
+            shelfD = shelfLeft = shelfRight = 0;
             try
             {
                 Line best = null;
                 foreach (var l in Lines(t.get_Geometry(new Options { View = view })))
                 {
-                    if (Math.Abs(Dot(l.Direction, u)) < 0.99) continue;
-                    if (best == null || l.Length > best.Length) best = l;
+                    if (!l.IsBound || Math.Abs(Dot(l.Direction, u)) < 0.999) continue;
+                    // In a family with equal top/bottom frame lines prefer the lower one.
+                    if (best == null || l.Length > best.Length+1e-9 ||
+                        (Math.Abs(l.Length-best.Length)<1e-9 && Dot(l.GetEndPoint(0),d)>Dot(best.GetEndPoint(0),d))) best = l;
                 }
                 if (best == null) return false;
                 double a = Dot(best.GetEndPoint(0), u), b = Dot(best.GetEndPoint(1), u);
-                shelfU0 = Math.Min(a, b);
-                shelfD = Dot(best.GetEndPoint(0), d);
+                shelfLeft = Math.Min(a, b);
+                shelfRight = Math.Max(a, b);
+                shelfD = (Dot(best.GetEndPoint(0), d)+Dot(best.GetEndPoint(1),d))*0.5;
                 return true;
             }
+            catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
             catch { return false; }
         }
 

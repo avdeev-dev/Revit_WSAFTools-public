@@ -45,14 +45,14 @@ namespace VKiPT.Utilities
     {
         private string previous;
         private long since,notBefore;
-        internal void Suspend(long now){previous=null;notBefore=now+750;}
+        internal void Suspend(long now){previous=null;notBefore=now+1000;}
         internal bool Observe(string sample,long now)
         {
             if(string.IsNullOrEmpty(sample)){Suspend(now);return false;}
             if(now<notBefore)return false;
             if(!string.Equals(sample,previous,StringComparison.Ordinal))
             {previous=sample;since=now;return false;}
-            return now-since>=500;
+            return now-since>=1000;
         }
     }
 }
