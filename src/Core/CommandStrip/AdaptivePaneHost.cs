@@ -189,6 +189,9 @@ namespace VKiPT.Utilities
         }
 
         internal bool OwnsPopup(IntPtr hwnd)=>hwnd!=IntPtr.Zero&&views.Any(v=>v!=null&&v.OwnsPopup(hwnd));
+        internal bool OwnsHeaderInput(DependencyObject source) =>
+            source is Visual&&(ReferenceEquals(header,source)||header.IsAncestorOf(source));
+        internal void CloseMenus(){foreach(var v in views)v.CloseMenu();}
         internal bool OwnsInput(System.Windows.DependencyObject source)=>views.Any(v=>v!=null&&v.OwnsAdaptiveInput(source));
         internal bool OwnsPointer(int x,int y)=>views.Any(v=>v!=null&&v.OwnsPointer(x,y));
         internal void SetActive(bool active)

@@ -43,6 +43,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Shared\FeatureKeys.cs" Link="Shared\FeatureKeys.cs" />
+    <Compile Include="..\Shared\CommandStripState.cs" Link="Shared\CommandStripState.cs" />
     <Compile Include="..\Shared\ToolsRegistry.cs" Link="Shared\ToolsRegistry.cs" />
     <Compile Include="..\Shared\ToolsRegistryCatalog.cs" Link="Shared\ToolsRegistryCatalog.cs" />
     <Compile Include="..\Shared\PipeSpacingGeometry.cs" Link="Shared\PipeSpacingGeometry.cs" />

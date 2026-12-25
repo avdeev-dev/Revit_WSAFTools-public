@@ -110,6 +110,8 @@ namespace VKiPT.Utilities
             Save("command-strip-hidden.txt",string.Join("|",stored.OrderBy(x=>x)));
             if(favoritesEdited)Save("command-strip-favorites-enabled.txt",hidden.Contains("quick-favorites")?"0":"1");
         }
+        internal static bool LoadHoverMenus()=>AdaptiveLayoutPolicy.HoverEnabled(Read("command-strip-hover-menus.txt"));
+        internal static void SaveHoverMenus(bool value)=>Save("command-strip-hover-menus.txt",value?"1":"0");
         internal static StripDensity LoadDensity()
         {
             var value=Read("command-strip-density.txt");
@@ -132,6 +134,20 @@ namespace VKiPT.Utilities
     internal sealed class CommandStripSession : IDisposable
     {
         internal const string Key="VKiPT.CommandStrip.Session";
+        // Primitive deadline only: Loader retains the single Revit Idling
+        // callback. No extra idle handlers, dispatcher loop or background API.
+        internal static void RequestAdaptiveIdle()
+        {
+#if REVIT2024
+            AppDomain.CurrentDomain.SetData(CommandStripIdlePolicy.Key,CommandStripIdlePolicy.Deadline(Stopwatch.GetTimestamp(),Stopwatch.Frequency));
+#endif
+        }
+        internal static void StopAdaptiveIdle()
+        {
+#if REVIT2024
+            AppDomain.CurrentDomain.SetData(CommandStripIdlePolicy.Key,null);
+#endif
+        }
         private static bool restoreAttempted,faultNoted;
         private const string FaultKey="VKiPT.CommandStrip.Faulted";
         private static bool? adaptiveRequested;
@@ -290,18 +306,26 @@ namespace VKiPT.Utilities
         private void ToggleSection(bool tasksSection,UIApplication app)
         {
 #if REVIT2024
-            string block=adaptive?.PendingBlockReason;
-            if((tasksSection?showTasks:showVisibility)&&!string.IsNullOrEmpty(block))
+            if((tasksSection?showTasks:showVisibility)&&adaptive!=null&&adaptive.PendingFirstPresentation)
             {
+                string block=adaptive.PendingBlockReason;
+                if(string.IsNullOrEmpty(block))
+                {
+                    // The section has never appeared: a repeated request is not
+                    // an instruction to close an invisible strip or rebuild it.
+                    adaptive.RequestProgress();
+                    StripLocal.Log("ADAPTIVE open request still pending");
+                    return;
+                }
                 var dialog=new TaskDialog("ВКиПТ — мультилента")
                 {
                     MainInstruction="Мультилента пока не может закрепиться.",
-                    MainContent="Защита компоновки Revit оставила ленту скрытой. Можно оставить запрос на открытие или закрыть эту ленту.\n\nДиагностика: "+block,
+                    MainContent="Можно оставить запрос на открытие или отменить его.\n\nДиагностика: "+block,
                     CommonButtons=TaskDialogCommonButtons.Cancel
                 };
-                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,"Продолжить ожидание закрепления");
+                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,"Повторить подключение");
                 dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2,"Отменить открытие этой ленты");
-                if(dialog.Show()!=TaskDialogResult.CommandLink2)return;
+                if(dialog.Show()!=TaskDialogResult.CommandLink2){adaptive?.RequestProgress();return;}
             }
 #endif
             if(tasksSection&&tasks!=null)showTasks=!showTasks;
@@ -517,6 +541,7 @@ namespace VKiPT.Utilities
         {
             if(disposed)return;
             disposed=true;
+            StopAdaptiveIdle();
             try
             {
                 CloseHosts();

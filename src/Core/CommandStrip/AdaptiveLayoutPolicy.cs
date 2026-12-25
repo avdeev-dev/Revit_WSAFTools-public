@@ -60,6 +60,15 @@ namespace VKiPT.Utilities
         internal static bool IgnoreInactiveWinForms(string name,bool sameUiThread,bool hasGuiInteraction,bool ordinaryChildTree) =>
             WinFormsAuxiliaryClass(name)&&sameUiThread&&!hasGuiInteraction&&ordinaryChildTree;
 
+        // A document-header hit is tested by reference to the inspected host.
+        // Never classify all descendants of a document pane as docking input.
+        internal static bool IsDockingControl(string name) =>
+            name=="System.Windows.Controls.GridSplitter"||
+            name=="Xceed.Wpf.AvalonDock.Controls.LayoutGridResizerControl"||
+            name=="Xceed.Wpf.AvalonDock.Controls.LayoutDocumentTabItem"||
+            name=="Xceed.Wpf.AvalonDock.Controls.LayoutAnchorableTabItem";
+        internal static bool HoverEnabled(string stored)=>stored!="0";
+
         internal static bool ValidLayout(IReadOnlyList<StripScreenRect> panes)
         {
             if(panes==null||panes.Count<1||panes.Count>6)return false;
@@ -96,14 +105,14 @@ namespace VKiPT.Utilities
     {
         private string previous;
         private long since,notBefore;
-        internal void Suspend(long now){previous=null;notBefore=now+1000;}
+        internal void Suspend(long now){previous=null;notBefore=now+500;}
         internal bool Observe(string sample,long now)
         {
             if(string.IsNullOrEmpty(sample)){Suspend(now);return false;}
             if(now<notBefore)return false;
             if(!string.Equals(sample,previous,StringComparison.Ordinal))
             {previous=sample;since=now;return false;}
-            return now-since>=1000;
+            return now-since>=450;
         }
     }
 }

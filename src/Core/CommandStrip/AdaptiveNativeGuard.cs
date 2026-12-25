@@ -74,6 +74,20 @@ namespace VKiPT.Utilities
             return ordinary&&StripNative.IsWindow(root);
         }
 
+        // Existing, validated grids are not changed merely because the user
+        // switched apps, opened a menu or interacted with a modeless window.
+        // While Revit is not ready to inspect, keep the attachment unchanged.
+        internal static bool CanInspectAttached(IntPtr owner,Func<IntPtr,bool> isOwnPopup,out bool otherForeground)
+        {
+            var foreground=StripNative.GetForegroundWindow();
+            otherForeground=foreground!=owner&&!isOwnPopup(foreground);
+            if(otherForeground||!StripNative.IsWindow(owner)||!IsWindowVisible(owner)||
+                !IsWindowEnabled(owner)||StripNative.IsIconic(owner))return false;
+            uint thread=StripNative.GetWindowThreadProcessId(owner,out uint pid);
+            var gui=new GUIThreadInfo{Size=(uint)Marshal.SizeOf(typeof(GUIThreadInfo))};
+            return pid!=0&&thread!=0&&GetGUIThreadInfo(thread,ref gui)&&(gui.Flags&0x1e)==0&&gui.MoveSize==IntPtr.Zero;
+        }
+
         internal static bool Safe(IntPtr owner,Func<IntPtr,bool> isOwnPopup) => Safe(owner,isOwnPopup,out _);
         internal static bool Safe(IntPtr owner,Func<IntPtr,bool> isOwnPopup,out string reason)
         {

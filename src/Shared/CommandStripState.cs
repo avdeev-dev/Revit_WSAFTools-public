@@ -21,4 +21,12 @@ namespace VKiPT.Utilities.Shared
 
         internal string ToStorage()=>"v1|"+(Tasks?"1":"0")+"|"+(Visibility?"1":"0");
     }
+    // Primitive monotonic deadline shared by the Core request and Loader pump.
+    internal static class CommandStripIdlePolicy
+    {
+        internal const string Key="VKiPT.CommandStrip.IdleDeadline";
+        internal static long Deadline(long now,long frequency)=>now+frequency*3;
+        internal static bool NeedsIdle(long now,long deadline,long frequency)=>
+            frequency>0&&deadline>now&&deadline-now<=frequency*4;
+    }
 }

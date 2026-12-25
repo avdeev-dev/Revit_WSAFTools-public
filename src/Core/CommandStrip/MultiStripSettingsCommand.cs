@@ -33,12 +33,14 @@ namespace VKiPT.Utilities
             var taskPosition=Choice("Лента задач",new[]{"Сверху","Снизу"},StripLocal.LoadTop(true)?0:1);
             var visPosition=Choice("Лента видимости",new[]{"Сверху","Снизу"},StripLocal.LoadTop(false)?0:1);
             var lists=Choice("Списки видимости",new[]{"Полный","Компактный"},StripLocal.Read("command-strip-list.txt")=="compact"?1:0);
+            var hover=d.Check("Открывать меню при наведении курсора",StripLocal.LoadHoverMenus());
+            stack.Children.Add(hover);
             C.CheckBox adaptive=null;
             if(AdaptiveLayoutPolicy.Supported(data.Application.Application.VersionNumber,data.Application.Application.VersionBuild))
             {
                 adaptive=d.Check("Закреплять мультиленту в каждом окне вида",CommandStripSession.AdaptiveRequested);
                 stack.Children.Add(adaptive);
-                var safety=d.Text("При смене вида, перетаскивании, диалоге или плавающем окне мультилента временно снимается. При сбое компоновки она отключается до перезапуска Revit. Внутренний интерфейс Revit не является публичным API; возможен сбой Revit.",12,d.Muted);
+                var safety=d.Text("Обычные клики, наведение и смена фокуса не снимают ленту. Защита действует при перестройке окон, смене вида и сбое компоновки. Внутренний интерфейс Revit не является публичным API; возможен сбой Revit.",12,d.Muted);
                 safety.TextWrapping=W.TextWrapping.Wrap;
                 safety.Margin=new W.Thickness(5);stack.Children.Add(safety);
             }
@@ -59,6 +61,7 @@ namespace VKiPT.Utilities
             d.SetActions("Применить",()=>{
                 foreach(var entry in checks)if(entry.Value.IsChecked==true)hidden.Remove(entry.Key);else hidden.Add(entry.Key);
                 StripLocal.SaveDensity((StripDensity)density.SelectedIndex);
+                StripLocal.SaveHoverMenus(hover.IsChecked==true);
                 StripLocal.SaveTop(true,taskPosition.SelectedIndex==0);StripLocal.SaveTop(false,visPosition.SelectedIndex==0);
                 StripLocal.Save("command-strip-list.txt",lists.SelectedIndex==0?"full":"compact");
                 StripLocal.SaveHiddenButtons(hidden,checks.ContainsKey("quick-favorites"));

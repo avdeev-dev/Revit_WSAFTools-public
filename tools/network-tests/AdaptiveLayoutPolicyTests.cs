@@ -1,5 +1,6 @@
 using System;
 using VKiPT.Utilities;
+using VKiPT.Utilities.Shared;
 
 internal static class AdaptiveLayoutPolicyTests
 {
@@ -58,12 +59,19 @@ internal static class AdaptiveLayoutPolicyTests
             !AdaptiveLayoutPolicy.ValidLayout(new StripScreenRect[7]),"adaptive bounded valid layout");
         check(AdaptiveLayoutPolicy.Compact(2,1000)&&AdaptiveLayoutPolicy.Compact(3,350)&&
             !AdaptiveLayoutPolicy.Compact(1,1000)&&AdaptiveLayoutPolicy.Compact(1,500),"adaptive density by pane count and width");
+        check(AdaptiveLayoutPolicy.IsDockingControl("System.Windows.Controls.GridSplitter")&&
+            AdaptiveLayoutPolicy.IsDockingControl("Xceed.Wpf.AvalonDock.Controls.LayoutDocumentTabItem")&&
+            !AdaptiveLayoutPolicy.IsDockingControl("Xceed.Wpf.AvalonDock.Controls.LayoutDocumentPaneControl")&&
+            !AdaptiveLayoutPolicy.IsDockingControl("System.Windows.Controls.Button")&&
+            !AdaptiveLayoutPolicy.IsDockingControl(null),"only positively identified docking controls detach");
+        check(AdaptiveLayoutPolicy.HoverEnabled("")&&AdaptiveLayoutPolicy.HoverEnabled("1")&&!AdaptiveLayoutPolicy.HoverEnabled("0"),"hover defaults on, explicit opt out");
+        check(CommandStripIdlePolicy.Deadline(1000,1000)==4000&&CommandStripIdlePolicy.NeedsIdle(1000,4000,1000)&&!CommandStripIdlePolicy.NeedsIdle(4000,4000,1000)&&
+            !CommandStripIdlePolicy.NeedsIdle(1000,5001,1000),"idle deadline bounded and expired requests stop");
         var gate=new AdaptiveAttachGate();
-        gate.Suspend(0);
-        check(!gate.Observe("A",999)&&!gate.Observe("A",1000)&&!gate.Observe("A",1999)&&gate.Observe("A",2000),"adaptive cooldown and stable samples");
-        check(!gate.Observe("B",2250)&&!gate.Observe("B",3249)&&gate.Observe("B",3250),"adaptive changed layout must settle");
-        gate.Suspend(3300);
-        check(!gate.Observe("B",4299)&&!gate.Observe("B",4300)&&!gate.Observe("B",5299)&&gate.Observe("B",5300),"adaptive gesture resets stability");
-        check(!gate.Observe(null,5500)&&!gate.Observe("B",6500),"adaptive invalid sample resets gate");
+        check(!gate.Observe("A",0)&&!gate.Observe("A",449)&&gate.Observe("A",450),"initial safe layout needs two time-separated samples");
+        check(!gate.Observe("B",500)&&!gate.Observe("B",949)&&gate.Observe("B",950),"changed layout must settle");
+        gate.Suspend(1000);
+        check(!gate.Observe("B",1499)&&!gate.Observe("B",1500)&&!gate.Observe("B",1949)&&gate.Observe("B",1950),"actual docking gesture resets stability");
+        check(!gate.Observe(null,2000)&&!gate.Observe("B",2500),"adaptive invalid sample resets gate");
     }
 }

@@ -46,7 +46,7 @@ namespace VKiPT.Utilities
         private const string TemporaryViewTip="Временно изменять видимость и графику без снятия шаблона вида. При отключении временные изменения отменяются. Назначенный шаблон сохраняется.";
         private DateTime taskDate=DateTime.Today;
         private bool showTasks,showVisibility;
-        private bool fullLists;
+        private bool fullLists,hoverMenus;
         private bool advancedMenus;
         private readonly HashSet<string> hiddenButtons;
         private readonly TkApp taskService;
@@ -67,6 +67,7 @@ namespace VKiPT.Utilities
             this.owner=owner; this.taskService=taskService; this.visService=visService; top=atTop??StripLocal.LoadTop(); density=adaptiveCompact?StripDensity.Minimal:StripLocal.LoadDensity();darkTheme=dark;
             this.showTasks=showTasks;this.showVisibility=showVisibility;
             fullLists=StripLocal.Read("command-strip-list.txt")!="compact";
+            hoverMenus=StripLocal.LoadHoverMenus();
             hiddenButtons=StripLocal.LoadHiddenButtons();
             if (dark)
             {
@@ -138,13 +139,15 @@ namespace VKiPT.Utilities
             visibilityActions=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(5,0,0,0)};
             root.Children.Add(visibilityGrid);
 
-            flyoutBody=new Border {Background=PopupSurface,BorderBrush=BorderBrushSoft,BorderThickness=new Thickness(1),CornerRadius=StripFluentStyle.FlyoutRadius,Padding=new Thickness(12),MaxHeight=900,MinWidth=290,MaxWidth=1600,SnapsToDevicePixels=true,UseLayoutRounding=true};
-            // WPF's normal transparent popup; animate only opacity, never geometry.
-            bool transparent=!adaptiveCopy&&!recoveryWindow&&!SystemParameters.HighContrast;
+            // The popup is a separate WPF surface; transparent corners reveal
+            // the drawing underneath instead of exposing an opaque black HWND.
+            // High contrast uses a square opaque surface, no layered animation.
+            bool transparent=!SystemParameters.HighContrast;
+            flyoutBody=new Border {Background=PopupSurface,BorderBrush=BorderBrushSoft,BorderThickness=new Thickness(1),CornerRadius=transparent?StripFluentStyle.FlyoutRadius:new CornerRadius(0),Padding=new Thickness(12),MaxHeight=900,MinWidth=290,MaxWidth=1600,SnapsToDevicePixels=true,UseLayoutRounding=true};
             flyout=new Popup {AllowsTransparency=transparent,StaysOpen=true,Child=flyoutBody,Placement=PlacementMode.Top,PopupAnimation=PopupAnimation.None};
             openTimer=new DispatcherTimer(DispatcherPriority.Input){Interval=TimeSpan.FromMilliseconds(90)};
             closeTimer=new DispatcherTimer(DispatcherPriority.Input){Interval=TimeSpan.FromMilliseconds(350)};
-            openTimer.Tick+=(s,e)=>{openTimer.Stop();if(pending!=null&&pending.IsMouseOver)CrashLog.Safe(()=>OpenMenu(pending,pendingBuild,false),"командная строка: наведение");};
+            openTimer.Tick+=(s,e)=>{openTimer.Stop();if(hoverMenus&&!pinned&&pending!=null&&pending.IsMouseOver)CrashLog.Safe(()=>OpenMenu(pending,pendingBuild,false),"командная строка: наведение");};
             closeTimer.Tick+=(s,e)=>{closeTimer.Stop();if(!pinned && !(active?.IsMouseOver??false) && !flyoutBody.IsMouseOver)CloseMenu();};
             flyoutBody.MouseEnter+=(s,e)=>closeTimer.Stop();
             flyoutBody.MouseLeave+=(s,e)=>ScheduleClose();
@@ -234,6 +237,7 @@ namespace VKiPT.Utilities
         {
             CloseMenu();top=StripLocal.LoadTop();density=adaptiveCompact?StripDensity.Minimal:StripLocal.LoadDensity();
             fullLists=StripLocal.Read("command-strip-list.txt")!="compact";
+            hoverMenus=StripLocal.LoadHoverMenus();
             hiddenButtons.Clear();
             hiddenButtons.UnionWith(StripLocal.LoadHiddenButtons());
             ApplyDensity();
@@ -287,10 +291,10 @@ namespace VKiPT.Utilities
             if(adaptiveCompact)button.ToolTip=title;
             SizeStripButton(button);
             menus[button]=build;
-            if(hover&&!adaptiveCopy&&!recoveryWindow)
+            if(hover)
             {
-                button.MouseEnter+=(s,e)=>{if(pinned)return;closeTimer.Stop();pending=button;pendingBuild=build;openTimer.Stop();openTimer.Start();};
-                button.MouseLeave+=(s,e)=>{if(ReferenceEquals(pending,button))openTimer.Stop();ScheduleClose();};
+                button.MouseEnter+=(s,e)=>{if(!hoverMenus||pinned||closed||!IsEnabled)return;closeTimer.Stop();pending=button;pendingBuild=build;openTimer.Stop();openTimer.Start();};
+                button.MouseLeave+=(s,e)=>{if(!hoverMenus)return;if(ReferenceEquals(pending,button))openTimer.Stop();ScheduleClose();};
             }
             button.Click+=(s,e)=>{openTimer.Stop();if(ReferenceEquals(active,button)&&pinned)CloseMenu();else CrashLog.Safe(()=>OpenMenu(button,build,true),"командная строка: открытие");};
             row.Children.Add(button);
@@ -378,7 +382,7 @@ namespace VKiPT.Utilities
             {
                 if(!hiddenButtons.Contains("quick-systems"))AddMenu(row,"Системы ▾",Accent,Surface,()=>QuickVisibilityMenu(true));
                 if(new[]{"quick-favorites","quick-views","quick-context"}.Any(x=>!hiddenButtons.Contains(x)))
-                    AddMenu(row,"Инструменты ▾",Accent,Surface,QuickToolsMenu,false);
+                    AddMenu(row,"Инструменты ▾",Accent,Surface,QuickToolsMenu);
             }
             if(!hiddenButtons.Contains("temporary-view"))
             {
@@ -471,6 +475,9 @@ namespace VKiPT.Utilities
                 mode.Content=fullLists?"Список: полный":"Список: компактный";
             };
             if(showVisibility)stack.Children.Add(mode);
+            var hoverChoice=new CheckBox{Content="Открывать меню при наведении",Foreground=Ink,
+                IsChecked=StripLocal.LoadHoverMenus(),Margin=new Thickness(5,3,5,3)};
+            stack.Children.Add(hoverChoice);
             stack.Children.Add(Label("Показывать на ленте",Ink,true));
             var choices=new Dictionary<string,string>();
             if(showTasks)
@@ -499,6 +506,7 @@ namespace VKiPT.Utilities
                 var saved=StripLocal.LoadHiddenButtons();
                 foreach(var key in choices.Keys){if(draft.Contains(key))saved.Add(key);else saved.Remove(key);}
                 StripLocal.SaveHiddenButtons(saved,choices.ContainsKey("quick-favorites"));
+                StripLocal.SaveHoverMenus(hoverChoice.IsChecked==true);
                 CloseMenu();CommandStripSession.ReloadSettings();
             };
             stack.Children.Add(apply);
@@ -1062,7 +1070,7 @@ namespace VKiPT.Utilities
                 active=b;
                 flyout.IsOpen=true;
                 flyoutBody.BeginAnimation(UIElement.OpacityProperty,null);
-                if(flyout.AllowsTransparency&&SystemParameters.ClientAreaAnimation&&SystemParameters.MenuAnimation)
+                if(!adaptiveCopy&&!recoveryWindow&&flyout.AllowsTransparency&&SystemParameters.ClientAreaAnimation&&SystemParameters.MenuAnimation)
                     flyoutBody.BeginAnimation(UIElement.OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(0.0,1.0,TimeSpan.FromMilliseconds(100)){FillBehavior=System.Windows.Media.Animation.FillBehavior.Stop});
                 StripLocal.Log("Flyout opened");
             }

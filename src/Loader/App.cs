@@ -327,6 +327,7 @@ namespace VKiPT.Utilities.Loader
             {
                 AppDomain.CurrentDomain.SetData("VKiPT.CommandStrip.Session",null);
                 AppDomain.CurrentDomain.SetData("VKiPT.CommandStrip.Enabled",null);
+                AppDomain.CurrentDomain.SetData(CommandStripIdlePolicy.Key,null);
             }
             app.Idling -= StopExperimentalOnIdle;
             AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.Refresh", null);
@@ -461,8 +462,20 @@ namespace VKiPT.Utilities.Loader
                 var core = CoreLoader.Get();
                 var t = core.GetType("VKiPT.Utilities.TasksHost", false);
                 t?.GetMethod("RestoreCommandStrip")?.Invoke(null, new object[] { uiapp });
+#if REVIT2024
+                // Revit normally emits only one Idling per idle session. Request
+                // prompt repeats solely for a short opening/validation deadline.
+                // Core throttles work, and expiration or validation stops this.
+                long now=System.Diagnostics.Stopwatch.GetTimestamp();
+                if(AppDomain.CurrentDomain.GetData(CommandStripIdlePolicy.Key) is long due&&
+                    CommandStripIdlePolicy.NeedsIdle(now,due,System.Diagnostics.Stopwatch.Frequency))
+                    e.SetRaiseWithoutDelay();
+#endif
             }
-            catch (Exception ex) { System.Diagnostics.Trace.WriteLine("WFAS command strip restore: " + ex); }
+            catch (Exception ex) {
+                AppDomain.CurrentDomain.SetData(CommandStripIdlePolicy.Key,null);
+                System.Diagnostics.Trace.WriteLine("WFAS command strip restore: " + ex);
+            }
         }
 
 #if !REVIT2024

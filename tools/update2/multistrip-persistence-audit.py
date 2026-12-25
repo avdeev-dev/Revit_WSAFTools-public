@@ -206,7 +206,7 @@ assert 'SetParent(' not in pane and 'EnableWindow(' not in pane and 'UpdateLayou
 assert 'Grid.SetRow(document' in pane and 'grid.RowDefinitions.Remove(topRow)' in pane
 assert 'bool enabled=adaptiveActive&&' in strip and '!IsEnabled||!IsVisible' in strip
 assert 'AdaptiveLayoutPolicyTests.Run(Check);' in program and 'AdaptiveLayoutPolicy.cs' in read("tools/network-tests/NetworkTests.csproj")
-assert 'now-since>=1000' in policy and 'notBefore=now+1000' in policy
+assert 'now-since>=450' in policy and 'notBefore=now+500' in policy
 print("PASS: active adaptive implementation and pure policy tests")
 
 # 4.8.23: suspend before native activation and dialog, no simultaneously live owned HWNDs.
@@ -243,7 +243,7 @@ assert "candidates.All(h=>h.CanAttach(owner))" in adaptive and "HasOriginalNativ
 assert "ui.Application.DocumentClosing+=OnDocumentClosing;" in adaptive and "ui.Application.DocumentClosing-=OnDocumentClosing)" in adaptive
 assert "ui.Application.DocumentOpening+=OnDocumentOpening;" in adaptive and "ui.Application.DocumentOpening-=OnDocumentOpening)" in adaptive
 assert "GetGUIThreadInfo(" in native and "GetCapture()" in native and "IsWindowEnabled(owner)" in native
-assert "TryCursor(out int cursorX" in adaptive and "OwnsPointer(cursorX,cursorY)" in adaptive
+assert "CanInspectAttached(owner" in adaptive and "if(attached.Count==0)" in adaptive
 assert "detachForDialog&&adaptiveCopy&&!CommandStripSession.SuspendAdaptiveForNativeOperation()" in strip
 assert "if (ours && !structural) e.Handled = true;" in crash and "IsStructuralWpfFault(txt)" in crash
 assert "if(!AdaptiveAllowed)" in session and "restoreAttempted=true;" in session
@@ -270,7 +270,7 @@ assert 'Remove(UnhookInput);' in adaptive and 'try{UnhookInput();}' in adaptive
 assert 'attached.Count==0' in adaptive and 'out string guardReason' in adaptive
 assert 'BlockSecondary(cloaked,noActivate' in native and 'DwmGetWindowAttribute(' in native
 assert 'taskPosition=Choice' in settings and 'visPosition=Choice' in settings
-assert 'bool transparent=!adaptiveCopy&&!recoveryWindow' in strip
+assert 'bool transparent=!SystemParameters.HighContrast;' in strip
 assert '#if !REVIT2024\n            try { if (Permissions.Allowed("VisPane")) VisApp.Ensure(app);' in host
 print("PASS: active main-only Revit 2024 attachment, explicit first launch, crash recovery, exact native layout guard and input hook lifecycle")
 
@@ -281,6 +281,23 @@ assert 'childThread!=thread||childPid!=pid' in native and 'AdaptiveLayoutPolicy.
 assert 'RootedIn(gui.Active,hwnd)' in native and 'RootedIn(gui.Focus,hwnd)' in native and 'RootedIn(gui.Capture,hwnd)' in native
 assert 'AdaptiveLayoutPolicy.IgnoreInactiveWinForms(name,sameThread,interacting,ordinary)' in native
 assert 'validated inactive WinForms auxiliary windows=' in native
-assert 'PendingBlockReason' in adaptive and 'adaptive?.PendingBlockReason' in session
+assert 'PendingBlockReason' in adaptive and 'adaptive.PendingBlockReason' in session
 assert 'TaskDialogResult.CommandLink2' in session and 'statusSince>=1500' in adaptive
 print("PASS: verified-class inactive WinForms exception, bounded child tree, active input rejection and explicit pending feedback")
+
+# 4.8.28: safety targets structural changes, not routine input or hover.
+assert 'PostableCommand.TileViews' in adaptive and 'PostableCommand.TabViews' in adaptive
+assert 'binding.BeforeExecuted+=OnBeforeLayoutCommand' in adaptive and 'RemoveAddInCommandBinding(binding.RevitCommandId)' in adaptive
+assert 'binding.Executed+=' not in adaptive and 'binding.CanExecute+=' not in adaptive
+assert 'AdaptiveLayoutPolicy.IsDockingControl(node.GetType().FullName)' in adaptive and 'if(!docking)return;' in adaptive
+assert 'Suspend("outside input")' not in adaptive and 'KeyEventArgs key' not in adaptive
+assert 'else if(!AdaptiveNativeGuard.CanInspectAttached' in adaptive and 'if(otherForeground)foreach(var h in attached)h.CloseMenus();' in adaptive
+assert 'waiting for resized layout' in adaptive and 'Suspend("suspended: outer pane resized' not in adaptive
+assert 'PendingFirstPresentation' in adaptive and 'ADAPTIVE open request still pending' in session
+assert 'e.SetRaiseWithoutDelay();' in loader and 'CommandStripIdlePolicy.NeedsIdle(now,due,System.Diagnostics.Stopwatch.Frequency)' in loader
+assert 'StopAdaptiveIdle();' in adaptive and 'CommandStripIdlePolicy.Deadline(Stopwatch.GetTimestamp(),Stopwatch.Frequency)' in session and 'deadline-now<=frequency*4' in state
+assert 'LoadHoverMenus()=>AdaptiveLayoutPolicy.HoverEnabled' in session and 'SaveHoverMenus(hover.IsChecked==true)' in settings
+assert 'SaveHoverMenus(hoverChoice.IsChecked==true)' in strip and 'if(!hoverMenus||pinned||closed||!IsEnabled)return;' in strip
+assert 'CornerRadius=transparent?StripFluentStyle.FlyoutRadius:new CornerRadius(0)' in strip
+assert 'if(!adaptiveCopy&&!recoveryWindow&&flyout.AllowsTransparency' in strip
+print("PASS: targeted docking protection, bounded idle, idempotent pending opening, configurable hover and transparent rounded popups")

@@ -59,7 +59,7 @@ print("PASS: link type, explicit workset settings, pending guard, wrapped names;
 # Multi-ribbon 2.0: experiment-only, click-to-load, transaction/API guards.
 assert 'advancedMenus=CommandStripSession.Enabled;' in strip
 assert 'if(advancedMenus)' in strip and 'QuickVisibilityMenu(true)' in strip
-assert 'AddMenu(row,"Группы связей ▾"' not in strip and 'if(hover&&!adaptiveCopy&&!recoveryWindow)' in strip
+assert 'AddMenu(row,"Группы связей ▾"' not in strip and 'if(!hoverMenus||pinned||closed||!IsEnabled)return;' in strip
 assert 'if(advancedMenus!=CommandStripSession.Enabled)' in strip
 assert 'RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM' in app and 'InsulationLiningBase' in app
 assert 'RequireQuickVisibility();' in app and 'Bridge.TryRun(app=>' in app
@@ -72,7 +72,7 @@ print("PASS: experimental quick system and link visibility source guards")
 
 # Multi-ribbon command palette: only current mode and exact native dispatch.
 assert '()=>QuickCommandsMenu(false)' not in strip and '()=>QuickCommandsMenu(true)' in strip
-assert 'QuickToolsMenu,false' in strip
+assert 'QuickToolsMenu);' in strip
 assert 'if (!panel.Visible) continue;' in app
 assert 'QuickCommandAllowed(child)' in app and 'VKiPT.ButtonAllowed' in app
 assert 'RevitCommandId.LookupCommandId(candidate)' in app and 'found.Count==1' in app
@@ -102,7 +102,7 @@ assert 'UniqueId= x.UniqueId'.replace('= ', '=') in app
 assert 'LinkVisibilityPresetsTests.Run(Check);' in read("tools/network-tests/Program.cs")
 print("PASS: preserved command search preferences (search hidden), project-scoped groups and temporary link profiles")
 
-assert 'QuickToolsMenu,false' in strip and 'Add("quick-views","Виды",QuickViewsMenu)' in strip
+assert 'QuickToolsMenu);' in strip and 'Add("quick-views","Виды",QuickViewsMenu)' in strip
 assert 'AddMenu(row,"Команды ▾"' not in strip
 assert 'Add("quick-context","Контекст",QuickSelectionMenu)' in strip and 'Add("quick-favorites","★ Избранное"' in strip
 assert 'ui.RequestViewChange(target)' in app and 'doc.GetElement(row.UniqueId) as View' in app
