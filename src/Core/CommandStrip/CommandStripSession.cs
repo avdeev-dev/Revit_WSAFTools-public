@@ -289,6 +289,21 @@ namespace VKiPT.Utilities
         }
         private void ToggleSection(bool tasksSection,UIApplication app)
         {
+#if REVIT2024
+            string block=adaptive?.PendingBlockReason;
+            if((tasksSection?showTasks:showVisibility)&&!string.IsNullOrEmpty(block))
+            {
+                var dialog=new TaskDialog("ВКиПТ — мультилента")
+                {
+                    MainInstruction="Мультилента пока не может закрепиться.",
+                    MainContent="Защита компоновки Revit оставила ленту скрытой. Можно оставить запрос на открытие или закрыть эту ленту.\n\nДиагностика: "+block,
+                    CommonButtons=TaskDialogCommonButtons.Cancel
+                };
+                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,"Продолжить ожидание закрепления");
+                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2,"Отменить открытие этой ленты");
+                if(dialog.Show()!=TaskDialogResult.CommandLink2)return;
+            }
+#endif
             if(tasksSection&&tasks!=null)showTasks=!showTasks;
             if(!tasksSection&&visibility!=null)showVisibility=!showVisibility;
             dirty=true;

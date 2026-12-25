@@ -273,3 +273,14 @@ assert 'taskPosition=Choice' in settings and 'visPosition=Choice' in settings
 assert 'bool transparent=!adaptiveCopy&&!recoveryWindow' in strip
 assert '#if !REVIT2024\n            try { if (Permissions.Allowed("VisPane")) VisApp.Ensure(app);' in host
 print("PASS: active main-only Revit 2024 attachment, explicit first launch, crash recovery, exact native layout guard and input hook lifecycle")
+
+# 4.8.27: reported false blocker is an inactive WinForms auxiliary window,
+# never bypass foreground, GUI thread, or document/native-child safety checks.
+assert 'EnumChildWindows(' in native and 'OrdinaryChildTree(hwnd,thread,pid,out detail)' in native
+assert 'childThread!=thread||childPid!=pid' in native and 'AdaptiveLayoutPolicy.OrdinaryAuxiliaryChild(name)' in native
+assert 'RootedIn(gui.Active,hwnd)' in native and 'RootedIn(gui.Focus,hwnd)' in native and 'RootedIn(gui.Capture,hwnd)' in native
+assert 'AdaptiveLayoutPolicy.IgnoreInactiveWinForms(name,sameThread,interacting,ordinary)' in native
+assert 'validated inactive WinForms auxiliary windows=' in native
+assert 'PendingBlockReason' in adaptive and 'adaptive?.PendingBlockReason' in session
+assert 'TaskDialogResult.CommandLink2' in session and 'statusSince>=1500' in adaptive
+print("PASS: verified-class inactive WinForms exception, bounded child tree, active input rejection and explicit pending feedback")

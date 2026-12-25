@@ -26,6 +26,40 @@ namespace VKiPT.Utilities
         internal static bool BlockSecondary(bool cloaked,bool noActivate,long width,long height) =>
             !cloaked&&!noActivate&&width>=64&&height>=64;
 
+        // A generic WinForms top-level HWND is not enough on its own. Only an
+        // inactive same-thread auxiliary whose entire native child tree consists
+        // of ordinary controls is allowed. Other window families remain blocked.
+        internal static bool WinFormsAuxiliaryClass(string name) =>
+            !string.IsNullOrEmpty(name)&&name.StartsWith("WindowsForms10.Window.8.app.",StringComparison.OrdinalIgnoreCase);
+        internal static bool OrdinaryAuxiliaryChild(string name)
+        {
+            if(string.IsNullOrEmpty(name))return false;
+            const string prefix="WindowsForms10.";
+            if(name.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))
+            {
+                name=name.Substring(prefix.Length);
+                int suffix=name.IndexOf(".app.",StringComparison.OrdinalIgnoreCase);
+                if(suffix>=0)name=name.Substring(0,suffix);
+                if(name.StartsWith("Window.",StringComparison.OrdinalIgnoreCase))
+                    return uint.TryParse(name.Substring("Window.".Length),System.Globalization.NumberStyles.AllowHexSpecifier,
+                        System.Globalization.CultureInfo.InvariantCulture,out _);
+            }
+            switch(name.ToUpperInvariant())
+            {
+                case "BUTTON":case "EDIT":case "STATIC":case "COMBOBOX":case "COMBOLBOX":
+                case "LISTBOX":case "SCROLLBAR":case "SYSLISTVIEW32":case "SYSTREEVIEW32":
+                case "SYSTABCONTROL32":case "SYSHEADER32":case "SYSDATETIMEPICK32":
+                case "SYSMONTHCAL32":case "SYSLINK":case "COMBOBOXEX32":
+                case "TOOLBARWINDOW32":case "REBARWINDOW32":case "TOOLTIPS_CLASS32":
+                case "RICHEDIT":case "RICHEDIT20A":case "RICHEDIT20W":case "RICHEDIT50W":
+                case "MSCTLS_PROGRESS32":case "MSCTLS_TRACKBAR32":case "MSCTLS_UPDOWN32":
+                case "MSCTLS_STATUSBAR32":case "MSCTLS_HOTKEY32":return true;
+                default:return false;
+            }
+        }
+        internal static bool IgnoreInactiveWinForms(string name,bool sameUiThread,bool hasGuiInteraction,bool ordinaryChildTree) =>
+            WinFormsAuxiliaryClass(name)&&sameUiThread&&!hasGuiInteraction&&ordinaryChildTree;
+
         internal static bool ValidLayout(IReadOnlyList<StripScreenRect> panes)
         {
             if(panes==null||panes.Count<1||panes.Count>6)return false;

@@ -22,7 +22,8 @@ namespace VKiPT.Utilities
         private readonly List<AdaptivePaneHost> attached=new List<AdaptivePaneHost>();
         private long attachedAt;
         private bool failed,disposed,changing,rollbackFailed,attachmentMarked,interrupted,inputHooked;
-        private string status="",attachedLayout="";
+        private string status="",attachedLayout="",nativeNotice="";
+        private long statusSince;
         private int activeIndex=-1;
 
         internal AdaptiveStripSession(UIApplication app,Func<bool,StripView[]> factory)
@@ -49,8 +50,14 @@ namespace VKiPT.Utilities
         private void Report(string message)
         {
             if(status==message)return;
-            status=message;StripLocal.Log("ADAPTIVE "+message);
+            status=message;statusSince=clock.ElapsedMilliseconds;StripLocal.Log("ADAPTIVE "+message);
         }
+
+        // A second click on an invisible, blocked section should explain the
+        // blockage instead of silently turning off a request the user cannot see.
+        internal string PendingBlockReason => !disposed&&!failed&&activeIndex<0&&
+            status.StartsWith("suspended:",StringComparison.Ordinal)&&clock.ElapsedMilliseconds-statusSince>=1500
+            ?status.Substring("suspended:".Length).Trim():null;
 
         private void BeforeInput(object sender,PreProcessInputEventArgs e)
         {
@@ -142,7 +149,12 @@ namespace VKiPT.Utilities
             {
                 var owner=app.MainWindowHandle;
                 if(!AdaptiveNativeGuard.Safe(owner,h=>attached.Any(p=>p.OwnsPopup(h)),out string guardReason))
-                {Suspend();Report("suspended: "+guardReason);return false;}
+                {Suspend();nativeNotice="";Report("suspended: "+guardReason);return false;}
+                if(nativeNotice!=guardReason)
+                {
+                    nativeNotice=guardReason;
+                    if(!string.IsNullOrEmpty(nativeNotice))StripLocal.Log("ADAPTIVE native guard: "+nativeNotice);
+                }
                 if(BusyInput()&&(!AdaptiveNativeGuard.TryCursor(out int cursorX,out int cursorY)||
                     !attached.Any(h=>h.OwnsPointer(cursorX,cursorY))))
                 {Suspend();Report("suspended: pointer gesture");return false;}
@@ -181,7 +193,8 @@ namespace VKiPT.Utilities
                     Report("attached and validated: "+attached.Count+" pane(s)");
                     return true;
                 }
-                if(BusyInput()||panes.Length<1||panes.Length>6){gate.Suspend(clock.ElapsedMilliseconds);return false;}
+                if(BusyInput()){gate.Suspend(clock.ElapsedMilliseconds);Report("suspended: pointer gesture");return false;}
+                if(panes.Length<1||panes.Length>6){gate.Suspend(clock.ElapsedMilliseconds);Report("suspended: visible document pane count="+panes.Length);return false;}
                 var candidates=panes.Select(AdaptivePaneHost.Inspect).ToArray();
                 if(candidates.Any(h=>h==null)||!TryMap(app,candidates,out _,out string sample))
                 {gate.Suspend(clock.ElapsedMilliseconds);Report("unrecognized or narrow layout; suspended");return false;}

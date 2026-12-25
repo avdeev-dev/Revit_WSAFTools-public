@@ -10,6 +10,8 @@ namespace VKiPT.Utilities
         [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)]
         private static extern bool EnumWindows(EnumProc callback, IntPtr state);
         [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)]
+        private static extern bool EnumChildWindows(IntPtr parent,EnumProc callback,IntPtr state);
+        [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)]
         private static extern bool IsWindowVisible(IntPtr hwnd);
         [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
         [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)]
@@ -41,6 +43,37 @@ namespace VKiPT.Utilities
             GetCapture()!=IntPtr.Zero||(GetAsyncKeyState(1)&0x8000)!=0||(GetAsyncKeyState(2)&0x8000)!=0||
             (GetAsyncKeyState(4)&0x8000)!=0||(GetAsyncKeyState(5)&0x8000)!=0||(GetAsyncKeyState(6)&0x8000)!=0;
 
+        private static string WindowClass(IntPtr hwnd)
+        {
+            var name=new System.Text.StringBuilder(256);
+            int length=GetClassName(hwnd,name,name.Capacity);
+            return length>0&&length<name.Capacity-1?name.ToString():null;
+        }
+
+        // No app-specific process names, window titles, managed reflection, or
+        // UI mutations. Revit's floating AvalonDock/HwndHost windows and unknown
+        // native content must never pass the auxiliary-window exception.
+        private static bool OrdinaryChildTree(IntPtr root,uint thread,uint pid,out string diagnostic)
+        {
+            bool ordinary=true;
+            int visited=0;
+            string detail="";
+            EnumChildWindows(root,(child,_)=>{
+                try
+                {
+                    if(++visited>512){ordinary=false;detail="child tree limit";return false;}
+                    uint childThread=StripNative.GetWindowThreadProcessId(child,out uint childPid);
+                    var name=WindowClass(child);
+                    if(childThread!=thread||childPid!=pid||!AdaptiveLayoutPolicy.OrdinaryAuxiliaryChild(name))
+                    {ordinary=false;detail="non-ordinary child class="+(name??"unavailable");return false;}
+                    return true;
+                }
+                catch{ordinary=false;detail="child inspection failed";return false;}
+            },IntPtr.Zero);
+            diagnostic=detail;
+            return ordinary&&StripNative.IsWindow(root);
+        }
+
         internal static bool Safe(IntPtr owner,Func<IntPtr,bool> isOwnPopup) => Safe(owner,isOwnPopup,out _);
         internal static bool Safe(IntPtr owner,Func<IntPtr,bool> isOwnPopup,out string reason)
         {
@@ -57,7 +90,7 @@ namespace VKiPT.Utilities
             if(!GetGUIThreadInfo(thread,ref gui)||(gui.Flags&0x1e)!=0||gui.MoveSize!=IntPtr.Zero)return false;
             string blocked="secondary window enumeration failed";
             bool safe=true;
-            int visited=0;
+            int visited=0,ignoredHelpers=0;
             bool completed=EnumWindows((hwnd,_)=>{
                 try
                 {
@@ -75,16 +108,29 @@ namespace VKiPT.Utilities
                     if(AdaptiveLayoutPolicy.BlockSecondary(cloaked,noActivate,
                         (long)r.Right-r.Left,(long)r.Bottom-r.Top))
                     {
-                        var name=new System.Text.StringBuilder(128);
-                        GetClassName(hwnd,name,name.Capacity);
-                        safe=false;blocked="secondary activatable window class="+name+"; same UI thread="+(otherThread==thread);
+                        string name=WindowClass(hwnd);
+                        bool sameThread=otherThread==thread;
+                        // The main Revit owner is already proved foreground/enabled
+                        // and the GUI thread is not in a menu or move/size operation.
+                        // A helper with focus, capture or active input is still unsafe.
+                        bool interacting=RootedIn(foreground,hwnd)||RootedIn(gui.Active,hwnd)||
+                            RootedIn(gui.Focus,hwnd)||RootedIn(gui.Capture,hwnd)||
+                            RootedIn(gui.MenuOwner,hwnd)||RootedIn(gui.MoveSize,hwnd);
+                        string detail="";
+                        bool ordinary=AdaptiveLayoutPolicy.WinFormsAuxiliaryClass(name)&&sameThread&&!interacting&&
+                            OrdinaryChildTree(hwnd,thread,pid,out detail);
+                        if(AdaptiveLayoutPolicy.IgnoreInactiveWinForms(name,sameThread,interacting,ordinary))
+                        {ignoredHelpers++;return true;}
+                        safe=false;blocked="secondary activatable window class="+(name??"unavailable")+
+                            "; same UI thread="+sameThread+"; active input="+interacting+
+                            (string.IsNullOrEmpty(detail)?"":"; "+detail);
                         return false;
                     }
                     return true;
                 }
                 catch{safe=false;blocked="secondary window inspection failed";return false;}
             },IntPtr.Zero);
-            reason=completed&&safe?"":blocked;
+            reason=completed&&safe?(ignoredHelpers>0?"validated inactive WinForms auxiliary windows="+ignoredHelpers:""):blocked;
             return completed&&safe;
         }
     }

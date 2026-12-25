@@ -21,6 +21,26 @@ internal static class AdaptiveLayoutPolicyTests
             !AdaptiveLayoutPolicy.BlockSecondary(false,true,1000,1000)&&
             !AdaptiveLayoutPolicy.BlockSecondary(false,false,63,1000),
             "adaptive secondary windows: only significant activatable visible surfaces block");
+        const string helper="WindowsForms10.Window.8.app.0.11a364a_r211_ad1";
+        check(AdaptiveLayoutPolicy.IgnoreInactiveWinForms(helper,true,false,true),"confirmed inactive ordinary WinForms helper does not block");
+        check(!AdaptiveLayoutPolicy.IgnoreInactiveWinForms(helper,false,false,true)&&
+            !AdaptiveLayoutPolicy.IgnoreInactiveWinForms(helper,true,true,true)&&
+            !AdaptiveLayoutPolicy.IgnoreInactiveWinForms(helper,true,false,false),"auxiliary cross-thread, active input and unknown child tree remain blocked");
+        check(!AdaptiveLayoutPolicy.IgnoreInactiveWinForms("HwndWrapper[Revit.exe]",true,false,true)&&
+            !AdaptiveLayoutPolicy.IgnoreInactiveWinForms("Afx:00000000",true,false,true)&&
+            !AdaptiveLayoutPolicy.IgnoreInactiveWinForms("#32770",true,false,true)&&
+            !AdaptiveLayoutPolicy.IgnoreInactiveWinForms(null,true,false,true),"floating WPF, native, modal and unreadable classes remain blocked");
+        check(AdaptiveLayoutPolicy.OrdinaryAuxiliaryChild("WindowsForms10.EDIT.app.0.123")&&
+            AdaptiveLayoutPolicy.OrdinaryAuxiliaryChild("WindowsForms10.Window.8.app.0.123")&&
+            AdaptiveLayoutPolicy.OrdinaryAuxiliaryChild("SysListView32")&&
+            AdaptiveLayoutPolicy.OrdinaryAuxiliaryChild("ComboBox"),"ordinary auxiliary child class recognition");
+        check(!AdaptiveLayoutPolicy.OrdinaryAuxiliaryChild("MDIClient")&&
+            !AdaptiveLayoutPolicy.OrdinaryAuxiliaryChild("WindowsForms10.MDICLIENT.app.0.123")&&
+            !AdaptiveLayoutPolicy.OrdinaryAuxiliaryChild("HwndWrapper[Revit.exe]")&&
+            !AdaptiveLayoutPolicy.OrdinaryAuxiliaryChild("Afx:00000000")&&
+            !AdaptiveLayoutPolicy.OrdinaryAuxiliaryChild("UnknownCustomCanvas")&&
+            !AdaptiveLayoutPolicy.OrdinaryAuxiliaryChild("WindowsForms10.Window.CustomCanvas.app.0.123")&&
+            !AdaptiveLayoutPolicy.OrdinaryAuxiliaryChild(null),"native document hosts, unknown and unreadable descendants excluded");
         var left=new StripScreenRect(-1200,100,-600,900);
         var right=new StripScreenRect(-600,100,0,900);
         var bottom=new StripScreenRect(0,500,600,900);
