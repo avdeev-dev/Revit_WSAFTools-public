@@ -26,16 +26,81 @@ namespace VKiPT.Utilities
         }
         internal static string Read(string name){try{return File.ReadAllText(Path.Combine(Folder,name)).Trim();}catch{return "";}}
         internal static void Save(string name,string value){try{Directory.CreateDirectory(Folder);File.WriteAllText(Path.Combine(Folder,name),value);}catch(Exception ex){Log("Settings: "+ex.GetType().Name);}}
+        // A per-process marker survives a crash while Revit's internal grid is modified.
+        // Another concurrently running Revit instance must never have its marker deleted.
+        private static string CurrentAttachmentMarker
+        {
+            get
+            {
+                using(var process=Process.GetCurrentProcess())
+                    return Path.Combine(Folder,"command-strip-attached-"+process.Id+"-"+process.StartTime.ToUniversalTime().Ticks+".guard");
+            }
+        }
+        internal static bool RecoverInterruptedAttachment()
+        {
+            bool interrupted=false;
+            try
+            {
+                if(!Directory.Exists(Folder))return false;
+                foreach(var path in Directory.EnumerateFiles(Folder,"command-strip-attached-*.guard"))
+                {
+                    if(string.Equals(path,CurrentAttachmentMarker,StringComparison.OrdinalIgnoreCase))continue;
+                    if(!AdaptiveLayoutPolicy.TryParseAttachmentMarker(Path.GetFileName(path),out int pid,out long ticks))continue;
+                    bool alive;
+                    try{using(var process=Process.GetProcessById(pid))alive=!process.HasExited&&process.StartTime.ToUniversalTime().Ticks==ticks;}
+                    catch(ArgumentException){alive=false;}
+                    catch{continue;} // Unverifiable process: leave its marker alone.
+                    if(alive)continue;
+                    interrupted=true;
+                    Log("ADAPTIVE previous process ended with an outstanding attachment; attachment disabled until explicitly enabled");
+                    // Persist the safe preference before removing recovery evidence.
+                    File.WriteAllText(Path.Combine(Folder,"command-strip-attached.txt"),"0");
+                    File.Delete(path);
+                }
+            }
+            catch(Exception ex){Log("ADAPTIVE recovery check failed: "+ex.GetType().Name);return true;}
+            return interrupted;
+        }
+        internal static bool BeginAttachment()
+        {
+            try
+            {
+                Directory.CreateDirectory(Folder);
+                using(var marker=new FileStream(CurrentAttachmentMarker,FileMode.CreateNew,FileAccess.Write,FileShare.Read))
+                {
+                    marker.WriteByte(1);
+                    marker.Flush(true);
+                }
+                return true;
+            }
+            catch(Exception ex){Log("ADAPTIVE cannot create recovery marker: "+ex.GetType().Name);return false;}
+        }
+        internal static bool EndAttachment()
+        {
+            try{File.Delete(CurrentAttachmentMarker);return true;}
+            catch(Exception ex){Log("ADAPTIVE cannot clear recovery marker: "+ex.GetType().Name);return false;}
+        }
+        private static bool RecoverAttachedPreference()
+        {
+            if(!RecoverInterruptedAttachment())return AdaptiveLayoutPolicy.DefaultAttached(Read("command-strip-attached.txt"));
+            Save("command-strip-attached.txt","0");
+            return false;
+        }
+        internal static bool InitialAttached=>RecoverAttachedPreference();
         internal static HashSet<string> LoadHiddenButtons()
         {
             var hidden=QuickCommandPreferences.HiddenButtons(Read("command-strip-hidden.txt"),Read("command-strip-search-enabled.txt")=="1");
+            // Do not change the stored preference: search can be restored in a future version.
+            hidden.Add("quick-commands");
             if(Read("command-strip-favorites-enabled.txt")!="1")hidden.Add("quick-favorites");
             hidden.Add("quick-links");return hidden;
         }
-        internal static void SaveHiddenButtons(HashSet<string> hidden,bool searchEdited,bool favoritesEdited=false)
+        internal static void SaveHiddenButtons(HashSet<string> hidden,bool favoritesEdited=false)
         {
-            Save("command-strip-hidden.txt",string.Join("|",hidden.OrderBy(x=>x)));
-            if(searchEdited)Save("command-strip-search-enabled.txt",hidden.Contains("quick-commands")?"0":"1");
+            var stored=new HashSet<string>(hidden,StringComparer.Ordinal);
+            // The disabled search control is not a user setting in this version.
+            if(!Read("command-strip-hidden.txt").Split('|').Contains("quick-commands"))stored.Remove("quick-commands");
+            Save("command-strip-hidden.txt",string.Join("|",stored.OrderBy(x=>x)));
             if(favoritesEdited)Save("command-strip-favorites-enabled.txt",hidden.Contains("quick-favorites")?"0":"1");
         }
         internal static StripDensity LoadDensity()
@@ -60,24 +125,30 @@ namespace VKiPT.Utilities
     internal sealed class CommandStripSession : IDisposable
     {
         internal const string Key="VKiPT.CommandStrip.Session";
-        private static bool restoreAttempted;
-        private static bool adaptiveRequested,adaptiveFaulted;
-        internal static bool AdaptiveAllowed=>!adaptiveFaulted
-            && AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.TestMode") is bool test&&test
-            && AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.ExperimentalReady") is bool ready&&ready;
-        internal static bool AdaptiveRequested=>adaptiveRequested&&AdaptiveAllowed;
+        private static bool restoreAttempted,faultNoted;
+        private const string FaultKey="VKiPT.CommandStrip.Faulted";
+        private static bool? adaptiveRequested;
+        private static bool RequestedPreference
+        {
+            get{if(!adaptiveRequested.HasValue)adaptiveRequested=StripLocal.InitialAttached;return adaptiveRequested.Value;}
+        }
+        internal static bool AdaptiveAllowed=>!(AppDomain.CurrentDomain.GetData(FaultKey) is bool faulted&&faulted);
+        internal static bool AdaptiveRequested=>AdaptiveAllowed&&RequestedPreference;
         internal static void SetAdaptiveRequested(bool value)
         {
-            adaptiveRequested=value&&AdaptiveAllowed;
-            if(!adaptiveRequested)SuspendAdaptiveForNativeOperation();
+            if(!AdaptiveAllowed)return; // A restart is required after a layout/rollback fault.
+            if(!value&&!SuspendAdaptiveForNativeOperation())return;
+            adaptiveRequested=value;
+            StripLocal.Save("command-strip-attached.txt",value?"1":"0");
             ReloadSettings();
         }
-        internal static void MarkAdaptiveFaulted(){adaptiveFaulted=true;adaptiveRequested=false;}
+        // May be called from a dispatcher exception handler: set a flag only, never touch WPF here.
+        internal static void MarkAdaptiveFaulted()=>AppDomain.CurrentDomain.SetData(FaultKey,true);
         internal static bool SuspendAdaptiveForNativeOperation()
         {
-            return !(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession session)||session.adaptive==null||session.adaptive.Suspend();
+            if(!AdaptiveAllowed)return false;
+            return !(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession session)||session.adaptive==null||session.adaptive.Suspend("native command");
         }
-        internal static void StopAdaptive(){SetAdaptiveRequested(false);}
         internal static bool Enabled=>AppDomain.CurrentDomain.GetData("VKiPT.CommandStrip.Enabled") is bool value&&value;
         private readonly UIApplication ui;
         private readonly TkApp tasks;
@@ -102,6 +173,11 @@ namespace VKiPT.Utilities
         internal static void Show(UIApplication app,bool tasksSection)
         {
             if(!Enabled)return;
+            if(!AdaptiveAllowed)
+            {
+                TaskDialog.Show("ВКиПТ","Мультилента остановлена после ошибки компоновки. Перезапустите Revit.");
+                return;
+            }
             if(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession existing&&!existing.disposed)
             {existing.ToggleSection(tasksSection,app);return;}
             if(AppDomain.CurrentDomain.GetData(Key) is IDisposable old)old.Dispose();
@@ -111,7 +187,7 @@ namespace VKiPT.Utilities
         }
         internal static void Restore(UIApplication app)
         {
-            if(!Enabled||app==null||app.ActiveUIDocument==null)return;
+            if(!Enabled||!AdaptiveAllowed||app==null||app.ActiveUIDocument==null)return;
             if(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession existing&&!existing.disposed)return;
             var saved=StripLocal.LoadSections();
             if(!saved.Tasks&&!saved.Visibility)return;
@@ -122,6 +198,19 @@ namespace VKiPT.Utilities
         internal static void OnIdling(UIApplication app)
         {
             if(!Enabled||app==null)return;
+            if(!AdaptiveAllowed)
+            {
+                // In particular, do not reopen after closing or changing documents.
+                if(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession faulted&&!faulted.disposed)faulted.Dispose();
+                if(!faultNoted)
+                {
+                    faultNoted=true;
+                    StripLocal.Save("command-strip-attached.txt","0");
+                    StripLocal.Log("ADAPTIVE quarantined; restart required; attached preference disabled");
+                }
+                restoreAttempted=true;
+                return;
+            }
             if(app.ActiveUIDocument==null)
             {
                 restoreAttempted=false;
@@ -218,7 +307,7 @@ namespace VKiPT.Utilities
         }
         private void Open()
         {
-            StripLocal.Log("START command strip owned-window mode (no Revit visual-tree changes); Revit="+ui.Application.VersionNumber+" "+ui.Application.VersionBuild);
+            StripLocal.Log("START command strip; attached="+AdaptiveRequested+"; Core="+VersionInfo.Version+"; Revit="+ui.Application.VersionNumber+" "+ui.Application.VersionBuild);
             Rebuild(ui);
         }
         private void CloseHosts()
@@ -243,11 +332,12 @@ namespace VKiPT.Utilities
             try
             {
                 CloseHosts();
+                if(!AdaptiveAllowed){Dispose();return;}
                 dark=FluentTheme.RevitDark();
                 if(showTasks)tasks?.RefreshStripTasks();
                 if(showVisibility)visibility?.PrepareStrip(app);
-                // Never keep separate strip HWNDs alive while experimenting with Revit's
-                // document layout. If attachment is temporarily unsafe, show nothing.
+                // Attached mode is the normal mode on the exact supported Revit build.
+                // Never create additional strip HWNDs while the attached mode is unsafe.
                 if(AdaptiveRequested&&AdaptiveLayoutPolicy.Supported(app.Application.VersionNumber,app.Application.VersionBuild))
                 {
                     try{adaptive=new AdaptiveStripSession(app,CreateAdaptiveContents);}
@@ -278,12 +368,11 @@ namespace VKiPT.Utilities
                 if(!showTasks&&!showVisibility){Dispose();return;}
                 if(adaptive!=null&&!AdaptiveRequested)
                 {
-                    adaptiveRequested=false;
                     adaptive.Dispose();adaptive=null;
                     placementGate.Reset();
                     // A fault stays fail-closed for this session; no automatic replacement
                     // WPF windows during the same native layout transition.
-                    if(adaptiveFaulted){Dispose();return;}
+                    if(!AdaptiveAllowed){Dispose();return;}
                     dirty=true;
                 }
                 if(showVisibility)visibility?.PrepareStrip(app);
@@ -301,7 +390,7 @@ namespace VKiPT.Utilities
                 if(windows.Count>0)Place(app);
                 else Dispose();
             }
-            catch(Exception ex){StripLocal.Log("Check failed: "+ex.GetType().Name);CrashLog.Write(ex,"командная строка: проверка");Dispose();}
+            catch(Exception ex){MarkAdaptiveFaulted();StripLocal.Log("Check failed: "+ex.GetType().Name);CrashLog.Write(ex,"командная строка: проверка");Dispose();}
         }
         private void ReportPlacement(string status)
         {
@@ -377,10 +466,17 @@ namespace VKiPT.Utilities
         {
             if(disposed)return;
             disposed=true;
-            CloseHosts();
-            visibility?.InvalidateStrip();
-            if(ReferenceEquals(AppDomain.CurrentDomain.GetData(Key),this))AppDomain.CurrentDomain.SetData(Key,null);
-            StripLocal.Log("STOP");
+            try
+            {
+                CloseHosts();
+                visibility?.InvalidateStrip();
+            }
+            catch(Exception ex){MarkAdaptiveFaulted();CrashLog.Write(ex,"мультилента: завершение сеанса");}
+            finally
+            {
+                if(ReferenceEquals(AppDomain.CurrentDomain.GetData(Key),this))AppDomain.CurrentDomain.SetData(Key,null);
+                StripLocal.Log("STOP");
+            }
         }
     }
 }

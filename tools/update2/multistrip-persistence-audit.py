@@ -179,19 +179,19 @@ assert "String.Equals(previous,sample,StringComparison.Ordinal)" in gate
 assert "StripPlacementGateTests.Run(Check);" in program and "StripPlacementGate.cs" in read("tools/network-tests/NetworkTests.csproj")
 print("PASS: owned-window default, stable layout gate and guarded own HWND")
 
-# 4.8.22: explicitly opted-in, build-locked multi-pane experiment only.
+# 4.8.24: build-locked main multiribbon; no test-mode gate.
 adaptive=read("src/Core/CommandStrip/AdaptiveStripSession.cs")
 pane=read("src/Core/CommandStrip/AdaptivePaneHost.cs")
 policy=read("src/Core/CommandStrip/AdaptiveLayoutPolicy.cs")
 strip=read("src/Core/CommandStrip/StripView.cs")
 settings=read("src/Core/CommandStrip/MultiStripSettingsCommand.cs")
 assert 'if(AdaptiveRequested&&AdaptiveLayoutPolicy.Supported(' in session
-assert 'private static bool adaptiveRequested,adaptiveFaulted;' in session
-assert 'AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.TestMode")' in session
-assert 'CommandStripSession.StopAdaptive();' in host
-assert 'adaptive.IsChecked==true' in settings and 'Возможен сбой Revit' in settings
-assert 'input.PreProcessInput+=BeforeInput;' in adaptive and 'input.PreProcessInput-=BeforeInput;' in adaptive
-assert 'ui.ViewActivated+=OnViewActivated;' in adaptive and 'ui.ViewActivated-=OnViewActivated;' in adaptive
+assert 'private static bool? adaptiveRequested;' in session and 'FaultKey=' in session
+assert 'VKiPT.Ribbon.TestMode' not in session and 'VKiPT.Ribbon.ExperimentalReady' not in session
+assert 'CommandStripSession.StopAdaptive();' not in host
+assert 'adaptive.IsChecked==true' in settings and 'возможен сбой Revit' in settings and 'ТЕСТ — закрепить' not in settings
+assert 'input.PreProcessInput+=BeforeInput;' in adaptive and 'input.PreProcessInput-=BeforeInput)' in adaptive
+assert 'ui.ViewActivated+=OnViewActivated;' in adaptive and 'ui.ViewActivated-=OnViewActivated)' in adaptive
 assert 'Idling+=' not in adaptive and 'Idling +=' not in adaptive
 assert 'if(activeIndex!=active)' in adaptive and 'attached[active].SetActive(true)' in adaptive
 assert 'foreach(var h in attached)h.SetActive(false)' in adaptive and 'MarkAdaptiveFaulted()' in adaptive
@@ -201,19 +201,19 @@ assert 'Grid.SetRow(document' in pane and 'grid.RowDefinitions.Remove(topRow)' i
 assert 'bool enabled=adaptiveActive&&' in strip and '!IsEnabled||!IsVisible' in strip
 assert 'AdaptiveLayoutPolicyTests.Run(Check);' in program and 'AdaptiveLayoutPolicy.cs' in read("tools/network-tests/NetworkTests.csproj")
 assert 'now-since>=1000' in policy and 'notBefore=now+1000' in policy
-print("PASS: adaptive opt-in, session-only fault gate, input/activation cleanup, active-view-only actions, guarded layout and rollback")
+print("PASS: main adaptive mode, session-only fault gate, input/activation cleanup, active-view-only actions, guarded layout and rollback")
 
 # 4.8.23: suspend before native activation and dialog, no simultaneously live owned HWNDs.
 native=read("src/Core/CommandStrip/AdaptiveNativeGuard.cs")
 for event,handler in (("ViewActivating","OnViewActivating"),("ViewActivated","OnViewActivated"),("DialogBoxShowing","OnDialogShowing")):
-    assert f"ui.{event}+={handler};" in adaptive and f"ui.{event}-={handler};" in adaptive
-assert "BeforeNativeChange" in adaptive and "try{Suspend();}" in adaptive
+    assert f"ui.{event}+={handler};" in adaptive and f"ui.{event}-={handler})" in adaptive
+assert "BeforeNativeChange" in adaptive and "try{Suspend(reason);}" in adaptive
 assert "AdaptiveNativeGuard.Safe(owner" in adaptive and "AdaptiveNativeGuard.PointerPressed()" in adaptive
 assert "EnumWindows(" in native and "GetAncestor(" in native and "GetAsyncKeyState(" in native
 assert "SetWindowPos(" not in native and "SetParent(" not in native and "EnableWindow(" not in native
 assert "AdaptiveNativeGuard.RootedIn(host.Handle,owner)" in pane and "OwnsPopup" in strip
 assert session.index("adaptive=new AdaptiveStripSession")<session.index("CreateContents(false)") and "adaptive.Tick(app);\n                    return;" in session
-assert "if(adaptiveFaulted){Dispose();return;}" in session
+assert "if(!AdaptiveAllowed){Dispose();return;}" in session
 print("PASS: adaptive pre-activation/dialog detach, native secondary-window gate, no parallel fallback HWNDs, fail-closed fault")
 
 tags=read("src/Core/TagAlign/TagAlignService.cs")
@@ -224,3 +224,23 @@ assert "shelfLeft = Math.Min(a, b)" in tags and "shelfRight = Math.Max(a, b)" in
 assert tags.count("TagShelfEdge.Translation(")==2 and "TagShelfEdgeTests.Run(Check);" in program
 assert "right-cue.Value<cue.Value-left-tolerance" in edge
 print("PASS: tag shelf endpoints, leader-side evidence, alignment and regression test wiring")
+
+# Main attached mode, manual safety opt-out, and next-launch crash recovery.
+crash=read("src/Core/Common/CrashLog.cs")
+assert "DefaultAttached(Read(" in session and "command-strip-attached.txt" in session
+assert "RecoverInterruptedAttachment()" in session and "FileMode.CreateNew" in session
+assert "Process.GetProcessById(pid)" in session and "process.StartTime.ToUniversalTime().Ticks==ticks" in session
+assert 'File.WriteAllText(Path.Combine(Folder,"command-strip-attached.txt"),"0")' in session
+assert "StripLocal.BeginAttachment()" in adaptive and "StripLocal.EndAttachment()" in adaptive and "ok&&!rollbackFailed&&attachmentMarked" in adaptive
+assert adaptive.index("h.Prepare(factory")<adaptive.index("StripLocal.BeginAttachment()")<adaptive.index("h.Attach();")
+assert "candidates.All(h=>h.CanAttach(owner))" in adaptive and "HasOriginalNativeHost(owner)" in adaptive
+assert "ui.Application.DocumentClosing+=OnDocumentClosing;" in adaptive and "ui.Application.DocumentClosing-=OnDocumentClosing)" in adaptive
+assert "ui.Application.DocumentOpening+=OnDocumentOpening;" in adaptive and "ui.Application.DocumentOpening-=OnDocumentOpening)" in adaptive
+assert "GetGUIThreadInfo(" in native and "GetCapture()" in native and "IsWindowEnabled(owner)" in native
+assert "TryCursor(out int cursorX" in adaptive and "OwnsPointer(cursorX,cursorY)" in adaptive
+assert "detachForDialog&&adaptiveCopy&&!CommandStripSession.SuspendAdaptiveForNativeOperation()" in strip
+assert "if (ours && !structural) e.Handled = true;" in crash and "IsStructuralWpfFault(txt)" in crash
+assert "if(!AdaptiveAllowed)" in session and "restoreAttempted=true;" in session
+assert 'hidden.Add("quick-commands");' in session and 'Add("quick-commands",' not in strip
+assert 'choices["quick-commands"]' not in strip and 'new[]{"quick-commands",' not in settings
+print("PASS: primary attached multiribbon, restart-safe recovery marker, preflight/native host identity, document event cleanup, native layout fault logging and hidden search")

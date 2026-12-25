@@ -59,7 +59,7 @@ print("PASS: link type, explicit workset settings, pending guard, wrapped names;
 # Multi-ribbon 2.0: experiment-only, click-to-load, transaction/API guards.
 assert 'advancedMenus=CommandStripSession.Enabled;' in strip
 assert 'if(advancedMenus)' in strip and 'QuickVisibilityMenu(true)' in strip
-assert 'AddMenu(row,"Группы связей ▾"' not in strip and 'if(hover)' in strip
+assert 'AddMenu(row,"Группы связей ▾"' not in strip and 'if(hover&&!adaptiveCopy)' in strip
 assert 'if(advancedMenus!=CommandStripSession.Enabled)' in strip
 assert 'RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM' in app and 'InsulationLiningBase' in app
 assert 'RequireQuickVisibility();' in app and 'Bridge.TryRun(app=>' in app
@@ -71,7 +71,7 @@ assert 'CollectQuickSystems(doc,v)' in app and 'doc.GetElement(id).GroupId!=Elem
 print("PASS: experimental quick system and link visibility source guards")
 
 # Multi-ribbon command palette: only current mode and exact native dispatch.
-assert '()=>QuickCommandsMenu(false)' in strip and '()=>QuickCommandsMenu(true)' in strip
+assert '()=>QuickCommandsMenu(false)' not in strip and '()=>QuickCommandsMenu(true)' in strip
 assert 'QuickToolsMenu,false' in strip
 assert 'if (!panel.Visible) continue;' in app
 assert 'QuickCommandAllowed(child)' in app and 'VKiPT.ButtonAllowed' in app
@@ -93,14 +93,14 @@ assert "if($CompileOnly)" in build and build.index("if($CompileOnly)") < build.i
 print("PASS: ordinary pushes remain compile-only; package candidates require explicit dispatch or commit marker")
 
 assert 'new Dictionary<uint,RevitCommandId>()' in app
-assert 'LoadHiddenButtons()' in strip and 'SaveHiddenButtons(saved,choices.ContainsKey("quick-commands"),choices.ContainsKey("quick-favorites"))' in strip
+assert 'LoadHiddenButtons()' in strip and 'SaveHiddenButtons(saved,choices.ContainsKey("quick-favorites"))' in strip
 assert 'if(!searchEnabled)hidden.Add("quick-commands")' in read("src/Core/CommandStrip/QuickCommandPreferences.cs")
 assert 'profile.Scope!=doc.ProjectInformation?.UniqueId' in app
 assert 'if(!v.IsTemporaryViewPropertiesModeEnabled())' in app
 assert 'LinkVisibilityPresets.ExactMembers(profile,links.Keys.Concat(extra.Keys))' in app
 assert 'UniqueId= x.UniqueId'.replace('= ', '=') in app
 assert 'LinkVisibilityPresetsTests.Run(Check);' in read("tools/network-tests/Program.cs")
-print("PASS: opt-in search, project-scoped groups and temporary link profiles")
+print("PASS: preserved command search preferences (search hidden), project-scoped groups and temporary link profiles")
 
 assert 'QuickToolsMenu,false' in strip and 'Add("quick-views","Виды",QuickViewsMenu)' in strip
 assert 'AddMenu(row,"Команды ▾"' not in strip

@@ -20,7 +20,7 @@ namespace VKiPT.Utilities
                 new[]{"new","Новая задача"},new[]{"all","Все задачи"},new[]{"refresh","Обновить задачи"},
                 new[]{"Аннотации","Аннотации"},new[]{"Элементы","Элементы"},new[]{"Связи","Связанные файлы"},new[]{"РН связей","Рабочие наборы"},new[]{"Фильтры","Фильтры"},new[]{"temporary-view","Временный вид"},new[]{"vis-settings","Настройки видимости"}
             };
-            options=options.Concat(new[]{new[]{"quick-systems","Системы"},new[]{"quick-commands","Поиск команд"},new[]{"quick-favorites","Избранные команды"},new[]{"quick-views","Избранные виды"},new[]{"quick-context","Контекст выделения"}}).ToArray();
+            options=options.Concat(new[]{new[]{"quick-systems","Системы"},new[]{"quick-favorites","Избранные команды"},new[]{"quick-views","Избранные виды"},new[]{"quick-context","Контекст выделения"}}).ToArray();
             var hidden=StripLocal.LoadHiddenButtons();
             var d=new FluentDialog(data.Application.MainWindowHandle,"Мультилента — настройки",650,650,470,380);
             var stack=new C.StackPanel();
@@ -34,13 +34,13 @@ namespace VKiPT.Utilities
             var visPosition=Choice("Лента видимости",new[]{"Сверху","Снизу"},StripLocal.LoadTop(false)?0:1);
             var lists=Choice("Списки видимости",new[]{"Полный","Компактный"},StripLocal.Read("command-strip-list.txt")=="compact"?1:0);
             C.CheckBox adaptive=null;
-            if(CommandStripSession.AdaptiveAllowed&&AdaptiveLayoutPolicy.Supported(data.Application.Application.VersionNumber,data.Application.Application.VersionBuild))
+            if(AdaptiveLayoutPolicy.Supported(data.Application.Application.VersionNumber,data.Application.Application.VersionBuild))
             {
-                adaptive=d.Check("ТЕСТ — закрепить мультиленту отдельно в каждом окне вида",CommandStripSession.AdaptiveRequested);
+                adaptive=d.Check("Закреплять мультиленту в каждом окне вида",CommandStripSession.AdaptiveRequested);
                 stack.Children.Add(adaptive);
-                var experimental=d.Text("Эксперимент: внутренний интерфейс Revit не является публичным API. Возможен сбой Revit. Проверяйте на сохранённой тестовой модели. При смене вида, перетаскивании, диалоге или плавающем окне панель снимается и возвращается только после стабилизации компоновки. Режим выключается при выходе из «Тест» и после перезапуска.",12,d.Muted);
-                experimental.TextWrapping=W.TextWrapping.Wrap;
-                experimental.Margin=new W.Thickness(5);stack.Children.Add(experimental);
+                var safety=d.Text("При смене вида, перетаскивании, диалоге или плавающем окне мультилента временно снимается. При сбое компоновки она отключается до перезапуска Revit. Внутренний интерфейс Revit не является публичным API; возможен сбой Revit.",12,d.Muted);
+                safety.TextWrapping=W.TextWrapping.Wrap;
+                safety.Margin=new W.Thickness(5);stack.Children.Add(safety);
             }
             var groups=new C.Grid{Margin=new W.Thickness(0,8,0,4)};
             groups.ColumnDefinitions.Add(new C.ColumnDefinition());groups.ColumnDefinitions.Add(new C.ColumnDefinition());
@@ -61,7 +61,7 @@ namespace VKiPT.Utilities
                 StripLocal.SaveDensity((StripDensity)density.SelectedIndex);
                 StripLocal.SaveTop(true,taskPosition.SelectedIndex==0);StripLocal.SaveTop(false,visPosition.SelectedIndex==0);
                 StripLocal.Save("command-strip-list.txt",lists.SelectedIndex==0?"full":"compact");
-                StripLocal.SaveHiddenButtons(hidden,checks.ContainsKey("quick-commands"),checks.ContainsKey("quick-favorites"));
+                StripLocal.SaveHiddenButtons(hidden,checks.ContainsKey("quick-favorites"));
                 if(adaptive!=null)CommandStripSession.SetAdaptiveRequested(adaptive.IsChecked==true);
                 CommandStripSession.ReloadSettings();return true;
             });

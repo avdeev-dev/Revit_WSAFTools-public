@@ -10,13 +10,15 @@ using Point=System.Windows.Point;
 
 namespace VKiPT.Utilities
 {
-    // Unsupported internal WPF layout, strictly opt-in. Never move or reparent a native HWND.
+    // Unsupported internal WPF layout, exact build/structure allowlist. Never move or reparent a native HWND.
     internal sealed class AdaptivePaneHost
     {
         internal const string PaneType="Xceed.Wpf.AvalonDock.Controls.LayoutDocumentPaneControl";
         private const string HostType="UIFramework.MFCMDIFrameHost";
         private readonly Grid grid;
         private readonly FrameworkElement pane,header,background,document;
+        private readonly HwndHost nativeHost;
+        private readonly IntPtr nativeHandle;
         private readonly RowDefinition headerRow,documentRow;
         private readonly RowDefinition topRow=new RowDefinition{Height=GridLength.Auto}, bottomRow=new RowDefinition{Height=GridLength.Auto};
         private readonly object originalRow,originalSpan;
@@ -25,6 +27,7 @@ namespace VKiPT.Utilities
         private int assignedDocRow,assignedSpan;
         internal FrameworkElement Pane=>pane;
         internal double Width=>pane.ActualWidth;
+        internal string HostStamp=>System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(nativeHost)+":"+nativeHandle;
         internal string OuterLayoutStamp()
         {
             // Outer pane bounds do not include the resize of its content caused by the strip.
@@ -35,9 +38,10 @@ namespace VKiPT.Utilities
         private bool HasTop=>views.Any(v=>v.AtTop);
         private bool HasBottom=>views.Any(v=>!v.AtTop);
 
-        private AdaptivePaneHost(Grid grid,FrameworkElement pane,FrameworkElement header,FrameworkElement background,FrameworkElement document)
+        private AdaptivePaneHost(Grid grid,FrameworkElement pane,FrameworkElement header,FrameworkElement background,FrameworkElement document,HwndHost host)
         {
             this.grid=grid;this.pane=pane;this.header=header;this.background=background;this.document=document;
+            nativeHost=host;nativeHandle=host.Handle;
             headerRow=grid.RowDefinitions[0];documentRow=grid.RowDefinitions[1];
             originalRow=ReadRestorable(document,Grid.RowProperty);
             originalSpan=ReadRestorable(background,Grid.RowSpanProperty);
@@ -58,9 +62,15 @@ namespace VKiPT.Utilities
             var header=children.SingleOrDefault(x=>x is Grid&&Grid.GetRow(x)==0&&Grid.GetRowSpan(x)==1);
             var background=children.SingleOrDefault(x=>x is Border&&Grid.GetRow(x)==0&&Grid.GetRowSpan(x)==2);
             var document=children.SingleOrDefault(x=>x is Border&&Grid.GetRow(x)==1&&Grid.GetRowSpan(x)==1);
-            if(header==null||background==null||document==null||children.Any(x=>Grid.GetColumn(x)!=0||Grid.GetColumnSpan(x)!=1)
-                ||FindValidHost(document)==null)return null;
-            return new AdaptivePaneHost(grid,pane,header,background,document);
+            if(header==null||background==null||document==null||children.Any(x=>Grid.GetColumn(x)!=0||Grid.GetColumnSpan(x)!=1))return null;
+            var host=FindValidHost(document);
+            return host==null?null:new AdaptivePaneHost(grid,pane,header,background,document,host);
+        }
+
+        internal bool HasOriginalNativeHost(IntPtr owner)
+        {
+            var current=FindValidHost(document);
+            return ReferenceEquals(current,nativeHost)&&current.Handle==nativeHandle&&AdaptiveNativeGuard.RootedIn(nativeHandle,owner);
         }
 
         internal bool TryRectangle(IntPtr owner,out StripScreenRect rect)
@@ -68,7 +78,7 @@ namespace VKiPT.Utilities
             rect=default(StripScreenRect);
             if(!pane.IsLoaded||!pane.IsVisible||pane.ActualWidth<300||pane.ActualHeight<160)return false;
             var host=FindValidHost(document);
-            if(host==null||!ReferenceEquals(PresentationSource.FromVisual(pane),PresentationSource.FromVisual(host)))return false;
+            if(!ReferenceEquals(host,nativeHost)||host.Handle!=nativeHandle||!ReferenceEquals(PresentationSource.FromVisual(pane),PresentationSource.FromVisual(host)))return false;
             StripNative.GetWindowThreadProcessId(owner,out var ownerPid);
             StripNative.GetWindowThreadProcessId(host.Handle,out var hostPid);
             if(ownerPid==0||hostPid!=ownerPid||!AdaptiveNativeGuard.RootedIn(host.Handle,owner)||!StripNative.GetWindowRect(host.Handle,out var r)||
@@ -77,20 +87,37 @@ namespace VKiPT.Utilities
             return rect.Valid&&r.Left>=main.Left&&r.Top>=main.Top&&r.Right<=main.Right&&r.Bottom<=main.Bottom;
         }
 
-        internal void Attach(StripView[] contents)
+        internal void Prepare(StripView[] contents)
         {
-            if(contents==null||contents.Length<1||contents.Length>2||contents.Any(v=>v==null)||
-               contents.Select(v=>v.AtTop).Distinct().Count()!=contents.Length)throw new InvalidOperationException("Invalid strip sections.");
-            views=contents;
+            views=contents??Array.Empty<StripView>();
+            if(views.Length<1||views.Length>2||views.Any(v=>v==null)||
+               views.Select(v=>v.AtTop).Distinct().Count()!=views.Length)throw new InvalidOperationException("Invalid strip sections.");
+            // Build menus and styles before touching the document's grid.
+            foreach(var v in views)v.UseHostBackground(header);
             assignedDocRow=HasTop?2:1;
             assignedSpan=2+views.Length;
+        }
+
+        internal bool CanAttach(IntPtr owner)
+        {
+            var current=Inspect(pane);
+            return current!=null&&ReferenceEquals(current.grid,grid)&&ReferenceEquals(current.document,document)
+                &&ReferenceEquals(current.header,header)&&ReferenceEquals(current.background,background)
+                &&ReferenceEquals(current.nativeHost,nativeHost)&&current.nativeHandle==nativeHandle
+                &&ReferenceEquals(current.headerRow,headerRow)&&ReferenceEquals(current.documentRow,documentRow)
+                &&Equals(document.ReadLocalValue(Grid.RowProperty),originalRow)
+                &&Equals(background.ReadLocalValue(Grid.RowSpanProperty),originalSpan)
+                &&document.ActualHeight>=views.Sum(v=>v.StripHeight)+160&&TryRectangle(owner,out _);
+        }
+
+        internal void Attach()
+        {
             if(HasTop)grid.RowDefinitions.Insert(1,topRow);
             if(HasBottom)grid.RowDefinitions.Add(bottomRow);
-            Grid.SetRow(document,assignedDocRow);changedRow=true;
-            Grid.SetRowSpan(background,assignedSpan);changedSpan=true;
+            changedRow=true;Grid.SetRow(document,assignedDocRow);
+            changedSpan=true;Grid.SetRowSpan(background,assignedSpan);
             foreach(var v in views)
             {
-                v.UseHostBackground(header);
                 Grid.SetRow(v,v.AtTop?1:assignedDocRow+1);
                 grid.Children.Add(v);
             }
@@ -161,8 +188,9 @@ namespace VKiPT.Utilities
             return true;
         }
 
-        internal bool OwnsPopup(IntPtr hwnd)=>hwnd!=IntPtr.Zero&&views.Any(v=>v.OwnsPopup(hwnd));
-        internal bool OwnsInput(System.Windows.DependencyObject source)=>views.Any(v=>v.OwnsAdaptiveInput(source));
+        internal bool OwnsPopup(IntPtr hwnd)=>hwnd!=IntPtr.Zero&&views.Any(v=>v!=null&&v.OwnsPopup(hwnd));
+        internal bool OwnsInput(System.Windows.DependencyObject source)=>views.Any(v=>v!=null&&v.OwnsAdaptiveInput(source));
+        internal bool OwnsPointer(int x,int y)=>views.Any(v=>v!=null&&v.OwnsPointer(x,y));
         internal void SetActive(bool active)
         {
             foreach(var v in views)v.SetAdaptiveActive(active);
@@ -183,14 +211,16 @@ namespace VKiPT.Utilities
             }
             foreach(var v in views)
             {
+                if(v==null)continue;
                 Attempt(()=>v.Dispose());
                 Attempt(()=>{if(grid.Children.Contains(v))grid.Children.Remove(v);});
             }
-            // Only remove rows we own, never Revit's rows; restore only our own values.
+            // Restore only the original properties we actually changed, then remove only our rows.
+            // Never move or try to reconstruct a native child or a replaced Revit grid.
+            Attempt(()=>{if(changedRow){if(grid.Children.Contains(document))Restore(document,Grid.RowProperty,originalRow,assignedDocRow);else ok=false;}});
+            Attempt(()=>{if(changedSpan){if(grid.Children.Contains(background))Restore(background,Grid.RowSpanProperty,originalSpan,assignedSpan);else ok=false;}});
             Attempt(()=>{if(grid.RowDefinitions.Contains(bottomRow))grid.RowDefinitions.Remove(bottomRow);});
             Attempt(()=>{if(grid.RowDefinitions.Contains(topRow))grid.RowDefinitions.Remove(topRow);});
-            Attempt(()=>{if(changedRow&&grid.Children.Contains(document))Restore(document,Grid.RowProperty,originalRow,assignedDocRow);});
-            Attempt(()=>{if(changedSpan&&grid.Children.Contains(background))Restore(background,Grid.RowSpanProperty,originalSpan,assignedSpan);});
             views=Array.Empty<StripView>();
             return ok;
         }

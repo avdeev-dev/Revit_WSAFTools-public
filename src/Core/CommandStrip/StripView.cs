@@ -140,7 +140,7 @@ namespace VKiPT.Utilities
 
             flyoutBody=new Border {Background=PopupSurface,BorderBrush=BorderBrushSoft,BorderThickness=new Thickness(1),CornerRadius=StripFluentStyle.FlyoutRadius,Padding=new Thickness(12),MaxHeight=900,MinWidth=290,MaxWidth=1600,SnapsToDevicePixels=true,UseLayoutRounding=true};
             // WPF's normal transparent popup; animate only opacity, never geometry.
-            bool transparent=!SystemParameters.HighContrast;
+            bool transparent=!adaptiveCopy&&!SystemParameters.HighContrast;
             flyout=new Popup {AllowsTransparency=transparent,StaysOpen=true,Child=flyoutBody,Placement=PlacementMode.Top,PopupAnimation=PopupAnimation.None};
             openTimer=new DispatcherTimer(DispatcherPriority.Input){Interval=TimeSpan.FromMilliseconds(90)};
             closeTimer=new DispatcherTimer(DispatcherPriority.Input){Interval=TimeSpan.FromMilliseconds(350)};
@@ -150,13 +150,24 @@ namespace VKiPT.Utilities
             flyoutBody.MouseLeave+=(s,e)=>ScheduleClose();
             flyoutBody.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape){CloseMenu();e.Handled=true;}};
             PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape){CloseMenu();e.Handled=true;}};
-            Unloaded+=(s,e)=>CloseMenu();
+            Unloaded+=(s,e)=>{if(!closed)CloseMenu();};
             ApplyDensity();
             if(adaptiveCopy){IsEnabled=false;ToolTip="Активируйте этот вид Revit";ToolTipService.SetShowOnDisabled(this,true);}
             StripLocal.Log("Strip initialized; density="+density);
         }
         internal bool OwnsPopup(IntPtr hwnd) => hwnd!=IntPtr.Zero&&flyout.IsOpen&&
             PresentationSource.FromVisual(flyoutBody) is HwndSource source&&source.Handle==hwnd;
+        internal bool OwnsPointer(int x,int y)
+        {
+            bool Contains(FrameworkElement element)
+            {
+                if(!element.IsLoaded||!element.IsVisible||element.ActualWidth<=0||element.ActualHeight<=0)return false;
+                var a=element.PointToScreen(new Point(0,0));
+                var b=element.PointToScreen(new Point(element.ActualWidth,element.ActualHeight));
+                return x>=a.X&&x<b.X&&y>=a.Y&&y<b.Y;
+            }
+            return !closed&&(Contains(this)||(flyout.IsOpen&&Contains(flyoutBody)));
+        }
         internal bool OwnsAdaptiveInput(DependencyObject source)
         {
             if(source==null||!(source is Visual))return false;
@@ -276,7 +287,7 @@ namespace VKiPT.Utilities
             if(adaptiveCompact)button.ToolTip=title;
             SizeStripButton(button);
             menus[button]=build;
-            if(hover)
+            if(hover&&!adaptiveCopy)
             {
                 button.MouseEnter+=(s,e)=>{if(pinned)return;closeTimer.Stop();pending=button;pendingBuild=build;openTimer.Stop();openTimer.Start();};
                 button.MouseLeave+=(s,e)=>{if(ReferenceEquals(pending,button))openTimer.Stop();ScheduleClose();};
@@ -294,12 +305,16 @@ namespace VKiPT.Utilities
             text=(text??"").Replace("\r"," ").Replace("\n"," ");
             return text.Length<=limit?text:text.Substring(0,limit-1)+"…";
         }
-        private void AddAction(StackPanel row,string title,Action action,string tooltip=null)
+        private void AddAction(StackPanel row,string title,Action action,string tooltip=null,bool detachForDialog=false)
         {
             var button=Button(CompactTitle(title),Accent,Surface);
             if(tooltip!=null||adaptiveCompact)button.ToolTip=tooltip??title;
             SizeStripButton(button);
-            button.Click+=(s,e)=>CrashLog.Safe(()=>{CloseMenu();action();},"командная строка");
+            button.Click+=(s,e)=>CrashLog.Safe(()=>{
+                CloseMenu();
+                if(detachForDialog&&adaptiveCopy&&!CommandStripSession.SuspendAdaptiveForNativeOperation())return;
+                action();
+            },"командная строка");
             row.Children.Add(button);
         }
         private void RenderTasks()
@@ -330,8 +345,8 @@ namespace VKiPT.Utilities
                             AddMenu(tasksRow,date+Short(t.Title,26),fg,bg,()=>TaskMenu(t.Title,new[]{entry}));
                         }
                 }
-                if(!hiddenButtons.Contains("new"))AddAction(tasksRow,"+ Задача",()=>taskService.NewTask(false));
-                if(!hiddenButtons.Contains("all"))AddAction(tasksRow,"Все задачи",taskService.ShowFloating);
+                if(!hiddenButtons.Contains("new"))AddAction(tasksRow,"+ Задача",()=>taskService.NewTask(false),detachForDialog:true);
+                if(!hiddenButtons.Contains("all"))AddAction(tasksRow,"Все задачи",taskService.ShowFloating,detachForDialog:true);
                 if(!hiddenButtons.Contains("refresh"))AddAction(tasksRow,"↻",taskService.RefreshStripTasks);
             }
 
@@ -362,7 +377,7 @@ namespace VKiPT.Utilities
             if(advancedMenus)
             {
                 if(!hiddenButtons.Contains("quick-systems"))AddMenu(row,"Системы ▾",Accent,Surface,()=>QuickVisibilityMenu(true));
-                if(new[]{"quick-favorites","quick-views","quick-context","quick-commands"}.Any(x=>!hiddenButtons.Contains(x)))
+                if(new[]{"quick-favorites","quick-views","quick-context"}.Any(x=>!hiddenButtons.Contains(x)))
                     AddMenu(row,"Инструменты ▾",Accent,Surface,QuickToolsMenu,false);
             }
             if(!hiddenButtons.Contains("temporary-view"))
@@ -374,7 +389,7 @@ namespace VKiPT.Utilities
                 visibilityActions.Children.Add(temporaryViewButton);
                 UpdateTemporaryViewButton();
             }
-            if(!hiddenButtons.Contains("vis-settings"))AddAction(visibilityActions,"⚙",()=>visService.ShowStripSettings(new WindowWrapper(owner)),"Настройки видимости");
+            if(!hiddenButtons.Contains("vis-settings"))AddAction(visibilityActions,"⚙",()=>visService.ShowStripSettings(new WindowWrapper(owner)),"Настройки видимости",detachForDialog:true);
         }
         private void UpdateTemporaryViewButton()
         {
@@ -418,7 +433,11 @@ namespace VKiPT.Utilities
                 void ActionButton(string caption,Brush fg,Brush bg,Action action,string tip)
                 {
                     var button=Button(caption,fg,bg);button.ToolTip=tip;
-                    button.Click+=(s,e)=>CrashLog.Safe(()=>{CloseMenu();action();},"командная строка: задача");
+                    button.Click+=(s,e)=>CrashLog.Safe(()=>{
+                        CloseMenu();
+                        if(adaptiveCopy&&!CommandStripSession.SuspendAdaptiveForNativeOperation())return;
+                        action();
+                    },"командная строка: задача");
                     actions.Children.Add(button);
                 }
                 ActionButton("✓ Выполнено",Accent,BlueBg,()=>taskService.QuickStripTask(entry,true),"Отметить задачу выполненной");
@@ -462,7 +481,7 @@ namespace VKiPT.Utilities
             if(showVisibility)
             {
                 foreach(var key in groups.Keys)choices[key]=VisibilityGroupLabel(key);
-                if(CommandStripSession.Enabled){choices["quick-systems"]="Системы";choices["quick-commands"]="Поиск команд";choices["quick-favorites"]="Избранные команды";choices["quick-views"]="Избранные виды";choices["quick-context"]="Контекст выделения";}
+                if(CommandStripSession.Enabled){choices["quick-systems"]="Системы";choices["quick-favorites"]="Избранные команды";choices["quick-views"]="Избранные виды";choices["quick-context"]="Контекст выделения";}
                 choices["temporary-view"]="Временный вид";
                 choices["vis-settings"]="Настройки видимости";
             }
@@ -479,7 +498,7 @@ namespace VKiPT.Utilities
             apply.Click+=(s,e)=>{
                 var saved=StripLocal.LoadHiddenButtons();
                 foreach(var key in choices.Keys){if(draft.Contains(key))saved.Add(key);else saved.Remove(key);}
-                StripLocal.SaveHiddenButtons(saved,choices.ContainsKey("quick-commands"),choices.ContainsKey("quick-favorites"));
+                StripLocal.SaveHiddenButtons(saved,choices.ContainsKey("quick-favorites"));
                 CloseMenu();CommandStripSession.ReloadSettings();
             };
             stack.Children.Add(apply);
@@ -857,7 +876,7 @@ namespace VKiPT.Utilities
         private FrameworkElement QuickToolsMenu()
         {
             var stack=MenuHeader("Инструменты");
-            stack.Children.Add(Label("Быстрый доступ к избранному, видам, контекстным командам и поиску.",Muted));
+            stack.Children.Add(Label("Быстрый доступ к избранному, видам и контекстным инструментам.",Muted));
             var tabs=new WrapPanel();stack.Children.Add(tabs);
             var content=new ContentControl();stack.Children.Add(content);
             var choices=new List<Tuple<string,string,Func<FrameworkElement>,Button>>();
@@ -877,7 +896,6 @@ namespace VKiPT.Utilities
             Add("quick-favorites","★ Избранное",()=>QuickCommandsMenu(true));
             Add("quick-views","Виды",QuickViewsMenu);
             Add("quick-context","Контекст",QuickSelectionMenu);
-            Add("quick-commands","Поиск команд",()=>QuickCommandsMenu(false));
             if(choices.Count==0)content.Content=Label("Нет включённых инструментов. Измените настройки мультиленты.",Muted);
             else Select(choices[0]);
             return stack;
@@ -1070,9 +1088,9 @@ namespace VKiPT.Utilities
         {
             if(closed)return;
             closed=true;
-            CloseMenu();
             openTimer.Stop();closeTimer.Stop();
-            CloseRequested=null;LayoutChanged=null;MoveRequested=null;
+            try{CloseMenu();}
+            finally{CloseRequested=null;LayoutChanged=null;MoveRequested=null;menus.Clear();}
         }
     }
 }

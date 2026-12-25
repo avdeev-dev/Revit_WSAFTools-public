@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Events;
+using Autodesk.Revit.DB.Events;
 
 namespace VKiPT.Utilities
 {
@@ -20,7 +21,7 @@ namespace VKiPT.Utilities
         private readonly AdaptiveAttachGate gate=new AdaptiveAttachGate();
         private readonly List<AdaptivePaneHost> attached=new List<AdaptivePaneHost>();
         private long attachedAt;
-        private bool failed,disposed,changing,rollbackFailed;
+        private bool failed,disposed,changing,rollbackFailed,attachmentMarked,interrupted;
         private string status="",attachedLayout="";
         private int activeIndex=-1;
 
@@ -35,13 +36,13 @@ namespace VKiPT.Utilities
                 ui.ViewActivating+=OnViewActivating;
                 ui.ViewActivated+=OnViewActivated;
                 ui.DialogBoxShowing+=OnDialogShowing;
+                ui.Application.DocumentClosing+=OnDocumentClosing;
+                ui.Application.DocumentOpening+=OnDocumentOpening;
             }
             catch
             {
-                input.PreProcessInput-=BeforeInput;
-                ui.ViewActivating-=OnViewActivating;
-                ui.ViewActivated-=OnViewActivated;
-                ui.DialogBoxShowing-=OnDialogShowing;
+                disposed=true;
+                Unsubscribe();
                 throw;
             }
         }
@@ -54,7 +55,7 @@ namespace VKiPT.Utilities
 
         private void BeforeInput(object sender,PreProcessInputEventArgs e)
         {
-            if(disposed||failed||changing)return;
+            if(disposed||failed||!CommandStripSession.AdaptiveAllowed)return;
             var ev=e.StagingItem.Input;
             // Detach BEFORE WPF tab drag, splitter, ribbon/window or keyboard gestures
             // outside the strip. Native-only gestures remain outside this hook.
@@ -65,7 +66,8 @@ namespace VKiPT.Utilities
             try
             {
                 if(attached.Any(h=>h.OwnsInput(source)))return;
-                Suspend();
+                if(changing){interrupted=true;return;}
+                Suspend("outside input");
             }
             catch(Exception ex){Fail("input guard",ex);}
         }
@@ -73,21 +75,27 @@ namespace VKiPT.Utilities
         private void OnViewActivating(object sender,ViewActivatingEventArgs e)=>BeforeNativeChange("view activating");
         private void OnViewActivated(object sender,ViewActivatedEventArgs e)=>BeforeNativeChange("view activated");
         private void OnDialogShowing(object sender,DialogBoxShowingEventArgs e)=>BeforeNativeChange("dialog showing");
+        private void OnDocumentClosing(object sender,DocumentClosingEventArgs e)=>BeforeNativeChange("document closing");
+        private void OnDocumentOpening(object sender,DocumentOpeningEventArgs e)=>BeforeNativeChange("document opening");
         private void BeforeNativeChange(string reason)
         {
-            if(disposed||failed||changing)return;
-            try{Suspend();}
+            if(disposed||failed||!CommandStripSession.AdaptiveAllowed)return;
+            if(!input.Dispatcher.CheckAccess()){CommandStripSession.MarkAdaptiveFaulted();return;}
+            if(changing){interrupted=true;return;}
+            try{Suspend(reason);}
             catch(Exception ex){Fail(reason,ex);}
         }
 
-        internal bool Suspend()
+        internal bool Suspend(string reason="guard")
         {
             gate.Suspend(clock.ElapsedMilliseconds);
+            if(changing){interrupted=true;return attached.Count==0&&!rollbackFailed;}
             activeIndex=-1;
             attachedLayout="";
-            if(changing)return attached.Count==0&&!rollbackFailed;
             changing=true;
             bool ok=true;
+            bool hadAttachment=attached.Count>0;
+            if(hadAttachment)StripLocal.Log("ADAPTIVE detach begin: "+reason+"; panes="+attached.Count);
             try
             {
                 for(int i=attached.Count-1;i>=0;i--)
@@ -96,7 +104,17 @@ namespace VKiPT.Utilities
                     catch(Exception ex){ok=false;StripLocal.Log("ADAPTIVE detach "+ex.GetType().Name);}
                 }
                 attached.Clear();
-                if(!ok){rollbackFailed=true;failed=true;CommandStripSession.MarkAdaptiveFaulted();Report("disabled for session: rollback incomplete");}
+                if(ok&&!rollbackFailed&&attachmentMarked)
+                {
+                    ok=StripLocal.EndAttachment();
+                    if(ok)attachmentMarked=false;
+                }
+                if(!ok)
+                {
+                    rollbackFailed=true;failed=true;CommandStripSession.MarkAdaptiveFaulted();
+                    Report("disabled for session: rollback incomplete");
+                }
+                else if(hadAttachment)StripLocal.Log("ADAPTIVE detach complete: "+reason);
                 return ok&&!rollbackFailed;
             }
             finally{changing=false;}
@@ -106,7 +124,7 @@ namespace VKiPT.Utilities
         {
             failed=true;
             CommandStripSession.MarkAdaptiveFaulted();
-            Suspend();
+            Suspend(reason);
             Report("disabled for session: "+reason+(ex==null?"":" ("+ex.GetType().Name+")"));
             if(ex!=null)CrashLog.Write(ex,"мультилента: адаптивный режим");
         }
@@ -116,7 +134,7 @@ namespace VKiPT.Utilities
 
         internal bool Tick(UIApplication app)
         {
-            if(disposed||failed||changing)return false;
+            if(disposed||failed||changing||!CommandStripSession.AdaptiveAllowed)return false;
             if(!AdaptiveLayoutPolicy.Supported(app.Application.VersionNumber,app.Application.VersionBuild))
             {Suspend();Report("unsupported Revit build; suspended");return false;}
             try
@@ -124,7 +142,8 @@ namespace VKiPT.Utilities
                 var owner=app.MainWindowHandle;
                 if(!AdaptiveNativeGuard.Safe(owner,h=>attached.Any(p=>p.OwnsPopup(h))))
                 {Suspend();Report("suspended: foreground or secondary native window");return false;}
-                if(BusyInput()&&!attached.Any(h=>h.OwnsInput(Mouse.DirectlyOver as DependencyObject)))
+                if(BusyInput()&&(!AdaptiveNativeGuard.TryCursor(out int cursorX,out int cursorY)||
+                    !attached.Any(h=>h.OwnsPointer(cursorX,cursorY))))
                 {Suspend();Report("suspended: pointer gesture");return false;}
                 var root=HwndSource.FromHwnd(owner)?.RootVisual as FrameworkElement;
                 if(root==null||root.GetType().FullName!="UIFramework.MainWindow"||!root.Dispatcher.CheckAccess())
@@ -134,6 +153,8 @@ namespace VKiPT.Utilities
                 {
                     if(panes.Length!=attached.Count||attached.Any(h=>!panes.Contains(h.Pane)||!h.IsIntact()))
                     {Fail("document layout changed unexpectedly");return false;}
+                    if(attached.Any(h=>!h.HasOriginalNativeHost(owner)))
+                    {Fail("native document host identity changed");return false;}
                     if(clock.ElapsedMilliseconds-attachedAt<750)
                     {
                         // The native host has not yet received its final measure/arrange;
@@ -146,7 +167,7 @@ namespace VKiPT.Utilities
                         Suspend();Report("suspended: outer pane resized or moved");return false;
                     }
                     if(!TryMap(app,attached,out int active,out _))
-                    {Suspend();Report("active view unavailable; suspended");return false;}
+                    {Suspend("active view unavailable");Report("active view unavailable; suspended");return false;}
                     if(attached.Any(h=>!h.GeometrySeparated(owner)))
                     {Fail("native view overlaps strip or geometry changed");return false;}
                     if(activeIndex!=active)
@@ -156,6 +177,7 @@ namespace VKiPT.Utilities
                         activeIndex=active;
                     }
                     foreach(var h in attached)h.Pulse();
+                    Report("attached and validated: "+attached.Count+" pane(s)");
                     return true;
                 }
                 if(BusyInput()||panes.Length<1||panes.Length>6){gate.Suspend(clock.ElapsedMilliseconds);return false;}
@@ -164,18 +186,37 @@ namespace VKiPT.Utilities
                 {gate.Suspend(clock.ElapsedMilliseconds);Report("unrecognized or narrow layout; suspended");return false;}
                 // Include actual pane identity; do not attach after a same-size replacement.
                 if(!gate.Observe(sample,clock.ElapsedMilliseconds))return false;
+                // Prepare all WPF content before mutating any of Revit's grids.
                 attachedLayout=LayoutStamp(owner,candidates);
+                interrupted=false;
                 changing=true;
+                bool committed=false;
                 try
                 {
                     foreach(var h in candidates)
                     {
                         attached.Add(h);
-                        h.Attach(factory(AdaptiveLayoutPolicy.Compact(candidates.Length,h.Width)));
+                        h.Prepare(factory(AdaptiveLayoutPolicy.Compact(candidates.Length,h.Width)));
+                        if(interrupted)break;
                     }
-                    attachedAt=clock.ElapsedMilliseconds;activeIndex=-1;
+                    if(!interrupted&&CommandStripSession.AdaptiveAllowed&&attached.Count==candidates.Length&&
+                        AdaptiveNativeGuard.Safe(owner,_=>false)&&!BusyInput()&&
+                        attachedLayout==LayoutStamp(owner,candidates)&&candidates.All(h=>h.CanAttach(owner)))
+                    {
+                        if(!StripLocal.BeginAttachment())throw new InvalidOperationException("Cannot create layout recovery marker.");
+                        attachmentMarked=true;
+                        StripLocal.Log("ADAPTIVE attach begin; panes="+candidates.Length);
+                        foreach(var h in candidates)
+                        {
+                            if(interrupted||!CommandStripSession.AdaptiveAllowed){interrupted=true;break;}
+                            h.Attach();
+                        }
+                        committed=!interrupted;
+                        if(committed){attachedAt=clock.ElapsedMilliseconds;activeIndex=-1;}
+                    }
                 }
                 finally{changing=false;}
+                if(!committed){Suspend("attachment preflight changed");return false;}
                 Report("attached "+attached.Count+" pane(s); waiting for geometry validation");
                 return true;
             }
@@ -207,7 +248,7 @@ namespace VKiPT.Utilities
                     var active=new StripScreenRect(r.Left,r.Top,r.Right,r.Bottom);
                     if(!AdaptiveLayoutPolicy.TryActive(active,rects,out index))return false;
                     sample=view.UniqueId+"|"+active+"|"+open.Count+"|"+
-                        string.Join("|",panes.Select((p,i)=>System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(p.Pane)+":"+rects[i]))+
+                        string.Join("|",panes.Select((p,i)=>System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(p.Pane)+":"+p.HostStamp+":"+rects[i]))+
                         "|"+LayoutStamp(app.MainWindowHandle,panes);
                     return true;
                 }
@@ -215,18 +256,27 @@ namespace VKiPT.Utilities
             finally{foreach(var v in open)v.Dispose();}
         }
 
+        private void Unsubscribe()
+        {
+            // Each registration is cleaned independently, even after a partial constructor failure.
+            void Remove(Action action)
+            {
+                try{action();}catch(Exception ex){CommandStripSession.MarkAdaptiveFaulted();CrashLog.Write(ex,"мультилента: снятие обработчика");}
+            }
+            Remove(()=>input.PreProcessInput-=BeforeInput);
+            Remove(()=>ui.ViewActivating-=OnViewActivating);
+            Remove(()=>ui.ViewActivated-=OnViewActivated);
+            Remove(()=>ui.DialogBoxShowing-=OnDialogShowing);
+            Remove(()=>ui.Application.DocumentClosing-=OnDocumentClosing);
+            Remove(()=>ui.Application.DocumentOpening-=OnDocumentOpening);
+        }
+
         public void Dispose()
         {
             if(disposed)return;
             disposed=true;
-            input.PreProcessInput-=BeforeInput;
-            try
-            {
-                ui.ViewActivating-=OnViewActivating;
-                ui.ViewActivated-=OnViewActivated;
-                ui.DialogBoxShowing-=OnDialogShowing;
-            }
-            finally{Suspend();}
+            try{Unsubscribe();}
+            finally{Suspend("dispose");}
         }
     }
 }

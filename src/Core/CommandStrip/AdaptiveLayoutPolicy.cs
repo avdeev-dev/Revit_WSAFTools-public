@@ -6,6 +6,20 @@ namespace VKiPT.Utilities
     // Geometry only; independent of Revit/WPF. Rectangles are screen pixels.
     internal static class AdaptiveLayoutPolicy
     {
+        internal static bool DefaultAttached(string stored)=>string.IsNullOrEmpty(stored)||stored=="1";
+        internal static bool TryParseAttachmentMarker(string name,out int pid,out long ticks)
+        {
+            pid=0;ticks=0;
+            if(string.IsNullOrEmpty(name)||!name.StartsWith("command-strip-attached-",StringComparison.Ordinal)||
+                !name.EndsWith(".guard",StringComparison.Ordinal))return false;
+            var parts=name.Substring(0,name.Length-6).Split('-');
+            return parts.Length==5&&int.TryParse(parts[3],out pid)&&pid>0&&long.TryParse(parts[4],out ticks)&&ticks>0;
+        }
+        internal static bool IsStructuralWpfFault(string text)=>
+            !string.IsNullOrEmpty(text)&&(text.Contains("HwndHost.")||
+            text.Contains("UnsafeNativeMethods.GetParent")||text.Contains("ChangeLogicalParent")||
+            text.Contains("AddVisualChild")||text.Contains("RemoveVisualChild")||text.Contains("ItemContainerGenerator"));
+
         internal static bool Supported(string version,string build) =>
             version=="2024" && (build=="20241105_1515(x64)" || build=="24.3.10.22");
 

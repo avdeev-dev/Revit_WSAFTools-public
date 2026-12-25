@@ -5,6 +5,17 @@ internal static class AdaptiveLayoutPolicyTests
 {
     internal static void Run(Action<bool,string> check)
     {
+        check(AdaptiveLayoutPolicy.DefaultAttached("")&&AdaptiveLayoutPolicy.DefaultAttached("1")&&
+            !AdaptiveLayoutPolicy.DefaultAttached("0")&&!AdaptiveLayoutPolicy.DefaultAttached("invalid"),"adaptive normal default and explicit recovery opt-out");
+        check(AdaptiveLayoutPolicy.TryParseAttachmentMarker("command-strip-attached-123-456.guard",out var pid,out var ticks)&&pid==123&&ticks==456,
+            "adaptive recovery marker exact process identity");
+        check(!AdaptiveLayoutPolicy.TryParseAttachmentMarker("command-strip-attached-0-456.guard",out _,out _)&&
+            !AdaptiveLayoutPolicy.TryParseAttachmentMarker("command-strip-attached-123-0.guard",out _,out _)&&
+            !AdaptiveLayoutPolicy.TryParseAttachmentMarker("command-strip-attached-bad.guard",out _,out _),"adaptive malformed recovery markers ignored");
+        check(AdaptiveLayoutPolicy.IsStructuralWpfFault("System.Windows.Interop.HwndHost.BuildOrReparentWindow()")&&
+            AdaptiveLayoutPolicy.IsStructuralWpfFault("MS.Win32.UnsafeNativeMethods.GetParent(HandleRef)")&&
+            AdaptiveLayoutPolicy.IsStructuralWpfFault("System.Windows.FrameworkElement.ChangeLogicalParent")&&
+            !AdaptiveLayoutPolicy.IsStructuralWpfFault("VKiPT.Utilities.TagAlignService.Align"),"adaptive critical WPF structural fault classification");
         var left=new StripScreenRect(-1200,100,-600,900);
         var right=new StripScreenRect(-600,100,0,900);
         var bottom=new StripScreenRect(0,500,600,900);

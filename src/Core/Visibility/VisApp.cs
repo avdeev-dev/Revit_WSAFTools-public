@@ -794,7 +794,7 @@ namespace VKiPT.Utilities
                     if(doc.IsModifiable)throw new InvalidOperationException("Завершите текущую операцию Revit.");
                     if(active.Id!=target.Id)
                     {
-                        if(!CommandStripSession.SuspendAdaptiveForNativeOperation())throw new InvalidOperationException("Не удалось снять экспериментальную мультиленту. Перезапустите Revit.");
+                        if(!CommandStripSession.SuspendAdaptiveForNativeOperation())throw new InvalidOperationException("Не удалось безопасно снять мультиленту. Перезапустите Revit.");
                         ui.RequestViewChange(target);
                     }
                 }
@@ -1114,7 +1114,7 @@ namespace VKiPT.Utilities
                     var id=ResolveQuickCommand(fresh);
                     if (id==null || !app.CanPostCommand(id))
                         throw new InvalidOperationException("Revit сейчас не разрешает запуск этой команды.");
-                    if(!CommandStripSession.SuspendAdaptiveForNativeOperation())throw new InvalidOperationException("Не удалось снять экспериментальную мультиленту. Перезапустите Revit.");
+                    if(!CommandStripSession.SuspendAdaptiveForNativeOperation())throw new InvalidOperationException("Не удалось безопасно снять мультиленту. Перезапустите Revit.");
                     app.PostCommand(id);
                     // Posting is not proof of successful command execution in Revit.
                     StripLocal.Log("Quick command posted: "+row.Id);
@@ -1154,7 +1154,7 @@ namespace VKiPT.Utilities
             if(source==null)return "Активный вид не является прежним временным видом.";
             var original=doc.GetElement(source) as View;
             if(original==null)return "Исходный вид не найден. Откройте нужный вид вручную.";
-            if(!CommandStripSession.SuspendAdaptiveForNativeOperation())return "Не удалось снять экспериментальную мультиленту. Перезапустите Revit.";
+            if(!CommandStripSession.SuspendAdaptiveForNativeOperation())return "Не удалось безопасно снять мультиленту. Перезапустите Revit.";
             uidoc.ActiveView=original;
             return "Открыт исходный вид. Прежняя копия сохранена; при необходимости удалите её вручную.";
         }

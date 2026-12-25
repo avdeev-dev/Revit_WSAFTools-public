@@ -25,9 +25,8 @@ namespace VKiPT.Utilities
                 {
                     string txt = e.Exception?.ToString() ?? "";
                     bool ours = txt.Contains("VKiPT.Utilities");
-                    bool reparent = e.Exception is InvalidOperationException &&
-                                    (txt.Contains("ChangeLogicalParent") || txt.Contains("ItemContainerGenerator") || txt.Contains("AddVisualChild") ||
-                                     txt.Contains("HwndHost.BuildWindow"));
+                    bool structural = AdaptiveLayoutPolicy.IsStructuralWpfFault(txt);
+                    if(structural)CommandStripSession.MarkAdaptiveFaulted(); // Flag only; no visual tree access during exception dispatch.
 
                     var dispatcher = s as Dispatcher;
                     var details = new StringBuilder();
@@ -38,19 +37,13 @@ namespace VKiPT.Utilities
                            .Append(" HResult=0x").Append(e.Exception == null ? "<null>" : e.Exception.HResult.ToString("X8"))
                            .Append(" TargetSite=").Append(e.Exception?.TargetSite?.ToString() ?? "<null>")
                            .Append(" Inner=").Append(e.Exception?.InnerException?.GetType().FullName ?? "<null>");
-                    if (reparent)
-                    {
-                        details.AppendLine();
-                        details.Append(BuildPaneDiagnostics());
-                    }
-
                     Write(e.Exception,
+                        structural ? "нативная компоновка WPF/Revit (только запись; мультилента отключена)" :
                         ours ? "интерфейс плагина (исключение погашено)" :
-                        reparent ? "перенос панели WPF (исключение погашено)" :
                         "интерфейс (не плагин, только запись)",
                         details.ToString());
 
-                    if (ours || reparent) e.Handled = true;
+                    if (ours && !structural) e.Handled = true;
                 };
 
                 System.Windows.Forms.Application.ThreadException += (s, e) => Write(e.Exception, "окно (исключение погашено)");
@@ -58,25 +51,6 @@ namespace VKiPT.Utilities
                     Write(e.ExceptionObject as Exception, "необработанное исключение процесса");
             }
             catch { }
-        }
-
-        static string BuildPaneDiagnostics()
-        {
-            var sb = new StringBuilder();
-            foreach (var key in new[] { "VKiPT.TasksPaneHost", "VKiPT.VisPaneHost" })
-            {
-                sb.Append("---- ").Append(key).AppendLine(" ----");
-                try
-                {
-                    var snapshot = AppDomain.CurrentDomain.GetData(key + ".Diagnostics") as Func<string>;
-                    sb.AppendLine(snapshot == null ? "Diagnostics callback unavailable." : snapshot());
-                }
-                catch (Exception ex)
-                {
-                    sb.Append("Diagnostics callback failed: ").Append(ex.GetType().FullName).Append(": ").AppendLine(ex.Message);
-                }
-            }
-            return sb.ToString();
         }
 
         public static void Write(Exception ex, string where) => Write(ex, where, null);
@@ -97,7 +71,16 @@ namespace VKiPT.Utilities
 
         public static void Safe(Action a, string where)
         {
-            try { a(); } catch (Exception ex) { Write(ex, where); }
+            try { a(); }
+            catch (Exception ex)
+            {
+                Write(ex, where);
+                if(AdaptiveLayoutPolicy.IsStructuralWpfFault(ex.ToString()))
+                {
+                    CommandStripSession.MarkAdaptiveFaulted();
+                    throw; // Do not continue in an inconsistent native/visual layout.
+                }
+            }
         }
     }
 }

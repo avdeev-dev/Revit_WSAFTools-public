@@ -12,20 +12,41 @@ namespace VKiPT.Utilities
         [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)]
         private static extern bool IsWindowVisible(IntPtr hwnd);
         [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+        [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsWindowEnabled(IntPtr hwnd);
+        [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetGUIThreadInfo(uint thread,ref GUIThreadInfo info);
+        [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetCursorPos(out NativePoint point);
+        [DllImport("user32.dll")] private static extern IntPtr GetCapture();
+        [StructLayout(LayoutKind.Sequential)] private struct NativePoint { internal int X,Y; }
+        [StructLayout(LayoutKind.Sequential)] private struct GUIThreadInfo
+        {
+            internal uint Size,Flags;
+            internal IntPtr Active,Focus,Capture,MenuOwner,MoveSize,Caret;
+            internal StripNative.RECT CaretRect;
+        }
+        internal static bool TryCursor(out int x,out int y)
+        {
+            bool ok=GetCursorPos(out var p);x=p.X;y=p.Y;return ok;
+        }
         [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd,uint flags);
         internal static bool RootedIn(IntPtr child,IntPtr owner) =>
             child!=IntPtr.Zero&&owner!=IntPtr.Zero&&GetAncestor(child,2)==owner;
         internal static bool PointerPressed() =>
-            (GetAsyncKeyState(1)&0x8000)!=0||(GetAsyncKeyState(2)&0x8000)!=0||
+            GetCapture()!=IntPtr.Zero||(GetAsyncKeyState(1)&0x8000)!=0||(GetAsyncKeyState(2)&0x8000)!=0||
             (GetAsyncKeyState(4)&0x8000)!=0||(GetAsyncKeyState(5)&0x8000)!=0||(GetAsyncKeyState(6)&0x8000)!=0;
 
         internal static bool Safe(IntPtr owner,Func<IntPtr,bool> isOwnPopup)
         {
-            if(!StripNative.IsWindow(owner)||!IsWindowVisible(owner)||StripNative.IsIconic(owner))return false;
+            if(!StripNative.IsWindow(owner)||!IsWindowVisible(owner)||!IsWindowEnabled(owner)||StripNative.IsIconic(owner))return false;
             var foreground=StripNative.GetForegroundWindow();
             if(foreground!=owner&&!isOwnPopup(foreground))return false;
-            StripNative.GetWindowThreadProcessId(owner,out uint pid);
-            if(pid==0)return false;
+            uint thread=StripNative.GetWindowThreadProcessId(owner,out uint pid);
+            if(pid==0||thread==0)return false;
+            var gui=new GUIThreadInfo{Size=(uint)Marshal.SizeOf(typeof(GUIThreadInfo))};
+            // GUI_INMOVESIZE, GUI_INMENUMODE, GUI_SYSTEMMENUMODE, GUI_POPUPMENUMODE.
+            if(!GetGUIThreadInfo(thread,ref gui)||(gui.Flags&0x1e)!=0||gui.MoveSize!=IntPtr.Zero)return false;
             bool safe=true;
             int visited=0;
             bool completed=EnumWindows((hwnd,_)=>{
