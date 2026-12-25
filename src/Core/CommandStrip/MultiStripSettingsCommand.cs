@@ -14,7 +14,7 @@ namespace VKiPT.Utilities
     {
         public Result Execute(ExternalCommandData data,ref string message,ElementSet elements)
         {
-            if(!CommandStripSession.Enabled||!CommandStripSession.SuspendAdaptiveForNativeOperation())return Result.Cancelled;
+            if(!CommandStripSession.Enabled||!CommandStripSession.MainMode||!CommandStripSession.SuspendAdaptiveForNativeOperation())return Result.Cancelled;
             var options=new[]{
                 new[]{"mine","Мои задачи"},new[]{"late","Просрочено"},new[]{"today","Сегодня"},new[]{"chips","Карточки со сроками"},
                 new[]{"new","Новая задача"},new[]{"all","Все задачи"},new[]{"refresh","Обновить задачи"},
@@ -30,15 +30,9 @@ namespace VKiPT.Utilities
                 var choice=new FluentChoice(d,values,index);stack.Children.Add(choice);return choice;
             }
             var density=Choice("Высота",new[]{"Стандартный","Компактный","Минимальный"},(int)StripLocal.LoadDensity());
-#if !REVIT2024
             var taskPosition=Choice("Лента задач",new[]{"Сверху","Снизу"},StripLocal.LoadTop(true)?0:1);
             var visPosition=Choice("Лента видимости",new[]{"Сверху","Снизу"},StripLocal.LoadTop(false)?0:1);
-#endif
             var lists=Choice("Списки видимости",new[]{"Полный","Компактный"},StripLocal.Read("command-strip-list.txt")=="compact"?1:0);
-#if REVIT2024
-            var safety=d.Text("Режим восстановления: одно плавающее окно при одном открытом виде. Закрепление, отдельные позиции и автоматическое открытие временно отключены.",12,d.Muted);
-            safety.TextWrapping=W.TextWrapping.Wrap;safety.Margin=new W.Thickness(5);stack.Children.Add(safety);
-#else
             C.CheckBox adaptive=null;
             if(AdaptiveLayoutPolicy.Supported(data.Application.Application.VersionNumber,data.Application.Application.VersionBuild))
             {
@@ -48,7 +42,6 @@ namespace VKiPT.Utilities
                 safety.TextWrapping=W.TextWrapping.Wrap;
                 safety.Margin=new W.Thickness(5);stack.Children.Add(safety);
             }
-#endif
             var groups=new C.Grid{Margin=new W.Thickness(0,8,0,4)};
             groups.ColumnDefinitions.Add(new C.ColumnDefinition());groups.ColumnDefinitions.Add(new C.ColumnDefinition());
             var taskList=new C.StackPanel();var visList=new C.StackPanel();
@@ -66,14 +59,10 @@ namespace VKiPT.Utilities
             d.SetActions("Применить",()=>{
                 foreach(var entry in checks)if(entry.Value.IsChecked==true)hidden.Remove(entry.Key);else hidden.Add(entry.Key);
                 StripLocal.SaveDensity((StripDensity)density.SelectedIndex);
-#if !REVIT2024
                 StripLocal.SaveTop(true,taskPosition.SelectedIndex==0);StripLocal.SaveTop(false,visPosition.SelectedIndex==0);
-#endif
                 StripLocal.Save("command-strip-list.txt",lists.SelectedIndex==0?"full":"compact");
                 StripLocal.SaveHiddenButtons(hidden,checks.ContainsKey("quick-favorites"));
-#if !REVIT2024
                 if(adaptive!=null)CommandStripSession.SetAdaptiveRequested(adaptive.IsChecked==true);
-#endif
                 CommandStripSession.ReloadSettings();return true;
             });
             return d.ShowDialog()==true?Result.Succeeded:Result.Cancelled;

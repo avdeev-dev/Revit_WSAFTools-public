@@ -21,7 +21,7 @@ namespace VKiPT.Utilities
         private readonly AdaptiveAttachGate gate=new AdaptiveAttachGate();
         private readonly List<AdaptivePaneHost> attached=new List<AdaptivePaneHost>();
         private long attachedAt;
-        private bool failed,disposed,changing,rollbackFailed,attachmentMarked,interrupted;
+        private bool failed,disposed,changing,rollbackFailed,attachmentMarked,interrupted,inputHooked;
         private string status="",attachedLayout="";
         private int activeIndex=-1;
 
@@ -30,7 +30,6 @@ namespace VKiPT.Utilities
             ui=app;this.factory=factory;
             input=InputManager.Current;
             gate.Suspend(clock.ElapsedMilliseconds);
-            input.PreProcessInput+=BeforeInput;
             try
             {
                 ui.ViewActivating+=OnViewActivating;
@@ -55,7 +54,7 @@ namespace VKiPT.Utilities
 
         private void BeforeInput(object sender,PreProcessInputEventArgs e)
         {
-            if(disposed||failed||!CommandStripSession.AdaptiveAllowed)return;
+            if(disposed||failed||attached.Count==0||!CommandStripSession.AdaptiveAllowed)return;
             var ev=e.StagingItem.Input;
             // Detach BEFORE WPF tab drag, splitter, ribbon/window or keyboard gestures
             // outside the strip. Native-only gestures remain outside this hook.
@@ -98,6 +97,7 @@ namespace VKiPT.Utilities
             if(hadAttachment)StripLocal.Log("ADAPTIVE detach begin: "+reason+"; panes="+attached.Count);
             try
             {
+                try{UnhookInput();}catch(Exception ex){ok=false;StripLocal.Log("ADAPTIVE input unhook "+ex.GetType().Name);}
                 for(int i=attached.Count-1;i>=0;i--)
                 {
                     try{if(!attached[i].Detach())ok=false;}
@@ -135,19 +135,20 @@ namespace VKiPT.Utilities
         internal bool Tick(UIApplication app)
         {
             if(disposed||failed||changing||!CommandStripSession.AdaptiveAllowed)return false;
+            if(!CommandStripSession.MainMode){Suspend("test mode");return false;}
             if(!AdaptiveLayoutPolicy.Supported(app.Application.VersionNumber,app.Application.VersionBuild))
             {Suspend();Report("unsupported Revit build; suspended");return false;}
             try
             {
                 var owner=app.MainWindowHandle;
-                if(!AdaptiveNativeGuard.Safe(owner,h=>attached.Any(p=>p.OwnsPopup(h))))
-                {Suspend();Report("suspended: foreground or secondary native window");return false;}
+                if(!AdaptiveNativeGuard.Safe(owner,h=>attached.Any(p=>p.OwnsPopup(h)),out string guardReason))
+                {Suspend();Report("suspended: "+guardReason);return false;}
                 if(BusyInput()&&(!AdaptiveNativeGuard.TryCursor(out int cursorX,out int cursorY)||
                     !attached.Any(h=>h.OwnsPointer(cursorX,cursorY))))
                 {Suspend();Report("suspended: pointer gesture");return false;}
                 var root=HwndSource.FromHwnd(owner)?.RootVisual as FrameworkElement;
                 if(root==null||root.GetType().FullName!="UIFramework.MainWindow"||!root.Dispatcher.CheckAccess())
-                {Suspend();return false;}
+                {Suspend();Report("suspended: main WPF root unavailable");return false;}
                 var panes=AdaptivePaneHost.FindPanes(root);
                 if(attached.Count>0)
                 {
@@ -185,7 +186,7 @@ namespace VKiPT.Utilities
                 if(candidates.Any(h=>h==null)||!TryMap(app,candidates,out _,out string sample))
                 {gate.Suspend(clock.ElapsedMilliseconds);Report("unrecognized or narrow layout; suspended");return false;}
                 // Include actual pane identity; do not attach after a same-size replacement.
-                if(!gate.Observe(sample,clock.ElapsedMilliseconds))return false;
+                if(!gate.Observe(sample,clock.ElapsedMilliseconds)){Report("waiting for stable layout");return false;}
                 // Prepare all WPF content before mutating any of Revit's grids.
                 attachedLayout=LayoutStamp(owner,candidates);
                 interrupted=false;
@@ -216,7 +217,8 @@ namespace VKiPT.Utilities
                     }
                 }
                 finally{changing=false;}
-                if(!committed){Suspend("attachment preflight changed");return false;}
+                if(!committed){Suspend("attachment preflight changed");Report("suspended: attachment preflight changed");return false;}
+                HookInput();
                 Report("attached "+attached.Count+" pane(s); waiting for geometry validation");
                 return true;
             }
@@ -256,6 +258,19 @@ namespace VKiPT.Utilities
             finally{foreach(var v in open)v.Dispose();}
         }
 
+        private void HookInput()
+        {
+            if(inputHooked)return;
+            input.PreProcessInput+=BeforeInput;
+            inputHooked=true;
+        }
+        private void UnhookInput()
+        {
+            if(!inputHooked)return;
+            input.PreProcessInput-=BeforeInput;
+            inputHooked=false;
+        }
+
         private void Unsubscribe()
         {
             // Each registration is cleaned independently, even after a partial constructor failure.
@@ -263,7 +278,7 @@ namespace VKiPT.Utilities
             {
                 try{action();}catch(Exception ex){CommandStripSession.MarkAdaptiveFaulted();CrashLog.Write(ex,"мультилента: снятие обработчика");}
             }
-            Remove(()=>input.PreProcessInput-=BeforeInput);
+            Remove(UnhookInput);
             Remove(()=>ui.ViewActivating-=OnViewActivating);
             Remove(()=>ui.ViewActivated-=OnViewActivated);
             Remove(()=>ui.DialogBoxShowing-=OnDialogShowing);

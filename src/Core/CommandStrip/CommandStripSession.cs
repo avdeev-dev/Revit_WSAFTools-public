@@ -12,6 +12,13 @@ namespace VKiPT.Utilities
     internal enum StripDensity { Standard, Compact, Minimal }
     internal static class StripLocal
     {
+        // Separate preference from the emergency recovery release; retain old crash markers.
+#if REVIT2024
+        internal const string AttachedFile="command-strip-attached-v2.txt";
+        internal const string ActivatedFile="command-strip-attachment-v2-ack.txt";
+#else
+        internal const string AttachedFile="command-strip-attached.txt";
+#endif
         private static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"VKiPT_Utilities");
         internal static void Log(string message)
         {
@@ -54,7 +61,7 @@ namespace VKiPT.Utilities
                     interrupted=true;
                     Log("ADAPTIVE previous process ended with an outstanding attachment; attachment disabled until explicitly enabled");
                     // Persist the safe preference before removing recovery evidence.
-                    File.WriteAllText(Path.Combine(Folder,"command-strip-attached.txt"),"0");
+                    File.WriteAllText(Path.Combine(Folder,AttachedFile),"0");
                     File.Delete(path);
                 }
             }
@@ -82,8 +89,8 @@ namespace VKiPT.Utilities
         }
         private static bool RecoverAttachedPreference()
         {
-            if(!RecoverInterruptedAttachment())return AdaptiveLayoutPolicy.DefaultAttached(Read("command-strip-attached.txt"));
-            Save("command-strip-attached.txt","0");
+            if(!RecoverInterruptedAttachment())return AdaptiveLayoutPolicy.DefaultAttached(Read(AttachedFile));
+            Save(AttachedFile,"0");
             return false;
         }
         internal static bool InitialAttached=>RecoverAttachedPreference();
@@ -121,7 +128,6 @@ namespace VKiPT.Utilities
         internal static CommandStripState LoadSections()=>CommandStripState.Parse(Read("command-strip-state.txt"));
         internal static void SaveSections(bool tasks,bool visibility)=>Save("command-strip-state.txt",new CommandStripState(tasks,visibility).ToStorage());
     }
-#if !REVIT2024
     // Session-pinned services: no new global handlers, no update while strip is live.
     internal sealed class CommandStripSession : IDisposable
     {
@@ -140,7 +146,7 @@ namespace VKiPT.Utilities
             if(!AdaptiveAllowed)return; // A restart is required after a layout/rollback fault.
             if(!value&&!SuspendAdaptiveForNativeOperation())return;
             adaptiveRequested=value;
-            StripLocal.Save("command-strip-attached.txt",value?"1":"0");
+            StripLocal.Save(StripLocal.AttachedFile,value?"1":"0");
             ReloadSettings();
         }
         // May be called from a dispatcher exception handler: set a flag only, never touch WPF here.
@@ -149,6 +155,17 @@ namespace VKiPT.Utilities
         {
             if(!AdaptiveAllowed)return false;
             return !(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession session)||session.adaptive==null||session.adaptive.Suspend("native command");
+        }
+        internal static bool MainMode
+        {
+            get
+            {
+#if REVIT2024
+                return !(AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.TestMode") is bool test&&test);
+#else
+                return true;
+#endif
+            }
         }
         internal static bool Enabled=>AppDomain.CurrentDomain.GetData("VKiPT.CommandStrip.Enabled") is bool value&&value;
         private readonly UIApplication ui;
@@ -173,7 +190,7 @@ namespace VKiPT.Utilities
         }
         internal static void Show(UIApplication app,bool tasksSection)
         {
-            if(!Enabled)return;
+            if(!Enabled||!MainMode)return;
             if(!AdaptiveAllowed)
             {
                 TaskDialog.Show("ВКиПТ","Мультилента остановлена после ошибки компоновки. Перезапустите Revit.");
@@ -188,7 +205,11 @@ namespace VKiPT.Utilities
         }
         internal static void Restore(UIApplication app)
         {
-            if(!Enabled||!AdaptiveAllowed||app==null||app.ActiveUIDocument==null)return;
+            if(!Enabled||!MainMode||!AdaptiveAllowed||app==null||app.ActiveUIDocument==null)return;
+#if REVIT2024
+            // Do not automatically reattach a saved recovery-era panel on the first launch.
+            if(StripLocal.Read(StripLocal.ActivatedFile)!="1")return;
+#endif
             if(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession existing&&!existing.disposed)return;
             var saved=StripLocal.LoadSections();
             if(!saved.Tasks&&!saved.Visibility)return;
@@ -198,7 +219,14 @@ namespace VKiPT.Utilities
         // Called by the Loader's existing Idling handler. Never subscribe to Idling from inside Idling.
         internal static void OnIdling(UIApplication app)
         {
-            if(!Enabled||app==null)return;
+            if(app==null)return;
+            if(!Enabled||!MainMode)
+            {
+                if(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession inactive&&!inactive.disposed)
+                    inactive.Dispose();
+                restoreAttempted=false;
+                return;
+            }
             if(!AdaptiveAllowed)
             {
                 // In particular, do not reopen after closing or changing documents.
@@ -206,7 +234,7 @@ namespace VKiPT.Utilities
                 if(!faultNoted)
                 {
                     faultNoted=true;
-                    StripLocal.Save("command-strip-attached.txt","0");
+                    StripLocal.Save(StripLocal.AttachedFile,"0");
                     StripLocal.Log("ADAPTIVE quarantined; restart required; attached preference disabled");
                 }
                 restoreAttempted=true;
@@ -239,7 +267,13 @@ namespace VKiPT.Utilities
                 if(!session.showTasks&&!session.showVisibility){session.Dispose();return;}
                 AppDomain.CurrentDomain.SetData(Key,session);
                 session.Open();
-                if(persist)StripLocal.SaveSections(session.showTasks,session.showVisibility);
+                if(persist&&!session.disposed)
+                {
+                    StripLocal.SaveSections(session.showTasks,session.showVisibility);
+#if REVIT2024
+                    StripLocal.Save(StripLocal.ActivatedFile,"1");
+#endif
+                }
             }
             catch(Exception ex)
             {
@@ -346,6 +380,7 @@ namespace VKiPT.Utilities
                     dirty=false;
                     return;
                 }
+                StripLocal.Log("ADAPTIVE not requested or unsupported build; owned-window mode");
                 CreateContents(false);
                 foreach(var v in contents)
                 {
@@ -480,5 +515,4 @@ namespace VKiPT.Utilities
             }
         }
     }
-#endif
 }

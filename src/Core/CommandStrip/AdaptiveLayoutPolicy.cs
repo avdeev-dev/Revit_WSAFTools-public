@@ -23,6 +23,9 @@ namespace VKiPT.Utilities
         internal static bool Supported(string version,string build) =>
             version=="2024" && (build=="20241105_1515(x64)" || build=="24.3.10.22");
 
+        internal static bool BlockSecondary(bool cloaked,bool noActivate,long width,long height) =>
+            !cloaked&&!noActivate&&width>=64&&height>=64;
+
         internal static bool ValidLayout(IReadOnlyList<StripScreenRect> panes)
         {
             if(panes==null||panes.Count<1||panes.Count>6)return false;

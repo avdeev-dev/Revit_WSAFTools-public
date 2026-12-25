@@ -1,4 +1,4 @@
-"""Static acceptance checks: archived layout contracts and active Revit 2024 recovery path."""
+"""Static acceptance checks: attached Revit 2024 layout, mode and recovery contracts."""
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
@@ -187,10 +187,16 @@ strip=read("src/Core/CommandStrip/StripView.cs")
 settings=read("src/Core/CommandStrip/MultiStripSettingsCommand.cs")
 assert 'if(AdaptiveRequested&&AdaptiveLayoutPolicy.Supported(' in session
 assert 'private static bool? adaptiveRequested;' in session and 'FaultKey=' in session
-assert 'VKiPT.Ribbon.TestMode' not in session and 'VKiPT.Ribbon.ExperimentalReady' not in session
+assert 'VKiPT.Ribbon.TestMode' in session and 'VKiPT.Ribbon.ExperimentalReady' not in session
+assert 'if(!Enabled||!MainMode)return;' in session and 'if(!Enabled||!MainMode||!AdaptiveAllowed' in session
+assert 'if(!Enabled||!MainMode)' in session and 'inactive.Dispose();' in session
+assert 'if(TestMode&&MainOnlyMultiribbonControl(id))return false;' in loader
+assert 'it.Visible=!items.Contains(it.Name)&&(!TestMode||!MainOnlyMultiribbonControl(it.Name));' in loader
+assert 'return id=="VKiPT_Tasks"||id=="VKiPT_VisPane"||id=="VKiPT_MultiStripSettings";' in loader
+assert '!CommandStripSession.MainMode' in settings
 assert 'CommandStripSession.StopAdaptive();' not in host
 assert 'adaptive.IsChecked==true' in settings and 'возможен сбой Revit' in settings and 'ТЕСТ — закрепить' not in settings
-assert 'input.PreProcessInput+=BeforeInput;' in adaptive and 'input.PreProcessInput-=BeforeInput)' in adaptive
+assert 'input.PreProcessInput+=BeforeInput;' in adaptive and 'input.PreProcessInput-=BeforeInput;' in adaptive
 assert 'ui.ViewActivated+=OnViewActivated;' in adaptive and 'ui.ViewActivated-=OnViewActivated)' in adaptive
 assert 'Idling+=' not in adaptive and 'Idling +=' not in adaptive
 assert 'if(activeIndex!=active)' in adaptive and 'attached[active].SetActive(true)' in adaptive
@@ -201,7 +207,7 @@ assert 'Grid.SetRow(document' in pane and 'grid.RowDefinitions.Remove(topRow)' i
 assert 'bool enabled=adaptiveActive&&' in strip and '!IsEnabled||!IsVisible' in strip
 assert 'AdaptiveLayoutPolicyTests.Run(Check);' in program and 'AdaptiveLayoutPolicy.cs' in read("tools/network-tests/NetworkTests.csproj")
 assert 'now-since>=1000' in policy and 'notBefore=now+1000' in policy
-print("PASS: retained historical adaptive implementation and pure policy tests (not active in Revit 2024)")
+print("PASS: active adaptive implementation and pure policy tests")
 
 # 4.8.23: suspend before native activation and dialog, no simultaneously live owned HWNDs.
 native=read("src/Core/CommandStrip/AdaptiveNativeGuard.cs")
@@ -214,7 +220,7 @@ assert "SetWindowPos(" not in native and "SetParent(" not in native and "EnableW
 assert "AdaptiveNativeGuard.RootedIn(host.Handle,owner)" in pane and "OwnsPopup" in strip
 assert session.index("adaptive=new AdaptiveStripSession")<session.index("CreateContents(false)") and "adaptive.Tick(app);\n                    return;" in session
 assert "if(!AdaptiveAllowed){Dispose();return;}" in session
-print("PASS: retained historical native guard source (not used by recovery session)")
+print("PASS: active native guard and layout validation")
 
 tags=read("src/Core/TagAlign/TagAlignService.cs")
 edge=read("src/Core/TagAlign/TagShelfEdge.cs")
@@ -230,7 +236,7 @@ crash=read("src/Core/Common/CrashLog.cs")
 assert "DefaultAttached(Read(" in session and "command-strip-attached.txt" in session
 assert "RecoverInterruptedAttachment()" in session and "FileMode.CreateNew" in session
 assert "Process.GetProcessById(pid)" in session and "process.StartTime.ToUniversalTime().Ticks==ticks" in session
-assert 'File.WriteAllText(Path.Combine(Folder,"command-strip-attached.txt"),"0")' in session
+assert 'File.WriteAllText(Path.Combine(Folder,AttachedFile),"0")' in session
 assert "StripLocal.BeginAttachment()" in adaptive and "StripLocal.EndAttachment()" in adaptive and "ok&&!rollbackFailed&&attachmentMarked" in adaptive
 assert adaptive.index("h.Prepare(factory")<adaptive.index("StripLocal.BeginAttachment()")<adaptive.index("h.Attach();")
 assert "candidates.All(h=>h.CanAttach(owner))" in adaptive and "HasOriginalNativeHost(owner)" in adaptive
@@ -243,45 +249,27 @@ assert "if (ours && !structural) e.Handled = true;" in crash and "IsStructuralWp
 assert "if(!AdaptiveAllowed)" in session and "restoreAttempted=true;" in session
 assert 'hidden.Add("quick-commands");' in session and 'Add("quick-commands",' not in strip
 assert 'choices["quick-commands"]' not in strip and 'new[]{"quick-commands",' not in settings
-print("PASS: retained historical attachment source and markers; native fault logging and hidden search")
+print("PASS: active attachment and crash markers; native fault logging and hidden search")
 
 
-# 4.8.25: active recovery build. The prior checks preserve dormant implementations
-# but must not be interpreted as runtime reachability in Revit 2024.
+# 4.8.26: only main-tab adaptive session is compiled, recovery kept for reference.
 import xml.etree.ElementTree as ET
-recovery=read("src/Core/CommandStrip/RecoveryCommandStripSession.cs")
 project=ET.fromstring(core_project)
 excluded={el.attrib["Remove"] for group in project.findall("ItemGroup")
           if group.attrib.get("Condition")=="'$(RevitVersion)' == '2024'"
           for el in group.findall("Compile") if "Remove" in el.attrib}
-assert {"CommandStrip/EmbeddedStrip.cs","CommandStrip/AdaptivePaneHost.cs",
-        "CommandStrip/AdaptiveStripSession.cs","CommandStrip/StripWindow.cs"} <= excluded
-assert "#if !REVIT2024\n    // Session-pinned services:" in session
-assert session.rstrip().endswith("#endif\n}")
-assert recovery.startswith("#if REVIT2024\n") and recovery.rstrip().endswith("#endif")
-# No private host manipulation, input interception or view event subscriptions.
-import re
-runtime=re.sub(r"//[^\n]*","",recovery)
-for forbidden in ("AdaptiveStripSession", "AdaptivePaneHost", "StripWindow", "HwndHost",
-                  "SetWindowPos", "SetParent", "HwndSource", "InputManager", "PreProcessInput",
-                  "DrawingAreaExtents", "GetWindowRectangle", "AdaptiveNativeGuard", "Grid.SetRow",
-                  "ViewActivating", "ViewActivated", "DialogBoxShowing", "Idling+=",
-                  "StripLocal.LoadSections", "StripLocal.SaveSections", "StripLocal.InitialAttached"):
-    assert forbidden not in runtime, "Unsafe recovery runtime token: "+forbidden
-assert "internal static bool AdaptiveRequested=>false;" in runtime
-assert "internal static void Restore(UIApplication app) { }" in runtime
-assert "views.Count==1&&views[0].ViewId==active.Id" in runtime
-assert "if(!SingleView(app))" in runtime and "SingleViewMessage" in runtime
-assert runtime.index("if(!SingleView(app))")<runtime.index("session=new CommandStripSession")
-assert "if(!SameView(app)||!SingleView(app))" in runtime and "Dispose();" in runtime
-assert "new WindowInteropHelper(w).Owner=app.MainWindowHandle" in runtime and "w.Show();" in runtime
-assert "ShowActivated=false" in runtime and "Topmost=false" in runtime
-assert "WindowStyle=WindowStyle.SingleBorderWindow" in runtime
-assert "recoveryWindow:true" in runtime and "if(hover&&!adaptiveCopy&&!recoveryWindow)" in strip
-assert "bool transparent=!adaptiveCopy&&!recoveryWindow" in strip
-assert "#if REVIT2024\n            var safety=" in settings
-assert "Закрепление, отдельные позиции и автоматическое открытие временно отключены" in settings
+assert {"CommandStrip/EmbeddedStrip.cs","CommandStrip/RecoveryCommandStripSession.cs"} <= excluded
+assert not excluded.intersection({"CommandStrip/AdaptivePaneHost.cs","CommandStrip/AdaptiveStripSession.cs","CommandStrip/StripWindow.cs"})
+assert "#if !REVIT2024\n    // Session-pinned services:" not in session
+assert 'command-strip-attached-v2.txt' in session and 'command-strip-attachment-v2-ack.txt' in session
+assert 'if(StripLocal.Read(StripLocal.ActivatedFile)!="1")return;' in session
+assert 'StripLocal.Save(StripLocal.ActivatedFile,"1");' in session
+assert 'if(!CommandStripSession.MainMode){Suspend("test mode");return false;}' in adaptive
+assert adaptive.index('if(!committed){Suspend(')<adaptive.index('HookInput();')
+assert 'Remove(UnhookInput);' in adaptive and 'try{UnhookInput();}' in adaptive
+assert 'attached.Count==0' in adaptive and 'out string guardReason' in adaptive
+assert 'BlockSecondary(cloaked,noActivate' in native and 'DwmGetWindowAttribute(' in native
+assert 'taskPosition=Choice' in settings and 'visPosition=Choice' in settings
+assert 'bool transparent=!adaptiveCopy&&!recoveryWindow' in strip
 assert '#if !REVIT2024\n            try { if (Permissions.Allowed("VisPane")) VisApp.Ensure(app);' in host
-assert 'hidden.Add("quick-commands");' in session
-assert "RECOVERY window shown" in recovery and "RECOVERY stopped; no automatic reopen" in recovery
-print("PASS: active Revit 2024 recovery path excludes layout hosts, no global input/view hooks, no auto-restore, explicit one-open-view guard and ordinary owned WPF window")
+print("PASS: active main-only Revit 2024 attachment, explicit first launch, crash recovery, exact native layout guard and input hook lifecycle")

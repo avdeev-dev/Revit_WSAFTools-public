@@ -502,8 +502,18 @@ namespace VKiPT.Utilities.Loader
             return _toolsRegistry != null && (!_toolsRegistry.TryGetKind(FeatureKeys.Normalize(target), out kind) || kind == ToolKind.Retired);
         }
 
+        private static bool MainOnlyMultiribbonControl(string id)
+        {
+#if REVIT2024
+            return id=="VKiPT_Tasks"||id=="VKiPT_VisPane"||id=="VKiPT_MultiStripSettings";
+#else
+            return false;
+#endif
+        }
+
         internal static bool ModeAllows(string id)
         {
+            if(TestMode&&MainOnlyMultiribbonControl(id))return false;
             if (_toolsRegistry == null) return true;
             if (!ButtonTargets.TryGetValue(id, out var target)) return false;
             return _toolsRegistry.IsVisible(FeatureKeys.Normalize(target), TestMode ? ToolMode.Test : ToolMode.Work);
@@ -554,10 +564,10 @@ namespace VKiPT.Utilities.Loader
                 {
                     try
                     {
-                        it.Visible=!items.Contains(it.Name);
+                        it.Visible=!items.Contains(it.Name)&&(!TestMode||!MainOnlyMultiribbonControl(it.Name));
                     }catch{}
                     if(it is PulldownButton pd)
-                        foreach(var c in pd.GetItems())try{c.Visible=!items.Contains(c.Name);}catch{}
+                        foreach(var c in pd.GetItems())try{c.Visible=!items.Contains(c.Name)&&(!TestMode||!MainOnlyMultiribbonControl(c.Name));}catch{}
                 }
             }
         }

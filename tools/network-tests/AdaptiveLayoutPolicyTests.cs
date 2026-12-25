@@ -16,6 +16,11 @@ internal static class AdaptiveLayoutPolicyTests
             AdaptiveLayoutPolicy.IsStructuralWpfFault("MS.Win32.UnsafeNativeMethods.GetParent(HandleRef)")&&
             AdaptiveLayoutPolicy.IsStructuralWpfFault("System.Windows.FrameworkElement.ChangeLogicalParent")&&
             !AdaptiveLayoutPolicy.IsStructuralWpfFault("VKiPT.Utilities.TagAlignService.Align"),"adaptive critical WPF structural fault classification");
+        check(AdaptiveLayoutPolicy.BlockSecondary(false,false,100,100)&&
+            !AdaptiveLayoutPolicy.BlockSecondary(true,false,1000,1000)&&
+            !AdaptiveLayoutPolicy.BlockSecondary(false,true,1000,1000)&&
+            !AdaptiveLayoutPolicy.BlockSecondary(false,false,63,1000),
+            "adaptive secondary windows: only significant activatable visible surfaces block");
         var left=new StripScreenRect(-1200,100,-600,900);
         var right=new StripScreenRect(-600,100,0,900);
         var bottom=new StripScreenRect(0,500,600,900);
