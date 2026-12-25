@@ -1,5 +1,8 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Interop;
 
 namespace VKiPT.Utilities
 {
@@ -37,6 +40,43 @@ namespace VKiPT.Utilities
             bool ok=GetCursorPos(out var p);x=p.X;y=p.Y;return ok;
         }
         [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd,uint flags);
+        internal sealed class FloatingDocument
+        {
+            internal IntPtr Handle;
+            internal FrameworkElement Root;
+            internal StripScreenRect Bounds;
+        }
+        // All inspection is on Revit's UI thread and only for visible same
+        // thread/process top-level HWNDs. No title or arbitrary class bypass.
+        internal static FloatingDocument[] FindFloatingDocuments(IntPtr owner,IReadOnlyList<StripScreenRect> views)
+        {
+            var result=new List<FloatingDocument>();
+            if(!StripNative.IsWindow(owner)||!IsWindowEnabled(owner))return result.ToArray();
+            uint thread=StripNative.GetWindowThreadProcessId(owner,out uint pid);
+            var foreground=StripNative.GetForegroundWindow();
+            if(thread==0||pid==0||StripNative.GetWindowThreadProcessId(foreground,out uint fgPid)!=thread||fgPid!=pid)
+                return result.ToArray();
+            var gui=new GUIThreadInfo{Size=(uint)Marshal.SizeOf(typeof(GUIThreadInfo))};
+            if(!GetGUIThreadInfo(thread,ref gui)||(gui.Flags&0x1e)!=0||gui.MoveSize!=IntPtr.Zero)return result.ToArray();
+            int visited=0;
+            bool complete=EnumWindows((hwnd,_)=>{
+                if(++visited>4096||result.Count>6)return false;
+                try
+                {
+                    if(hwnd==owner||!IsWindowVisible(hwnd)||!IsWindowEnabled(hwnd)||StripNative.IsIconic(hwnd)||
+                       StripNative.GetWindowThreadProcessId(hwnd,out uint other)!=thread||other!=pid||
+                       (GetWindowLong(hwnd,-20)&0x08000000)!=0||
+                       (DwmGetWindowAttribute(hwnd,14,out int cloak,sizeof(int))==0&&cloak!=0))return true;
+                    // Current dispatcher HwndSource only; no reflection into a dialog.
+                    if(!(HwndSource.FromHwnd(hwnd)?.RootVisual is FrameworkElement root))return true;
+                    if(AdaptivePaneHost.TryFloatingBounds(root,hwnd,views,out var bounds))
+                        result.Add(new FloatingDocument{Handle=hwnd,Root=root,Bounds=bounds});
+                    return true;
+                }
+                catch{return true;} // Unrecognized root remains blocked by Safe.
+            },IntPtr.Zero);
+            return complete&&result.Count<=6?result.ToArray():Array.Empty<FloatingDocument>();
+        }
         internal static bool RootedIn(IntPtr child,IntPtr owner) =>
             child!=IntPtr.Zero&&owner!=IntPtr.Zero&&GetAncestor(child,2)==owner;
         internal static bool PointerPressed() =>
@@ -51,8 +91,8 @@ namespace VKiPT.Utilities
         }
 
         // No app-specific process names, window titles, managed reflection, or
-        // UI mutations. Revit's floating AvalonDock/HwndHost windows and unknown
-        // native content must never pass the auxiliary-window exception.
+        // UI mutations. Real document windows are validated separately;
+        // unknown native content must never pass the auxiliary-window exception.
         private static bool OrdinaryChildTree(IntPtr root,uint thread,uint pid,out string diagnostic)
         {
             bool ordinary=true;
@@ -77,10 +117,10 @@ namespace VKiPT.Utilities
         // Existing, validated grids are not changed merely because the user
         // switched apps, opened a menu or interacted with a modeless window.
         // While Revit is not ready to inspect, keep the attachment unchanged.
-        internal static bool CanInspectAttached(IntPtr owner,Func<IntPtr,bool> isOwnPopup,out bool otherForeground)
+        internal static bool CanInspectAttached(IntPtr owner,Func<IntPtr,bool> isOwnPopup,out bool otherForeground,Func<IntPtr,bool> isDocument=null)
         {
             var foreground=StripNative.GetForegroundWindow();
-            otherForeground=foreground!=owner&&!isOwnPopup(foreground);
+            otherForeground=foreground!=owner&&!isOwnPopup(foreground)&&!(isDocument?.Invoke(foreground)??false);
             if(otherForeground||!StripNative.IsWindow(owner)||!IsWindowVisible(owner)||
                 !IsWindowEnabled(owner)||StripNative.IsIconic(owner))return false;
             uint thread=StripNative.GetWindowThreadProcessId(owner,out uint pid);
@@ -89,13 +129,13 @@ namespace VKiPT.Utilities
         }
 
         internal static bool Safe(IntPtr owner,Func<IntPtr,bool> isOwnPopup) => Safe(owner,isOwnPopup,out _);
-        internal static bool Safe(IntPtr owner,Func<IntPtr,bool> isOwnPopup,out string reason)
+        internal static bool Safe(IntPtr owner,Func<IntPtr,bool> isOwnPopup,out string reason,Func<IntPtr,bool> isDocument=null)
         {
             reason="main window unavailable or disabled";
             if(!StripNative.IsWindow(owner)||!IsWindowVisible(owner)||!IsWindowEnabled(owner)||StripNative.IsIconic(owner))return false;
             var foreground=StripNative.GetForegroundWindow();
             reason="another foreground window";
-            if(foreground!=owner&&!isOwnPopup(foreground))return false;
+            if(foreground!=owner&&!isOwnPopup(foreground)&&!(isDocument?.Invoke(foreground)??false))return false;
             uint thread=StripNative.GetWindowThreadProcessId(owner,out uint pid);
             reason="main GUI thread unavailable";
             if(pid==0||thread==0)return false;
@@ -111,7 +151,7 @@ namespace VKiPT.Utilities
                     if(++visited>4096){safe=false;return false;}
                     if(hwnd==owner||!IsWindowVisible(hwnd))return true;
                     uint otherThread=StripNative.GetWindowThreadProcessId(hwnd,out uint other);
-                    if(other!=pid||isOwnPopup(hwnd))return true;
+                    if(other!=pid||isOwnPopup(hwnd)||(isDocument?.Invoke(hwnd)??false))return true;
                     // Cloaked and explicitly non-activating surfaces are not interactive views.
                     // Keep the conservative check for every significant activatable window
                     // in the Revit process, including floating documents on another thread.
@@ -135,7 +175,8 @@ namespace VKiPT.Utilities
                             OrdinaryChildTree(hwnd,thread,pid,out detail);
                         if(AdaptiveLayoutPolicy.IgnoreInactiveWinForms(name,sameThread,interacting,ordinary))
                         {ignoredHelpers++;return true;}
-                        safe=false;blocked="secondary activatable window class="+(name??"unavailable")+
+                        string rootType=sameThread?(HwndSource.FromHwnd(hwnd)?.RootVisual?.GetType().FullName??"unavailable"):"other thread";
+                        safe=false;blocked="secondary activatable window class="+(name??"unavailable")+"; root="+rootType+
                             "; same UI thread="+sameThread+"; active input="+interacting+
                             (string.IsNullOrEmpty(detail)?"":"; "+detail);
                         return false;

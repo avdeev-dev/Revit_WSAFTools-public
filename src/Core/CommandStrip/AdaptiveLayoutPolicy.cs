@@ -94,6 +94,50 @@ namespace VKiPT.Utilities
             return index>=0;
         }
 
+        // Window geometry is screen-pixel data. Detached documents are
+        // admitted only after separate process/thread/ownership/host proof.
+        internal static bool FloatingRootType(string name) =>
+            name=="Xceed.Wpf.AvalonDock.Controls.LayoutDocumentFloatingWindowControl";
+        internal static bool Contains(StripScreenRect outer,StripScreenRect inner,int tolerance=0) =>
+            outer.Valid&&inner.Valid&&(long)inner.Left>=outer.Left-(long)tolerance&&
+            (long)inner.Top>=outer.Top-(long)tolerance&&(long)inner.Right<=outer.Right+(long)tolerance&&
+            (long)inner.Bottom<=outer.Bottom+(long)tolerance;
+        internal static bool SameViewArea(StripScreenRect a,StripScreenRect b) =>
+            a.Valid&&b.Valid&&Overlap(a,b)>=Area(a)*0.80&&Overlap(a,b)>=Area(b)*0.80;
+        internal static bool TryFloatingBounds(StripScreenRect window,StripScreenRect nativeHost,bool exactRoot,
+            IReadOnlyList<StripScreenRect> views,out StripScreenRect bounds)
+        {
+            bounds=default(StripScreenRect);
+            if(!window.Valid||views==null||views.Count==0||(!nativeHost.Valid&&!exactRoot))return false;
+            foreach(var r in views)
+            {
+                if(!Contains(window,r,6)||r.Width<280||r.Height<160)continue;
+                if(nativeHost.Valid ? !SameViewArea(nativeHost,r) : Area(r)<Area(window)*0.65)continue;
+                if(bounds.Valid&&!bounds.Equals(r)){bounds=default(StripScreenRect);return false;}
+                bounds=r;
+            }
+            return bounds.Valid;
+        }
+        // Select a visible surface by geometry; overlapping windows are
+        // disambiguated only by a proven foreground document HWND.
+        internal static bool TrySurface(StripScreenRect active,IReadOnlyList<StripScreenRect> rects,
+            IReadOnlyList<long> owners,long foreground,out int index)
+        {
+            index=-1;
+            if(rects==null||owners==null||rects.Count!=owners.Count||rects.Count>12)return false;
+            int count=0,preferred=-1,preferredCount=0;
+            for(int i=0;i<rects.Count;i++)
+            {
+                if(!SameViewArea(active,rects[i]))continue;
+                count++;index=i;
+                if(owners[i]==foreground){preferred=i;preferredCount++;}
+            }
+            if(count==1)return true;
+            if(preferredCount==1&&foreground!=0){index=preferred;return true;}
+            index=-1;return false;
+        }
+        internal static bool KeepOnActivation(bool sameDocument,bool validated,long oldId,long targetId,int oldSurface,int targetSurface) =>
+            sameDocument&&validated&&oldSurface>=0&&targetSurface>=0&&(oldId==targetId||oldSurface!=targetSurface);
         internal static bool Compact(int paneCount,double width) => paneCount>1 || width<620;
         private static double Area(StripScreenRect r)=>(double)r.Width*r.Height;
         private static double Overlap(StripScreenRect a,StripScreenRect b)=>
@@ -105,14 +149,16 @@ namespace VKiPT.Utilities
     {
         private string previous;
         private long since,notBefore;
-        internal void Suspend(long now){previous=null;notBefore=now+500;}
+        private bool fast;
+        internal void Suspend(long now){previous=null;fast=false;notBefore=now+500;}
+        internal void AfterViewActivation(long now){previous=null;fast=true;notBefore=now+100;}
         internal bool Observe(string sample,long now)
         {
             if(string.IsNullOrEmpty(sample)){Suspend(now);return false;}
             if(now<notBefore)return false;
             if(!string.Equals(sample,previous,StringComparison.Ordinal))
             {previous=sample;since=now;return false;}
-            return now-since>=450;
+            return now-since>=(fast?150:450);
         }
     }
 }

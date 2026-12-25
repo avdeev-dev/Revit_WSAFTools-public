@@ -199,21 +199,21 @@ assert 'adaptive.IsChecked==true' in settings and 'возможен сбой Rev
 assert 'input.PreProcessInput+=BeforeInput;' in adaptive and 'input.PreProcessInput-=BeforeInput;' in adaptive
 assert 'ui.ViewActivated+=OnViewActivated;' in adaptive and 'ui.ViewActivated-=OnViewActivated)' in adaptive
 assert 'Idling+=' not in adaptive and 'Idling +=' not in adaptive
-assert 'if(activeIndex!=active)' in adaptive and 'attached[active].SetActive(true)' in adaptive
+assert 'if(activeIndex!=active||activeFloating!=floatActive)' in adaptive and 'attached[active].SetActive(true)' in adaptive
 assert 'foreach(var h in attached)h.SetActive(false)' in adaptive and 'MarkAdaptiveFaulted()' in adaptive
-assert 'TryMap(app,candidates' in adaptive and 'GeometrySeparated(owner)' in adaptive
+assert 'TryMap(snapshot,owner,candidates' in adaptive and 'GeometrySeparated(owner)' in adaptive
 assert 'SetParent(' not in pane and 'EnableWindow(' not in pane and 'UpdateLayout(' not in pane
 assert 'Grid.SetRow(document' in pane and 'grid.RowDefinitions.Remove(topRow)' in pane
 assert 'bool enabled=adaptiveActive&&' in strip and '!IsEnabled||!IsVisible' in strip
 assert 'AdaptiveLayoutPolicyTests.Run(Check);' in program and 'AdaptiveLayoutPolicy.cs' in read("tools/network-tests/NetworkTests.csproj")
-assert 'now-since>=450' in policy and 'notBefore=now+500' in policy
+assert 'now-since>=(fast?150:450)' in policy and 'notBefore=now+500' in policy
 print("PASS: active adaptive implementation and pure policy tests")
 
 # 4.8.23: suspend before native activation and dialog, no simultaneously live owned HWNDs.
 native=read("src/Core/CommandStrip/AdaptiveNativeGuard.cs")
 for event,handler in (("ViewActivating","OnViewActivating"),("ViewActivated","OnViewActivated"),("DialogBoxShowing","OnDialogShowing")):
     assert f"ui.{event}+={handler};" in adaptive and f"ui.{event}-={handler})" in adaptive
-assert "BeforeNativeChange" in adaptive and "try{Suspend(reason);}" in adaptive
+assert "BeforeNativeChange" in adaptive and "Suspend(reason);" in adaptive
 assert "AdaptiveNativeGuard.Safe(owner" in adaptive and "AdaptiveNativeGuard.PointerPressed()" in adaptive
 assert "EnumWindows(" in native and "GetAncestor(" in native and "GetAsyncKeyState(" in native
 assert "SetWindowPos(" not in native and "SetParent(" not in native and "EnableWindow(" not in native
@@ -291,7 +291,7 @@ assert 'binding.BeforeExecuted+=OnBeforeLayoutCommand' in adaptive and 'RemoveAd
 assert 'binding.Executed+=' not in adaptive and 'binding.CanExecute+=' not in adaptive
 assert 'AdaptiveLayoutPolicy.IsDockingControl(node.GetType().FullName)' in adaptive and 'if(!docking)return;' in adaptive
 assert 'Suspend("outside input")' not in adaptive and 'KeyEventArgs key' not in adaptive
-assert 'else if(!AdaptiveNativeGuard.CanInspectAttached' in adaptive and 'if(otherForeground)foreach(var h in attached)h.CloseMenus();' in adaptive
+assert 'else if(!AdaptiveNativeGuard.CanInspectAttached' in adaptive and 'foreach(var h in attached)h.CloseMenus();' in adaptive
 assert 'waiting for resized layout' in adaptive and 'Suspend("suspended: outer pane resized' not in adaptive
 assert 'PendingFirstPresentation' in adaptive and 'ADAPTIVE open request still pending' in session
 assert 'e.SetRaiseWithoutDelay();' in loader and 'CommandStripIdlePolicy.NeedsIdle(now,due,System.Diagnostics.Stopwatch.Frequency)' in loader
@@ -301,3 +301,17 @@ assert 'SaveHoverMenus(hoverChoice.IsChecked==true)' in strip and 'if(!hoverMenu
 assert 'CornerRadius=transparent?StripFluentStyle.FlyoutRadius:new CornerRadius(0)' in strip
 assert 'if(!adaptiveCopy&&!recoveryWindow&&flyout.AllowsTransparency' in strip
 print("PASS: targeted docking protection, bounded idle, idempotent pending opening, configurable hover and transparent rounded popups")
+
+# 4.8.29: independently owned strips for verified detached documents.
+floating=read("src/Core/CommandStrip/FloatingStripHost.cs")
+assert "FindFloatingDocuments(owner,snapshot.Rects.Values.ToArray())" in adaptive
+assert "AdaptivePaneHost.TryFloatingBounds(root,hwnd,views" in native and "other!=pid" in native
+assert "SameViewArea(nativeHost,r)" in policy and "(!nativeHost.Valid&&!exactRoot)" in policy
+assert "new WindowInteropHelper(w).Owner=owner" in floating and "new StripWindow(owner,v,false)" in floating
+assert "SetParent(" not in floating and "Grid.SetRow(" not in floating and "SetWindowPos(" not in floating
+assert "AdaptiveLayoutPolicy.KeepOnActivation" in adaptive and "gate.AfterViewActivation" in adaptive
+assert "visibleViews.TryGetValue(target.Id.Value" in adaptive and "pair.Value.Count==1" in adaptive
+assert "validationDelay=fastAttach?350:750" in adaptive and "layoutOperation" in adaptive
+assert "AdaptiveLayoutPolicy.TrySurface" in adaptive and "foreground.ToInt64()" in adaptive
+assert "CloseFloating();Suspend(\"dispose\")" in adaptive
+print("PASS: verified detached document ownership, no native layout writes outside main, visible-view fast switch")

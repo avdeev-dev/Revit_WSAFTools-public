@@ -67,11 +67,44 @@ internal static class AdaptiveLayoutPolicyTests
         check(AdaptiveLayoutPolicy.HoverEnabled("")&&AdaptiveLayoutPolicy.HoverEnabled("1")&&!AdaptiveLayoutPolicy.HoverEnabled("0"),"hover defaults on, explicit opt out");
         check(CommandStripIdlePolicy.Deadline(1000,1000)==4000&&CommandStripIdlePolicy.NeedsIdle(1000,4000,1000)&&!CommandStripIdlePolicy.NeedsIdle(4000,4000,1000)&&
             !CommandStripIdlePolicy.NeedsIdle(1000,5001,1000),"idle deadline bounded and expired requests stop");
+        // Detached desktop windows may occupy negative coordinates or overlap
+        // the main window. Only exact foreground evidence resolves overlap.
+        var floating=new StripScreenRect(1400,80,2400,920);
+        var floatingOuter=new StripScreenRect(1380,30,2420,940);
+        check(AdaptiveLayoutPolicy.TryFloatingBounds(floatingOuter,floating,false,new[]{left,floating},out var fit)&&fit.Equals(floating),
+            "detached document exact host and view geometry on another monitor");
+        check(AdaptiveLayoutPolicy.TryFloatingBounds(floatingOuter,default(StripScreenRect),true,new[]{floating},out _),
+            "exact AvalonDock floating document root and actual UIView");
+        check(!AdaptiveLayoutPolicy.TryFloatingBounds(floatingOuter,default(StripScreenRect),false,new[]{floating},out _),
+            "unknown secondary windows without a native document host remain blocked");
+        check(!AdaptiveLayoutPolicy.TryFloatingBounds(floatingOuter,floating,false,new[]{left},out _),
+            "native host without matching UIView cannot be treated as detached document");
+        check(!AdaptiveLayoutPolicy.TryFloatingBounds(floatingOuter,default(StripScreenRect),true,
+            new[]{floating,new StripScreenRect(1405,85,2395,915)},out _),"ambiguous detached view geometry rejected");
+        check(AdaptiveLayoutPolicy.TrySurface(floating,new[]{left,floating},new long[]{1,2},1,out var surface)&&surface==1,
+            "detached view maps even when ribbon foreground is main");
+        check(AdaptiveLayoutPolicy.TrySurface(left,new[]{left,left},new long[]{1,2},2,out surface)&&surface==1&&
+            !AdaptiveLayoutPolicy.TrySurface(left,new[]{left,left},new long[]{1,2},0,out _),
+            "overlapping desktop surfaces need foreground owner proof");
+        check(AdaptiveLayoutPolicy.KeepOnActivation(true,true,10,20,0,1)&&
+            AdaptiveLayoutPolicy.KeepOnActivation(true,true,10,10,0,0)&&
+            !AdaptiveLayoutPolicy.KeepOnActivation(true,true,10,20,0,0)&&
+            !AdaptiveLayoutPolicy.KeepOnActivation(false,true,10,20,0,1)&&
+            !AdaptiveLayoutPolicy.KeepOnActivation(true,false,10,20,0,1),
+            "only validated same-document already visible surface activation keeps strips");
+        check(AdaptiveLayoutPolicy.FloatingRootType("Xceed.Wpf.AvalonDock.Controls.LayoutDocumentFloatingWindowControl")&&
+            !AdaptiveLayoutPolicy.FloatingRootType("System.Windows.Window"),"exact detached document root allowlist");
         var gate=new AdaptiveAttachGate();
         check(!gate.Observe("A",0)&&!gate.Observe("A",449)&&gate.Observe("A",450),"initial safe layout needs two time-separated samples");
         check(!gate.Observe("B",500)&&!gate.Observe("B",949)&&gate.Observe("B",950),"changed layout must settle");
         gate.Suspend(1000);
         check(!gate.Observe("B",1499)&&!gate.Observe("B",1500)&&!gate.Observe("B",1949)&&gate.Observe("B",1950),"actual docking gesture resets stability");
         check(!gate.Observe(null,2000)&&!gate.Observe("B",2500),"adaptive invalid sample resets gate");
+        gate.AfterViewActivation(3000);
+        check(!gate.Observe("C",3099)&&!gate.Observe("C",3100)&&!gate.Observe("C",3249)&&gate.Observe("C",3250),
+            "ordinary view activation faster settle, still two separated samples");
+        gate.Suspend(3300);
+        check(!gate.Observe("C",3799)&&!gate.Observe("C",3800)&&!gate.Observe("C",4249)&&gate.Observe("C",4250),
+            "real layout suspension keeps conservative delay");
     }
 }

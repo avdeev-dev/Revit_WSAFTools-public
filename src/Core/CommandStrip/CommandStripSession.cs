@@ -342,9 +342,9 @@ namespace VKiPT.Utilities
             dirty=true;
             StripLocal.SaveSections(showTasks,showVisibility);
         }
-        private StripView Create(bool native,bool taskSection,bool visibilitySection,bool atTop,bool adaptiveCompact=false,bool adaptiveCopy=false)
+        private StripView Create(bool native,bool taskSection,bool visibilitySection,bool atTop,bool adaptiveCompact=false,bool adaptiveCopy=false,IntPtr owner=default(IntPtr))
         {
-            var v=new StripView(ui.MainWindowHandle,dark,native,tasks,visibility,taskSection,visibilitySection,atTop,adaptiveCompact,adaptiveCopy);
+            var v=new StripView(owner==IntPtr.Zero?ui.MainWindowHandle:owner,dark,native,tasks,visibility,taskSection,visibilitySection,atTop,adaptiveCompact,adaptiveCopy);
             v.CloseRequested+=()=>RequestClose(taskSection,visibilitySection);
             v.MoveRequested+=position=>{
                 if(taskSection)StripLocal.SaveTop(true,position);
@@ -363,17 +363,17 @@ namespace VKiPT.Utilities
                 if(showVisibility)contents.Add(Create(native,false,true,visTop));
             }
         }
-        private StripView[] CreateAdaptiveContents(bool compact)
+        private StripView[] CreateAdaptiveContents(IntPtr owner,bool compact,bool embedded)
         {
             bool taskTop=StripLocal.LoadTop(true),visTop=StripLocal.LoadTop(false);
             var result=new List<StripView>();
             try
             {
-                if(showTasks&&showVisibility&&taskTop==visTop)result.Add(Create(true,true,true,taskTop,compact,true));
+                if(showTasks&&showVisibility&&taskTop==visTop)result.Add(Create(embedded,true,true,taskTop,compact,true,owner));
                 else
                 {
-                    if(showTasks)result.Add(Create(true,true,false,taskTop,compact,true));
-                    if(showVisibility)result.Add(Create(true,false,true,visTop,compact,true));
+                    if(showTasks)result.Add(Create(embedded,true,false,taskTop,compact,true,owner));
+                    if(showVisibility)result.Add(Create(embedded,false,true,visTop,compact,true,owner));
                 }
                 return result.ToArray();
             }
@@ -411,7 +411,8 @@ namespace VKiPT.Utilities
                 if(showTasks)tasks?.RefreshStripTasks();
                 if(showVisibility)visibility?.PrepareStrip(app);
                 // Attached mode is the normal mode on the exact supported Revit build.
-                // Never create additional strip HWNDs while the attached mode is unsafe.
+                // Detached document strips are managed by the same adaptive session;
+                // no fallback on an unverified native context.
                 if(AdaptiveRequested&&AdaptiveLayoutPolicy.Supported(app.Application.VersionNumber,app.Application.VersionBuild))
                 {
                     try{adaptive=new AdaptiveStripSession(app,CreateAdaptiveContents);}

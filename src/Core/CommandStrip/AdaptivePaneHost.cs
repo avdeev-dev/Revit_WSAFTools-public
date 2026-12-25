@@ -51,6 +51,35 @@ namespace VKiPT.Utilities
             Walk(root).OfType<FrameworkElement>()
                 .Where(x=>x.GetType().FullName==PaneType&&x.IsLoaded&&x.IsVisible).ToArray();
 
+        // Read only: a floating document may use a different template than
+        // the main tab pane. Never add rows to that unknown template.
+        internal static bool TryFloatingBounds(FrameworkElement root,IntPtr hwnd,
+            IReadOnlyList<StripScreenRect> viewRects,out StripScreenRect bounds)
+        {
+            bounds=default(StripScreenRect);
+            if(root==null||!root.IsLoaded||!root.IsVisible||!root.Dispatcher.CheckAccess()||
+               !StripNative.GetWindowRect(hwnd,out var outer))return false;
+            var exact=AdaptiveLayoutPolicy.FloatingRootType(root.GetType().FullName);
+            var hosts=Walk(root).OfType<HwndHost>().Where(h=>h.IsVisible&&h.GetType().FullName==HostType).ToArray();
+            if(hosts.Length>1)return false;
+            StripScreenRect native=default(StripScreenRect);
+            if(hosts.Length==1)
+            {
+                var h=hosts[0];
+                if(h.Handle==IntPtr.Zero||!StripNative.IsWindow(h.Handle)||!AdaptiveNativeGuard.RootedIn(h.Handle,hwnd)||
+                   StripNative.GetWindowThreadProcessId(h.Handle,out uint hp)!=StripNative.GetWindowThreadProcessId(hwnd,out uint wp)||hp!=wp||
+                   !ReferenceEquals(PresentationSource.FromVisual(root),PresentationSource.FromVisual(h))||
+                   !StripNative.GetWindowRect(h.Handle,out var r))return false;
+                native=new StripScreenRect(r.Left,r.Top,r.Right,r.Bottom);
+            }
+            // An unknown WPF root requires a real Revit document host
+            // on the same thread. An exact
+            // AvalonDock document root can also be independently owned.
+            if(!exact&&!native.Valid)return false;
+            return AdaptiveLayoutPolicy.TryFloatingBounds(new StripScreenRect(outer.Left,outer.Top,outer.Right,outer.Bottom),
+                native,exact,viewRects,out bounds);
+        }
+
         internal static AdaptivePaneHost Inspect(FrameworkElement pane)
         {
             if(pane.ActualWidth<300||pane.ActualHeight<220||
