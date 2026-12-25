@@ -153,7 +153,9 @@ namespace VKiPT.Utilities
         {
             CrashLog.Install();
             UpdateAudit.Write("Запуск ядра " + VersionInfo.Version + "; Revit " + app.Application.VersionNumber);                                  // страховка от исключений интерфейса — с самого старта
+#if !REVIT2024
             try { if (Permissions.Allowed("VisPane")) VisApp.Ensure(app); } catch (Exception ex) { CrashLog.Write(ex, "видимость: запуск"); }
+#endif
             try { if (Permissions.Allowed("AutoInsulation") && ExperimentalMode.Enabled) AutoInsulation.Startup(app); else { AutoInsulation.Enabled=false; AutoInsulation.UpdateButton(); } } catch (Exception ex) { CrashLog.Write(ex, "автоизоляция: запуск"); }
             try { if (Permissions.Allowed("PipeAlignQuick")) PipeAlignQuick.Startup(app); } catch (Exception ex) { CrashLog.Write(ex, "выравнивание: запуск"); }
             try { ViewExportRibbon.Update(app); } catch (Exception ex) { CrashLog.Write(ex, "экспорт: список папок"); }

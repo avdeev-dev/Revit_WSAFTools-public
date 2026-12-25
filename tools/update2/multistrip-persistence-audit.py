@@ -1,4 +1,4 @@
-"""Static acceptance checks for multi-ribbon persistence and the single Idling pump."""
+"""Static acceptance checks: archived layout contracts and active Revit 2024 recovery path."""
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
@@ -23,14 +23,14 @@ required = (
 for item in required:
     if item not in session:
         raise SystemExit("Multi-ribbon persistence contract missing: " + item)
-    print("PASS: multi-ribbon state contract:", item)
+    print("PASS: preserved historical multi-ribbon state contract:", item)
 
 normalized_session = "".join(session.split())
 if "internalstaticvoidOnIdling(UIApplicationapp)" not in normalized_session or "current.Tick(app);" not in session:
     raise SystemExit("Core does not expose the shared Idling pump")
 if "ui.Idling+=Idle" in normalized_session or "ui.Idling-=Idle" in normalized_session or "IdlingEventArgs" in session:
     raise SystemExit("CommandStripSession must not subscribe to the Idling event it is running inside")
-print("PASS: Core session is ticked by the existing Loader callback; no nested Idling subscription")
+print("PASS: retained legacy source; no nested Idling subscription")
 
 if "public static void RestoreCommandStrip(UIApplication app)" not in host or "CommandStripSession.OnIdling(app)" not in host:
     raise SystemExit("TasksHost does not expose the shared Idling pump")
@@ -177,7 +177,7 @@ assert "ShowActivated=false" in window and "Topmost=false" in window
 assert "h!=new WindowInteropHelper(this).Handle" in window and "windowPid!=ownerPid" in window
 assert "String.Equals(previous,sample,StringComparison.Ordinal)" in gate
 assert "StripPlacementGateTests.Run(Check);" in program and "StripPlacementGate.cs" in read("tools/network-tests/NetworkTests.csproj")
-print("PASS: owned-window default, stable layout gate and guarded own HWND")
+print("PASS: retained historical owned-window implementation and pure gate tests")
 
 # 4.8.24: build-locked main multiribbon; no test-mode gate.
 adaptive=read("src/Core/CommandStrip/AdaptiveStripSession.cs")
@@ -201,7 +201,7 @@ assert 'Grid.SetRow(document' in pane and 'grid.RowDefinitions.Remove(topRow)' i
 assert 'bool enabled=adaptiveActive&&' in strip and '!IsEnabled||!IsVisible' in strip
 assert 'AdaptiveLayoutPolicyTests.Run(Check);' in program and 'AdaptiveLayoutPolicy.cs' in read("tools/network-tests/NetworkTests.csproj")
 assert 'now-since>=1000' in policy and 'notBefore=now+1000' in policy
-print("PASS: main adaptive mode, session-only fault gate, input/activation cleanup, active-view-only actions, guarded layout and rollback")
+print("PASS: retained historical adaptive implementation and pure policy tests (not active in Revit 2024)")
 
 # 4.8.23: suspend before native activation and dialog, no simultaneously live owned HWNDs.
 native=read("src/Core/CommandStrip/AdaptiveNativeGuard.cs")
@@ -214,7 +214,7 @@ assert "SetWindowPos(" not in native and "SetParent(" not in native and "EnableW
 assert "AdaptiveNativeGuard.RootedIn(host.Handle,owner)" in pane and "OwnsPopup" in strip
 assert session.index("adaptive=new AdaptiveStripSession")<session.index("CreateContents(false)") and "adaptive.Tick(app);\n                    return;" in session
 assert "if(!AdaptiveAllowed){Dispose();return;}" in session
-print("PASS: adaptive pre-activation/dialog detach, native secondary-window gate, no parallel fallback HWNDs, fail-closed fault")
+print("PASS: retained historical native guard source (not used by recovery session)")
 
 tags=read("src/Core/TagAlign/TagAlignService.cs")
 edge=read("src/Core/TagAlign/TagShelfEdge.cs")
@@ -243,4 +243,45 @@ assert "if (ours && !structural) e.Handled = true;" in crash and "IsStructuralWp
 assert "if(!AdaptiveAllowed)" in session and "restoreAttempted=true;" in session
 assert 'hidden.Add("quick-commands");' in session and 'Add("quick-commands",' not in strip
 assert 'choices["quick-commands"]' not in strip and 'new[]{"quick-commands",' not in settings
-print("PASS: primary attached multiribbon, restart-safe recovery marker, preflight/native host identity, document event cleanup, native layout fault logging and hidden search")
+print("PASS: retained historical attachment source and markers; native fault logging and hidden search")
+
+
+# 4.8.25: active recovery build. The prior checks preserve dormant implementations
+# but must not be interpreted as runtime reachability in Revit 2024.
+import xml.etree.ElementTree as ET
+recovery=read("src/Core/CommandStrip/RecoveryCommandStripSession.cs")
+project=ET.fromstring(core_project)
+excluded={el.attrib["Remove"] for group in project.findall("ItemGroup")
+          if group.attrib.get("Condition")=="'$(RevitVersion)' == '2024'"
+          for el in group.findall("Compile") if "Remove" in el.attrib}
+assert {"CommandStrip/EmbeddedStrip.cs","CommandStrip/AdaptivePaneHost.cs",
+        "CommandStrip/AdaptiveStripSession.cs","CommandStrip/StripWindow.cs"} <= excluded
+assert "#if !REVIT2024\n    // Session-pinned services:" in session
+assert session.rstrip().endswith("#endif\n}")
+assert recovery.startswith("#if REVIT2024\n") and recovery.rstrip().endswith("#endif")
+# No private host manipulation, input interception or view event subscriptions.
+import re
+runtime=re.sub(r"//[^\n]*","",recovery)
+for forbidden in ("AdaptiveStripSession", "AdaptivePaneHost", "StripWindow", "HwndHost",
+                  "SetWindowPos", "SetParent", "HwndSource", "InputManager", "PreProcessInput",
+                  "DrawingAreaExtents", "GetWindowRectangle", "AdaptiveNativeGuard", "Grid.SetRow",
+                  "ViewActivating", "ViewActivated", "DialogBoxShowing", "Idling+=",
+                  "StripLocal.LoadSections", "StripLocal.SaveSections", "StripLocal.InitialAttached"):
+    assert forbidden not in runtime, "Unsafe recovery runtime token: "+forbidden
+assert "internal static bool AdaptiveRequested=>false;" in runtime
+assert "internal static void Restore(UIApplication app) { }" in runtime
+assert "views.Count==1&&views[0].ViewId==active.Id" in runtime
+assert "if(!SingleView(app))" in runtime and "SingleViewMessage" in runtime
+assert runtime.index("if(!SingleView(app))")<runtime.index("session=new CommandStripSession")
+assert "if(!SameView(app)||!SingleView(app))" in runtime and "Dispose();" in runtime
+assert "new WindowInteropHelper(w).Owner=app.MainWindowHandle" in runtime and "w.Show();" in runtime
+assert "ShowActivated=false" in runtime and "Topmost=false" in runtime
+assert "WindowStyle=WindowStyle.SingleBorderWindow" in runtime
+assert "recoveryWindow:true" in runtime and "if(hover&&!adaptiveCopy&&!recoveryWindow)" in strip
+assert "bool transparent=!adaptiveCopy&&!recoveryWindow" in strip
+assert "#if REVIT2024\n            var safety=" in settings
+assert "Закрепление, отдельные позиции и автоматическое открытие временно отключены" in settings
+assert '#if !REVIT2024\n            try { if (Permissions.Allowed("VisPane")) VisApp.Ensure(app);' in host
+assert 'hidden.Add("quick-commands");' in session
+assert "RECOVERY window shown" in recovery and "RECOVERY stopped; no automatic reopen" in recovery
+print("PASS: active Revit 2024 recovery path excludes layout hosts, no global input/view hooks, no auto-restore, explicit one-open-view guard and ordinary owned WPF window")

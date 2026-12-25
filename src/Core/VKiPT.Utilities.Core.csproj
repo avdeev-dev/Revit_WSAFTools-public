@@ -41,6 +41,9 @@
   <!-- Revit 2024 crash mitigation: keep the previous experiment in source history, never load it in this Core. -->
   <ItemGroup Condition="'$(RevitVersion)' == '2024'">
     <Compile Remove="CommandStrip/EmbeddedStrip.cs" />
+    <Compile Remove="CommandStrip/AdaptivePaneHost.cs" />
+    <Compile Remove="CommandStrip/AdaptiveStripSession.cs" />
+    <Compile Remove="CommandStrip/StripWindow.cs" />
   </ItemGroup>
   <Import Project="..\..\tools\HotUpdateContract.targets" />
   <Import Project="../../tools/WFAS.HotContract.props" />

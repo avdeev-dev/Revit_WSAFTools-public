@@ -17,7 +17,7 @@ namespace VKiPT.Utilities
         private readonly Brush PopupSurface;
         private readonly ControlTemplate buttonTemplate;
         private Brush Surface=B("#E5E8EB"), ButtonFill;
-        private readonly bool darkTheme,adaptiveCompact,adaptiveCopy;
+        private readonly bool darkTheme,adaptiveCompact,adaptiveCopy,recoveryWindow;
         private bool adaptiveActive;
         private readonly Brush Ink=B("#172435"), Muted=B("#52647A"),
             BorderBrushSoft=B("#D9E1E9"), Accent=B("#1766BF"), BlueBg=B("#E6F0FC"),
@@ -61,9 +61,9 @@ namespace VKiPT.Utilities
         private readonly Dictionary<Button,Func<FrameworkElement>> menus=new Dictionary<Button,Func<FrameworkElement>>();
         private static string VisibilityGroupLabel(string key)
             =>key=="Связи"?"Связанные файлы":key=="РН связей"?"Рабочие наборы":key;
-        internal StripView(IntPtr owner, bool dark, bool embedded, TkApp taskService, VisApp visService,bool showTasks,bool showVisibility,bool? atTop=null,bool adaptiveCompact=false,bool adaptiveCopy=false)
+        internal StripView(IntPtr owner, bool dark, bool embedded, TkApp taskService, VisApp visService,bool showTasks,bool showVisibility,bool? atTop=null,bool adaptiveCompact=false,bool adaptiveCopy=false,bool recoveryWindow=false)
         {
-            this.adaptiveCompact=adaptiveCompact;this.adaptiveCopy=adaptiveCopy;adaptiveActive=!adaptiveCopy;
+            this.recoveryWindow=recoveryWindow;this.adaptiveCompact=adaptiveCompact;this.adaptiveCopy=adaptiveCopy;adaptiveActive=!adaptiveCopy;
             this.owner=owner; this.taskService=taskService; this.visService=visService; top=atTop??StripLocal.LoadTop(); density=adaptiveCompact?StripDensity.Minimal:StripLocal.LoadDensity();darkTheme=dark;
             this.showTasks=showTasks;this.showVisibility=showVisibility;
             fullLists=StripLocal.Read("command-strip-list.txt")!="compact";
@@ -112,7 +112,7 @@ namespace VKiPT.Utilities
             var move=Button("⇅",Muted,Surface);move.ToolTip="Переместить вверх / вниз";
             move.Click+=(s,e)=>{CloseMenu();if(MoveRequested!=null)MoveRequested(!top);else{top=!top;StripLocal.SaveTop(top);LayoutChanged?.Invoke();}};
             move.ToolTip=showTasks&&showVisibility?"Переместить обе ленты; раздельное положение — в настройках":"Переместить эту ленту вверх / вниз";
-            service.Children.Add(move);
+            if(!recoveryWindow)service.Children.Add(move);
             densityButton=Button("Размер",Muted,Surface);
             densityButton.Click+=(s,e)=>{
                 CloseMenu();
@@ -140,7 +140,7 @@ namespace VKiPT.Utilities
 
             flyoutBody=new Border {Background=PopupSurface,BorderBrush=BorderBrushSoft,BorderThickness=new Thickness(1),CornerRadius=StripFluentStyle.FlyoutRadius,Padding=new Thickness(12),MaxHeight=900,MinWidth=290,MaxWidth=1600,SnapsToDevicePixels=true,UseLayoutRounding=true};
             // WPF's normal transparent popup; animate only opacity, never geometry.
-            bool transparent=!adaptiveCopy&&!SystemParameters.HighContrast;
+            bool transparent=!adaptiveCopy&&!recoveryWindow&&!SystemParameters.HighContrast;
             flyout=new Popup {AllowsTransparency=transparent,StaysOpen=true,Child=flyoutBody,Placement=PlacementMode.Top,PopupAnimation=PopupAnimation.None};
             openTimer=new DispatcherTimer(DispatcherPriority.Input){Interval=TimeSpan.FromMilliseconds(90)};
             closeTimer=new DispatcherTimer(DispatcherPriority.Input){Interval=TimeSpan.FromMilliseconds(350)};
@@ -287,7 +287,7 @@ namespace VKiPT.Utilities
             if(adaptiveCompact)button.ToolTip=title;
             SizeStripButton(button);
             menus[button]=build;
-            if(hover&&!adaptiveCopy)
+            if(hover&&!adaptiveCopy&&!recoveryWindow)
             {
                 button.MouseEnter+=(s,e)=>{if(pinned)return;closeTimer.Stop();pending=button;pendingBuild=build;openTimer.Stop();openTimer.Start();};
                 button.MouseLeave+=(s,e)=>{if(ReferenceEquals(pending,button))openTimer.Stop();ScheduleClose();};
@@ -463,8 +463,8 @@ namespace VKiPT.Utilities
                 choice.Click+=(s,e)=>{StripLocal.SaveTop(taskSection,!position);CloseMenu();CommandStripSession.ReloadSettings();};
                 stack.Children.Add(choice);
             }
-            if(showTasks)PositionChoice(true,"Задачи");
-            if(showVisibility)PositionChoice(false,"Видимость");
+            if(!recoveryWindow&&showTasks)PositionChoice(true,"Задачи");
+            if(!recoveryWindow&&showVisibility)PositionChoice(false,"Видимость");
             var mode=Button(fullLists?"Список: полный":"Список: компактный",Accent,Surface);
             mode.Click+=(s,e)=>{
                 fullLists=!fullLists;StripLocal.Save("command-strip-list.txt",fullLists?"full":"compact");

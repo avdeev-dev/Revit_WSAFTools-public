@@ -59,7 +59,7 @@ print("PASS: link type, explicit workset settings, pending guard, wrapped names;
 # Multi-ribbon 2.0: experiment-only, click-to-load, transaction/API guards.
 assert 'advancedMenus=CommandStripSession.Enabled;' in strip
 assert 'if(advancedMenus)' in strip and 'QuickVisibilityMenu(true)' in strip
-assert 'AddMenu(row,"Группы связей ▾"' not in strip and 'if(hover&&!adaptiveCopy)' in strip
+assert 'AddMenu(row,"Группы связей ▾"' not in strip and 'if(hover&&!adaptiveCopy&&!recoveryWindow)' in strip
 assert 'if(advancedMenus!=CommandStripSession.Enabled)' in strip
 assert 'RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM' in app and 'InsulationLiningBase' in app
 assert 'RequireQuickVisibility();' in app and 'Bridge.TryRun(app=>' in app

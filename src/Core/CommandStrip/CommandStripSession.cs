@@ -121,6 +121,7 @@ namespace VKiPT.Utilities
         internal static CommandStripState LoadSections()=>CommandStripState.Parse(Read("command-strip-state.txt"));
         internal static void SaveSections(bool tasks,bool visibility)=>Save("command-strip-state.txt",new CommandStripState(tasks,visibility).ToStorage());
     }
+#if !REVIT2024
     // Session-pinned services: no new global handlers, no update while strip is live.
     internal sealed class CommandStripSession : IDisposable
     {
@@ -479,4 +480,5 @@ namespace VKiPT.Utilities
             }
         }
     }
+#endif
 }
