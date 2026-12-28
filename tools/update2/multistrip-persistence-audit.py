@@ -142,10 +142,14 @@ assert "edge.nb==previous" in riser_model and "gap <= U.Mm(1000)" not in riser_m
 assert "if(!p.Set(u.NewValue))" in riser_numbering and "t.Commit()!=TransactionStatus.Committed" in riser_command
 print("PASS: riser global continuity, lower anchor, floor-safe numbering and checked writes")
 
-assert "GwsRoutePlanner.FindShortest(start,end" in gws and "GwsRoutePlanner.PreferredShaftLot" in gws
+assert "GwsRoutePlanner.FindShortestWithEndpoints(start,end" in gws and "GwsRoutePlanner.PreferredShaftLot" in gws
+assert "CollectShaftSources(hostDoc)" in gws and "IsShaftObstacle(element)" in gws and "Envelope(parts)" in gws
+assert "clearanceUnverified" not in gws and "GwsRoutePlanner.FindShortest(start,end" not in gws
+assert 'of.AddItem(Button("VKiPT_RenameViews"' in loader and 'new PulldownButtonData("VKiPT_SheetsMenu"' not in loader
 assert "fixtureSlab.HasValue" in gws and "if(unreliable||result.Count==0)" not in gws
 assert "occupiedLabels" in gws_renderer and "НЕ трасса" in gws_renderer and "route.Unverified" in gws_renderer
-print("PASS: GWS non-orthogonal paths, shaft interior priority, local slab and separate diagnostic guides")
+assert "new RoutePoint(ToMm(route.Shaft.Point.X),ToMm(route.Shaft.Point.Y))" not in gws_renderer
+print("PASS: GWS non-orthogonal paths, all linked shafts, local endpoint clearance, no fictitious guides and standalone rename button")
 
 assert 'new PulldownButtonData("VKiPT_MultiStrip"' not in loader and 'CreateRibbonPanel(TabName, "Найти выбранное")' not in loader
 assert 'CreateRibbonPanel(TabName, "Мультилента")' not in loader
