@@ -169,7 +169,8 @@ namespace VKiPT.Utilities.GwsLength
             {
                 report=LogSender.SavePreview("WFAS GWS "+VersionInfo.Version+"\nУровень: "+analysis.LevelName+
                     "\nШахты: "+selectedShafts+"; приборы: "+analysis.FixtureCount+
-                    "\nПолы АР: "+analysis.FloorCount+"; плиты КР: "+analysis.SlabCount+"; препятствия: "+analysis.ObstacleCount+shaftDetails+assignments+unserved+issues+pairs+
+                    "\nПолы АР: "+analysis.FloorCount+"; плиты КР: "+analysis.SlabCount+"; препятствия: "+analysis.ObstacleCount+" (шахт: "+analysis.ShaftObstacleCount+")"+shaftDetails+assignments+unserved+issues+pairs+
+                    "\n\nШахты-препятствия по экземплярам связей (в диапазоне этажа):\n"+string.Join("\n",analysis.ShaftSources)+
                     "\n\nВсе замечания:\n"+string.Join("\n",analysis.Warnings));
             }
             catch(Exception ex){warnings+="\nНе удалось сохранить подробный отчёт: "+ex.Message;}
@@ -183,6 +184,7 @@ namespace VKiPT.Utilities.GwsLength
                     "Шахт, от которых найден хотя бы один маршрут: " + reachableShafts + "\n" +
                     "Шахт с приборами в том же лоте: " + matchingShafts + "\n" +
                     "Обнаружено сантехнических приборов: " + analysis.FixtureCount + "\n" +
+                    "Шахт-препятствий в диапазоне этажа: "+analysis.ShaftObstacleCount+"\n"+
                     "Допустимых маршрутов (все пары): " + analysis.RouteCount + "\n" +
                     "Назначено приборов уникальным шахтам: "+analysis.Assignments.Count+"\n" +
                     "Показано расчётных/диагностических пар: "+rendered.DisplayedRoutes+"; отметок непроверенных шахт: "+rendered.UnknownShaftNotes+"\n" +
@@ -191,7 +193,7 @@ namespace VKiPT.Utilities.GwsLength
                     "Приборов без допустимого маршрута: " + analysis.Unserved.Count + "\n" +
                     "Красным: подтверждённое превышение — " + rendered.FailedShafts + "\n" +
                     "Оранжевым: результат не определён — " + analysis.UnknownShaftIds.Count + "\n" +
-                    "Построено сегментов трасс: " + rendered.Lines + "; диагностических направлений (НЕ трассы): "+rendered.GuideLines+"; подписей: " + rendered.Notes + "\n" +
+                    "Построено сегментов трасс: " + rendered.Lines + "; прямые диагностические линии не строятся"+"; подписей: " + rendered.Notes + "\n" +
                     "Фильтр: " + rendered.FilterName +
                     shaftDetails + assignments + unserved + issues + warnings + (report==null?"":"\n\nПодробный расчёт: "+report)
             };

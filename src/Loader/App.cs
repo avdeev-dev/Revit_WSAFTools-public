@@ -233,19 +233,10 @@ namespace VKiPT.Utilities.Loader
                 ta.AddPushButton(Button("VKiPT_TagAlignSettings", "Настройки выравнивания", asm, typeof(TagAlignSettingsCommand), "settings",
                     "Зазор между марками, одинаковый шаг, порядок марок, выстраивать ли выноски."));
             }
-            var shMenu = of.AddItem(new PulldownButtonData("VKiPT_SheetsMenu", "Листы\nи виды")
-            {
-                ToolTip = "Разместить виды на новом листе; переименовать виды по маске.",
-                LargeImage = Icon("tosheet32.png"), Image = Icon("tosheet16.png")
-            }) as PulldownButton;
-            IconOf["VKiPT_SheetsMenu"] = "tosheet";
-            if (shMenu != null)
-            {
-                shMenu.AddPushButton(Button("VKiPT_ViewsToSheet", "Виды на новый лист", asm, typeof(ViewsToSheetCommand), "tosheet",
-                    "Выделите виды в диспетчере проекта — они будут размещены на новом листе (или каждый на своём): рамка, формат, " + "номер и имя по маске, SMNX_Группа вида и SMNX_Комплект. В Revit 2025+ — также в меню правой кнопки."));
-                shMenu.AddPushButton(Button("VKiPT_RenameViews", "Переименовать по маске", asm, typeof(RenameViewsCommand), "rename",
-                    "Выделите виды или листы в диспетчере проекта — пакетное переименование по маске с предпросмотром."));
-            }
+            of.AddItem(Button("VKiPT_ViewsToSheet", "Виды на\nновый лист", asm, typeof(ViewsToSheetCommand), "tosheet",
+                "Выделите виды в диспетчере проекта — разместить на новом листе."));
+            of.AddItem(Button("VKiPT_RenameViews", "Переименовать\nпо маске", asm, typeof(RenameViewsCommand), "rename",
+                "Анализ видов с редактируемым предлагаемым именем, предпросмотром и пакетным переименованием. Предварительное выделение не обязательно."));
 #if !REVIT2024
             _ctrlApp = app;
             app.Idling += RegisterContextMenuOnce;

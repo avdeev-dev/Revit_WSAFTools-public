@@ -32,11 +32,11 @@ namespace VKiPT.Utilities.GwsLength
         public string Error;
         public double GridStepMm;
         public int VisitedNodes;
+        public bool EndpointTransitions;
     }
 
     /// <summary>
-    /// Ограниченный ортогональный A* на регулярной сетке. Препятствия расширяются
-    /// на заданный зазор; сегменты маршрута никогда не проходят через их прямоугольники.
+    /// Поиск кратчайшей ломаной по графу видимости; прежний сеточный алгоритм сохранён для сравнения.
     /// </summary>
     public static class GwsRoutePlanner
     {
@@ -176,11 +176,46 @@ namespace VKiPT.Utilities.GwsLength
             return true;
         }
 
+        // Local endpoint transition: no collision with physical obstacles, except
+        // departure from the selected source shaft itself. Never relax the
+        // clearance along intermediate segments or an entire wall.
+        static bool EndpointVisible(RoutePoint a,RoutePoint b,IList<RouteRect> raw,IList<RouteRect> expanded,
+            int ownIndex,double clearance,bool fromStart,bool toGoal)
+        {
+            double length=Euclidean(a,b);
+            for(int i=0;i<raw.Count;i++)
+            {
+                if(!IntersectsRectangle(a,b,expanded[i]))continue;
+                bool ownExit=fromStart&&i==ownIndex&&IntersectsRectangle(a,a,raw[i])&&!IntersectsRectangle(b,b,raw[i]);
+                if(!ownExit&&IntersectsRectangle(a,b,raw[i]))return false;
+                if(ownExit)continue;
+                double lo=0,hi=1;
+                if(!ClipAxis(a.X,b.X-a.X,expanded[i].MinX,expanded[i].MaxX,ref lo,ref hi)||
+                   !ClipAxis(a.Y,b.Y-a.Y,expanded[i].MinY,expanded[i].MaxY,ref lo,ref hi))continue;
+                bool localStart=fromStart&&lo<=Epsilon;
+                bool localGoal=toGoal&&hi>=1-Epsilon;
+                if(!(localStart||localGoal)||length*(hi-lo)>2*clearance+1+Epsilon)return false;
+            }
+            return true;
+        }
+
+        public static bool IsShaftName(string family,string type,string name)
+            =>new[]{family,type,name}.Any(x=>!string.IsNullOrEmpty(x)&&
+                (x.IndexOf("шахт",StringComparison.OrdinalIgnoreCase)>=0||x.IndexOf("shaft",StringComparison.OrdinalIgnoreCase)>=0));
+
         // Shortest available polyline on a visibility graph around expanded
         // obstacle corners; straight segments in any direction, no grid turns.
         // An exhausted resource limit is not evidence that no route exists.
         public static RoutePlan FindShortest(RoutePoint start,RoutePoint goal,IList<RouteRect> source,
             double clearanceMm,double maxLengthMm,int maxNodes=800,Func<bool> cancelRequested=null)
+            =>FindShortestCore(start,goal,source,clearanceMm,maxLengthMm,maxNodes,cancelRequested,false,null);
+
+        public static RoutePlan FindShortestWithEndpoints(RoutePoint start,RoutePoint goal,IList<RouteRect> source,
+            RouteRect? ownShaft,double clearanceMm,double maxLengthMm,int maxNodes=800,Func<bool> cancelRequested=null)
+            =>FindShortestCore(start,goal,source,clearanceMm,maxLengthMm,maxNodes,cancelRequested,true,ownShaft);
+
+        static RoutePlan FindShortestCore(RoutePoint start,RoutePoint goal,IList<RouteRect> source,
+            double clearanceMm,double maxLengthMm,int maxNodes,Func<bool> cancelRequested,bool endpoints,RouteRect? ownShaft)
         {
             var failure=new RoutePlan{Error="Свободный маршрут в заданном диапазоне не подтверждён."};
             if(!Finite(start.X)||!Finite(start.Y)||!Finite(goal.X)||!Finite(goal.Y)||
@@ -193,28 +228,48 @@ namespace VKiPT.Utilities.GwsLength
             var bounds=new RouteRect(Math.Min(start.X,goal.X)-ellipsePad,Math.Min(start.Y,goal.Y)-ellipsePad,
                 Math.Max(start.X,goal.X)+ellipsePad,Math.Max(start.Y,goal.Y)+ellipsePad);
             var obstacles=new List<RouteRect>();
-            if(source!=null)foreach(var raw in source)
+            var physical=new List<RouteRect>();
+            var input=source==null?new List<RouteRect>():source.ToList();
+            int ownIndex=-1;
+            if(ownShaft.HasValue)input.Add(ownShaft.Value);
+            for(int index=0;index<input.Count;index++)
             {
+                var raw=input[index];
                 var rect=raw.Inflate(clearanceMm);
                 if(!Finite(rect.MinX)||!Finite(rect.MinY)||!Finite(rect.MaxX)||!Finite(rect.MaxY))
                 {failure.Error="Некорректная геометрия препятствия.";return failure;}
                 if(rect.MaxX<bounds.MinX||rect.MinX>bounds.MaxX||rect.MaxY<bounds.MinY||rect.MinY>bounds.MaxY)continue;
-                obstacles.Add(rect);
+                if(ownShaft.HasValue&&index==input.Count-1)ownIndex=obstacles.Count;
+                obstacles.Add(rect);physical.Add(raw);
             }
-            if(!Visible(start,start,obstacles)||!Visible(goal,goal,obstacles))
+            bool adjusted=endpoints&&(!Visible(start,start,obstacles)||!Visible(goal,goal,obstacles));
+            bool CanSee(RoutePoint a,RoutePoint b,bool fromStart,bool toGoal)
+                =>adjusted&&(fromStart||toGoal)?EndpointVisible(a,b,physical,obstacles,ownIndex,clearanceMm,fromStart,toGoal):Visible(a,b,obstacles);
+            if((!endpoints&&(!Visible(start,start,obstacles)||!Visible(goal,goal,obstacles)))||
+                (endpoints&&(physical.Where((r,i)=>i!=ownIndex).Any(r=>IntersectsRectangle(start,start,r))||
+                    physical.Any(r=>IntersectsRectangle(goal,goal,r)))))
             {failure.Error="Начальная или конечная точка внутри препятствия либо его зазора.";return failure;}
-            if(Visible(start,goal,obstacles))
-                return new RoutePlan{Success=true,LengthMm=direct,Points=direct<=Epsilon?
+            if(CanSee(start,goal,true,true))
+                return new RoutePlan{Success=true,LengthMm=direct,EndpointTransitions=adjusted,Points=direct<=Epsilon?
                     new List<RoutePoint>{start}:new List<RoutePoint>{start,goal}};
             var nodes=new List<RoutePoint>{start,goal};
             // 1 mm outward safety offset avoids numerical contact with a closed rectangle.
             foreach(var rect in obstacles)
             {
                 if(cancelRequested!=null&&cancelRequested())throw new OperationCanceledException();
-                foreach(var x in new[]{rect.MinX-1,rect.MaxX+1})
-                foreach(var y in new[]{rect.MinY-1,rect.MaxY+1})
+                var corners=(from x in new[]{rect.MinX-1,rect.MaxX+1}
+                             from y in new[]{rect.MinY-1,rect.MaxY+1} select new RoutePoint(x,y)).ToList();
+                if(adjusted)
+                    foreach(var endpoint in new[]{start,goal})
+                    {
+                        if(!IntersectsRectangle(endpoint,endpoint,rect))continue;
+                        double x=Math.Max(rect.MinX,Math.Min(rect.MaxX,endpoint.X));
+                        double y=Math.Max(rect.MinY,Math.Min(rect.MaxY,endpoint.Y));
+                        corners.AddRange(new[]{new RoutePoint(rect.MinX-1,y),new RoutePoint(rect.MaxX+1,y),
+                            new RoutePoint(x,rect.MinY-1),new RoutePoint(x,rect.MaxY+1)});
+                    }
+                foreach(var point in corners)
                 {
-                    var point=new RoutePoint(x,y);
                     if(Euclidean(start,point)+Euclidean(point,goal)>maxLengthMm+Epsilon||
                         !Visible(point,point,obstacles))continue;
                     if(nodes.Count>=maxNodes){failure.Error="Слишком много углов препятствий для ограниченного поиска.";return failure;}
@@ -236,14 +291,14 @@ namespace VKiPT.Utilities.GwsLength
                     var path=new List<RoutePoint>();
                     for(int i=1;i>=0;i=previous[i])path.Add(nodes[i]);
                     path.Reverse();
-                    return new RoutePlan{Success=true,LengthMm=distance[1],Points=path,VisitedNodes=visited};
+                    return new RoutePlan{Success=true,LengthMm=distance[1],Points=path,VisitedNodes=visited,EndpointTransitions=adjusted};
                 }
                 for(int j=1;j<nodes.Count;j++)
                 {
                     if(closed[j]||j==current)continue;
                     double next=distance[current]+Euclidean(nodes[current],nodes[j]);
                     if(next>=distance[j]-Epsilon||next+Euclidean(nodes[j],goal)>maxLengthMm+Epsilon)continue;
-                    if(!Visible(nodes[current],nodes[j],obstacles))continue;
+                    if(!CanSee(nodes[current],nodes[j],current==0,j==1))continue;
                     distance[j]=next;previous[j]=current;open.Push(j,next+Euclidean(nodes[j],goal));
                 }
             }

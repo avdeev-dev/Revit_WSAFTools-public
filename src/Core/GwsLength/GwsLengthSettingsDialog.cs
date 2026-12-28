@@ -231,7 +231,7 @@ namespace VKiPT.Utilities.GwsLength
             useSlabs = dialog.Check("Перекрытия", settings.UseSlabsAsObstacles);
             foreach (var cb in new[] { useWalls, useStructuralColumns, useColumns, useGenericModels, useSlabs }) opts.Children.Add(cb);
             page.Children.Add(opts);
-            page.Children.Add(dialog.Text("Материал препятствий (одно из слов в имени материала). Для колонн без назначенного материала используется категория как консервативный признак.", 11, dialog.Muted));
+            page.Children.Add(dialog.Text("Шахты распознаются по имени семейства, типа или экземпляра («шахт», «shaft») независимо от материала. Материал остальных препятствий (одно из слов в имени материала). Для колонн без назначенного материала используется категория как консервативный признак.", 11, dialog.Muted));
             keywords = dialog.Edit(settings.ConcreteKeywords, 240);
             page.Children.Add(keywords);
             page.Children.Add(SectionTitle("Отображение результатов"));
@@ -281,7 +281,7 @@ namespace VKiPT.Utilities.GwsLength
             page.Children.Add(new Border { Background = dialog.Card, BorderBrush = dialog.BorderBrushSoft, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(8), Child = canvas });
             schemeFormula = dialog.Text("", 12);
             page.Children.Add(schemeFormula);
-            page.Children.Add(dialog.Text("Маршрут идёт по кратчайшим прямым отрезкам под любым углом. При препятствии ищется обход. Тонкая оранжевая линия — только направление до прибора, не подтверждённая трасса.", 11, dialog.Muted));
+            page.Children.Add(dialog.Text("Маршрут идёт по кратчайшим прямым отрезкам под любым углом. При препятствии ищется обход. Шахты категории «Обобщённые модели» из всех загруженных связей и основной модели обходятся независимо от выбора АР/КР. Если путь не найден, выводится только выноска.", 11, dialog.Muted));
             return page;
         }
 

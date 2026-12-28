@@ -34,6 +34,35 @@ internal static class GwsRoutePlannerTests
         check(GwsRoutePlanner.PreferredShaftLot(new[]{"A"},new[]{"A","B","MOP"})=="A","GWS shaft center wins over adjacent rooms");
         check(GwsRoutePlanner.PreferredShaftLot(new string[0],new[]{"A","B"})==null,"GWS internal ambiguity not guessed");
         check(GwsRoutePlanner.PreferredShaftLot(new string[0],new[]{"A","a"})=="A","GWS single interior lot preferred");
+        check(GwsRoutePlanner.IsShaftName("SMNX_GM_т_Шахта инж.коммуникаций","ОВ-в",null)&&
+            GwsRoutePlanner.IsShaftName(null,"ШАХТЫ",null)&&!GwsRoutePlanner.IsShaftName("Стена",null,null),
+            "GWS linked generic shaft identification independent of material");
+        var own=R(-100,-100,100,100);
+        var other=R(400,-100,600,100);
+        var exit=GwsRoutePlanner.FindShortestWithEndpoints(P(0,0),P(1000,0),new[]{other},own,50,2000);
+        check(exit.Success&&exit.EndpointTransitions&&exit.LengthMm>1000,"GWS own shaft exit, detour foreign shaft");
+        check(exit.Success&&Enumerable.Range(1,exit.Points.Count-1).All(i=>!GwsRoutePlanner.IntersectsRectangle(exit.Points[i-1],exit.Points[i],other.Inflate(50))),
+            "GWS foreign shaft and clearance never crossed");
+        check(exit.Success&&Enumerable.Range(2,Math.Max(0,exit.Points.Count-2)).All(i=>!GwsRoutePlanner.IntersectsRectangle(exit.Points[i-1],exit.Points[i],own)),
+            "GWS own shaft never re-entered");
+        check(!GwsRoutePlanner.FindShortestWithEndpoints(P(0,0),P(1000,0),new[]{R(-10,-10,10,10)},own,50,2000).Success,
+            "GWS selected shaft exception cannot waive overlapping foreign shaft");
+        check(!GwsRoutePlanner.FindShortestWithEndpoints(P(0,0),P(500,0),new[]{other},own,50,2000).Success,
+            "GWS terminal inside foreign shaft refused");
+        var nearWall=R(-100,-10000,-25,10000);
+        var approach=GwsRoutePlanner.FindShortestWithEndpoints(P(1000,0),P(0,0),new[]{nearWall},null,50,2000);
+        check(approach.Success&&approach.EndpointTransitions&&Math.Abs(approach.LengthMm-1000)<1e-6,
+            "GWS fixture within clearance halo accepts only physical-free local approach");
+        var longWall=R(-100,-10000,-25,10000);
+        var parallel=GwsRoutePlanner.FindShortestWithEndpoints(P(0,0),P(0,1000),new[]{longWall},null,50,2000);
+        check(parallel.Success&&parallel.LengthMm>1000&&parallel.Points.Any(p=>p.X>25),
+            "GWS endpoint exception never authorizes entire route along clearance halo");
+        check(!GwsRoutePlanner.FindShortestWithEndpoints(P(0,0),P(1000,0),new[]{R(400,-10000,600,10000)},own,50,2000).Success,
+            "GWS no straight fallback through physical obstacle");
+        foreach(var example in new[]{(3840d,5920d),(3680d,6240d),(3400d,6800d),(3800d,6000d),
+            (4500d,4600d),(4600d,4400d),(4700d,4200d),(4900d,3800d)})
+            check(GwsRoutePlanner.HorizontalBudget(12000,0,example.Item1-800,example.Item1-800)==example.Item2,
+                "GWS example height to permissible horizontal length "+example.Item1);
         var clear = GwsRoutePlanner.Find(P(0, 0), P(1000, 1000), new RouteRect[0], 0, 100, 2500);
         check(clear.Success && Math.Abs(clear.LengthMm - 2000) < 1e-6, "GWS direct orthogonal route");
         check(clear.Points.Count >= 2 && clear.Points[0].X == 0 && clear.Points[0].Y == 0 &&

@@ -70,10 +70,9 @@ namespace VKiPT.Utilities.GwsLength
                 lineOverrides.SetCutLineColor(color);
                 lineOverrides.SetProjectionLineWeight(route.LowerBoundOnly?1:4);
                 lineOverrides.SetCutLineWeight(route.LowerBoundOnly?1:4);
-                // A thin orange straight guide is not a route. It identifies
-                // the tested pair even if the solver could not build a path.
+                // A lower bound is not a route: only annotate the fixture,
+                // never draw a fictitious line through shafts/obstacles.
                 var points = route.Plan?.Points??new List<RoutePoint>{
-                    new RoutePoint(ToMm(route.Shaft.Point.X),ToMm(route.Shaft.Point.Y)),
                     new RoutePoint(ToMm(route.Fixture.Point.X),ToMm(route.Fixture.Point.Y))};
                 for (int i = 1; i < points.Count; i++)
                 {
@@ -90,10 +89,11 @@ namespace VKiPT.Utilities.GwsLength
                 XYZ leaderEnd=RouteAnchor(points,z);
                 XYZ labelPoint=leaderEnd+right*Mm(7*Math.Max(1,view.Scale))+up*Mm(4*Math.Max(1,view.Scale));
                 string statusText=compliant?"Допустимо":route.LowerBoundOnly?"Оценка "+(route.ProvenExcess?"≥ ":"≈ ")+Format(route.TotalMm)+" м; НЕ трасса":
-                    route.Unverified?"Маршрут: зазор/КР не подтверждён":excess?"Превышение":"Длинный маршрут; минимум не доказан";
+                    route.Unverified?"Маршрут: КР не подтверждён":excess?"Превышение":"Длинный маршрут; минимум не доказан";
                 string text=(route.LowerBoundOnly?statusText:Format(route.TotalMm)+" м — "+statusText)+
                     "\nШ "+route.Shaft.Element.Id.Value+" · лот "+route.Shaft.LotNumber+
-                    (route.InitialDropMm>0?"; опуск "+Format(route.InitialDropMm)+" м":"");
+                    (route.InitialDropMm>0?"; опуск "+Format(route.InitialDropMm)+" м":"")+
+                    (route.Plan?.EndpointTransitions==true?"; лок. примыкание":"");
                 TextNote note=TextNote.Create(doc,view.Id,labelPoint,text,textType.Id);
                 note.SetEntity(Marker(schema,"Label"));
                 // Use actual rendered note bounds in view coordinates, not
