@@ -31,6 +31,7 @@ namespace VKiPT.Utilities
         internal bool IsClosed=>closed;
         internal bool OwnsWindow(IntPtr hwnd)=>!closed&&hwnd!=IntPtr.Zero&&
             (new WindowInteropHelper(this).Handle==hwnd||view.OwnsPopup(hwnd));
+        internal void CloseMenus(){if(!closed)view.CloseMenu();}
         internal void Suspend()
         {
             if(closed||(!IsVisible&&lastPlacement.Length==0))return;

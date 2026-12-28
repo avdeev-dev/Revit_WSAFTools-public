@@ -25,6 +25,11 @@ namespace VKiPT.Utilities
 
             try
             {
+                if(AppDomain.CurrentDomain.GetData(InsulationForm.WindowSlot) is System.Windows.Window existing&&existing.IsLoaded)
+                {
+                    if(existing.WindowState==System.Windows.WindowState.Minimized)existing.WindowState=System.Windows.WindowState.Normal;
+                    existing.Activate();return Result.Succeeded;
+                }
                 var types = InsulationData.InsulationTypes(doc);
                 if (types.Count == 0)
                 {
@@ -35,7 +40,7 @@ namespace VKiPT.Utilities
 
                 var settings = InsulationSettings.Load();
                 var form = new InsulationForm(uidoc, settings, types, data.Application.MainWindowHandle);
-                form.ShowDialog();
+                form.Show();
                 return Result.Succeeded;
             }
             catch (Exception ex)

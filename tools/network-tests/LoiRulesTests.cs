@@ -6,6 +6,8 @@ internal static class LoiRulesTests
 {
     internal static void Run(Action<bool,string> check)
     {
+        check(LoiRules.LowerEndIndex(-4,8)==0&&LoiRules.LowerEndIndex(8,-4)==1&&LoiRules.LowerEndIndex(0,0)==0,
+            "floor uses lower endpoint, including reversed curve and negative elevation");
         check(LoiRules.FloorName("АР_1 и 2_+19,450_Этаж 6")=="Этаж 6","LOI floor strips marks and model prefix");
         check(LoiRules.FloorName("АР_+3,900_Этаж 1 (Антресоль)")=="Этаж 1 (Антресоль)"&&
               LoiRules.FloorName("АР_-6,000_Этаж П2 (Техпространство)")=="Этаж П2 (Техпространство)"&&

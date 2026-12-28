@@ -63,8 +63,13 @@ namespace VKiPT.Utilities
         // A document-header hit is tested by reference to the inspected host.
         // Never classify all descendants of a document pane as docking input.
         internal static bool IsSplitter(string name) =>
-            name=="System.Windows.Controls.GridSplitter"||
             name=="Xceed.Wpf.AvalonDock.Controls.LayoutGridResizerControl";
+        internal static bool ShouldTrackTabDrag(string name,bool ownedHeader) =>
+            ownedHeader&&name=="Xceed.Wpf.AvalonDock.Controls.LayoutDocumentTabItem";
+        internal static bool ShouldProtectSplitter(string name,string parent,bool ownsPane) =>
+            ownsPane&&IsSplitter(name)&&
+            (parent=="Xceed.Wpf.AvalonDock.Controls.LayoutDocumentPaneGroupControl"||
+             parent=="Xceed.Wpf.AvalonDock.Controls.LayoutPanelControl");
         internal static bool IsDrag(int startX,int startY,int x,int y,int threshold) =>
             Math.Abs((long)x-startX)>=Math.Max(1,threshold)||Math.Abs((long)y-startY)>=Math.Max(1,threshold);
         internal static bool OldHostQuarantine(IEnumerable<string> lines)
@@ -91,11 +96,6 @@ namespace VKiPT.Utilities
             }
             return eligible&&step==3;
         }
-        internal static bool IsDockingControl(string name) =>
-            name=="System.Windows.Controls.GridSplitter"||
-            name=="Xceed.Wpf.AvalonDock.Controls.LayoutGridResizerControl"||
-            name=="Xceed.Wpf.AvalonDock.Controls.LayoutDocumentTabItem"||
-            name=="Xceed.Wpf.AvalonDock.Controls.LayoutAnchorableTabItem";
         internal static bool HoverEnabled(string stored)=>stored!="0";
 
         internal static bool ValidLayout(IReadOnlyList<StripScreenRect> panes)

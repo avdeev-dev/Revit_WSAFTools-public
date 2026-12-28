@@ -60,15 +60,15 @@ internal static class AdaptiveLayoutPolicyTests
             !AdaptiveLayoutPolicy.ValidLayout(new StripScreenRect[7]),"adaptive bounded valid layout");
         check(AdaptiveLayoutPolicy.Compact(2,1000)&&AdaptiveLayoutPolicy.Compact(3,350)&&
             !AdaptiveLayoutPolicy.Compact(1,1000)&&AdaptiveLayoutPolicy.Compact(1,500),"adaptive density by pane count and width");
-        check(AdaptiveLayoutPolicy.IsDockingControl("System.Windows.Controls.GridSplitter")&&
-            AdaptiveLayoutPolicy.IsDockingControl("Xceed.Wpf.AvalonDock.Controls.LayoutDocumentTabItem")&&
-            !AdaptiveLayoutPolicy.IsDockingControl("Xceed.Wpf.AvalonDock.Controls.LayoutDocumentPaneControl")&&
-            !AdaptiveLayoutPolicy.IsDockingControl("System.Windows.Controls.Button")&&
-            !AdaptiveLayoutPolicy.IsDockingControl(null),"only positively identified docking controls detach");
-        check(AdaptiveLayoutPolicy.IsSplitter("System.Windows.Controls.GridSplitter")&&
-            !AdaptiveLayoutPolicy.IsSplitter("Xceed.Wpf.AvalonDock.Controls.LayoutDocumentTabItem")&&
+        check(AdaptiveLayoutPolicy.ShouldTrackTabDrag("Xceed.Wpf.AvalonDock.Controls.LayoutDocumentTabItem",true)&&
+            !AdaptiveLayoutPolicy.ShouldTrackTabDrag("Xceed.Wpf.AvalonDock.Controls.LayoutDocumentTabItem",false)&&
+            !AdaptiveLayoutPolicy.ShouldTrackTabDrag("Xceed.Wpf.AvalonDock.Controls.LayoutAnchorableTabItem",true),
+            "only drag of an actual owned document tab is protected");
+        check(AdaptiveLayoutPolicy.ShouldProtectSplitter("Xceed.Wpf.AvalonDock.Controls.LayoutGridResizerControl","Xceed.Wpf.AvalonDock.Controls.LayoutDocumentPaneGroupControl",true)&&
+            !AdaptiveLayoutPolicy.ShouldProtectSplitter("System.Windows.Controls.GridSplitter","Xceed.Wpf.AvalonDock.Controls.LayoutDocumentPaneGroupControl",true)&&
+            !AdaptiveLayoutPolicy.ShouldProtectSplitter("Xceed.Wpf.AvalonDock.Controls.LayoutGridResizerControl","Xceed.Wpf.AvalonDock.Controls.LayoutPanelControl",false)&&
             !AdaptiveLayoutPolicy.IsDrag(100,100,102,102,5)&&AdaptiveLayoutPolicy.IsDrag(100,100,105,100,5),
-            "normal tab click does not detach; actual tab drag or splitter keeps native protection");
+            "ordinary menus and unrelated splitters never detach rows");
         var cleanDock=new[]{
             "START command strip; attached=True; Core=4.8.29; Revit=2024",
             "ADAPTIVE detach complete: native document host identity changed",

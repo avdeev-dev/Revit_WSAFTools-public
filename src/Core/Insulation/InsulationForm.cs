@@ -10,17 +10,21 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Autodesk.Revit.DB.Plumbing;
+using Document=Autodesk.Revit.DB.Document;
+using ElementId=Autodesk.Revit.DB.ElementId;
 using UIDocument = Autodesk.Revit.UI.UIDocument;
 
 namespace VKiPT.Utilities
 {
-    // Modal window in the original external-command context. No background Revit calls.
+    // Modeless UI; all subsequent model access is marshalled through ExternalEvent.
     internal sealed class InsulationForm : IProgressSink
     {
         const string NoIns="<без изоляции>";
-        readonly UIDocument _uidoc;
+        internal const string WindowSlot="VKiPT.Insulation.ModelessWindow";
+        readonly Document _document;
+        readonly TasksBridge _bridge;
         readonly InsulationSettings _s;
-        readonly Dictionary<string,PipeInsulationType> _typeByName;
+        readonly Dictionary<string,ElementId> _typeByName;
         readonly List<(string Abbrev,string Size)>[] _withSize=new List<(string,string)>[3], _noSize=new List<(string,string)>[3];
         readonly Dictionary<string,bool> _checkedMem=new Dictionary<string,bool>();
         readonly ObservableCollection<InsulationRow>[] _rows=new ObservableCollection<InsulationRow>[3];
@@ -34,14 +38,14 @@ namespace VKiPT.Utilities
         readonly ProgressBar _bar;
         readonly TextBlock _lblStatus;
         readonly FrameworkElement _action,_bulk,_table,_scopePanel;
-        bool _running,_cancel,_bySizeShown,_filling;
+        bool _running,_bySizeShown,_filling;
         readonly Stopwatch _tick=Stopwatch.StartNew();
         long _last=-1000;
 
         internal InsulationForm(UIDocument uidoc,InsulationSettings s,List<PipeInsulationType> types,IntPtr owner)
         {
-            _uidoc=uidoc;_s=s;
-            _typeByName=types.GroupBy(t=>t.Name).ToDictionary(g=>g.Key,g=>g.First());
+            _document=uidoc.Document;_s=s;
+            _typeByName=types.GroupBy(t=>t.Name).ToDictionary(g=>g.Key,g=>g.First().Id);
             for(int g=0;g<3;g++){_withSize[g]=InsulationData.SystemSizeList(uidoc.Document,g,true);_noSize[g]=InsulationData.SystemSizeList(uidoc.Document,g,false);}
             var names=new[]{NoIns}.Concat(_typeByName.Keys).ToArray();
             _window=new FluentDialog(owner,"Изоляция систем — "+VersionInfo.Full,980,760,680,560);
@@ -65,10 +69,8 @@ namespace VKiPT.Utilities
             _bulk=_window.Panel(bulk);top.Children.Add(_bulk);
             var bottom=new StackPanel();DockPanel.SetDock(bottom,Dock.Bottom);root.Children.Add(bottom);
             var scopeStack=new StackPanel();scopeStack.Children.Add(_window.Text("Область",13,_window.Muted));
-            int selCount=uidoc.Selection.GetElementIds().Count;
-            int initial=s.Scope>=0&&s.Scope<=2?s.Scope:0;if(initial==2&&selCount==0)initial=0;
-            _scope=new FluentChoice(_window,new[]{"Весь проект","Активный вид","Выбранные ("+selCount+")"},initial);
-            _scope.SetOptionEnabled(2,selCount>0);scopeStack.Children.Add(_scope);
+            int initial=s.Scope>=0&&s.Scope<=2?s.Scope:0;
+            _scope=new FluentChoice(_window,new[]{"Весь проект","Активный вид","Выбранные"},initial);scopeStack.Children.Add(_scope);
             _scopePanel=_window.Panel(scopeStack);bottom.Children.Add(_scopePanel);
             var logStack=new StackPanel();logStack.Children.Add(_window.Text("Журнал операций",12,_window.Muted));
             _tbLog=_window.Edit("",int.MaxValue);_tbLog.IsReadOnly=true;_tbLog.AcceptsReturn=true;_tbLog.TextWrapping=TextWrapping.Wrap;_tbLog.Height=82;
@@ -109,8 +111,17 @@ namespace VKiPT.Utilities
             _mode.Changed+=i=>UpdateMode();
             _cbBySize.Checked+= (o,e)=>Regroup();_cbBySize.Unchecked+=(o,e)=>Regroup();
             Log("Типов изоляции трубопроводов в проекте: "+types.Count+".");FillGrids();
+            _bridge=TasksBridge.Create();
+            _window.Closed+=(o,e)=>{
+                if(ReferenceEquals(AppDomain.CurrentDomain.GetData(WindowSlot),_window))AppDomain.CurrentDomain.SetData(WindowSlot,null);
+                _bridge.Dispose();
+            };
         }
-        internal void ShowDialog()=>_window.ShowDialog();
+        internal void Show()
+        {
+            try{_window.Show();AppDomain.CurrentDomain.SetData(WindowSlot,_window);}
+            catch{_bridge.Dispose();throw;}
+        }
         void Regroup(){if(_filling||_running)return;SaveGridsToMemory();FillGrids();}
         static void Commit(DataGrid g){g.CommitEdit(DataGridEditingUnit.Cell,true);g.CommitEdit(DataGridEditingUnit.Row,true);}
         static string Key(int g,string a,string s)=>$"{g}|{a}|{s??""}";
@@ -165,20 +176,20 @@ namespace VKiPT.Utilities
             bool remove=_mode.SelectedIndex==1;
             foreach(var grid in _grids){grid.Columns[3].Visibility=grid.Columns[4].Visibility=remove?Visibility.Collapsed:Visibility.Visible;}
             _cmbBulkType.IsEnabled=_tbBulkThick.IsEnabled=_btnBulk.IsEnabled=!remove&&!_running;
-            _btnRun.Content=_running?"Стоп":remove?"Удалить":"Выполнить";
+            _btnRun.Content=_running?"Выполняется…":remove?"Удалить":"Выполнить";
         }
         void OnRun()
         {
-            if (_running) { _cancel = true; _btnRun.IsEnabled = false; return; }
+            if (_running)return;
 
             bool remove = _mode.SelectedIndex == 1;
             bool bySize = _bySizeShown;
-            var maps = new Dictionary<(string, string), InsRule>[3];
+            var requested = new Dictionary<(string, string),(ElementId type,double mm)>[3];
             int rowsTotal = 0;
 
             for (int g = 0; g < 3; g++)
             {
-                maps[g] = new Dictionary<(string, string), InsRule>();
+                requested[g] = new Dictionary<(string, string),(ElementId,double)>();
                 Commit(_grids[g]);
                 foreach (var row in _rows[g])
                 {
@@ -187,7 +198,7 @@ namespace VKiPT.Utilities
                     var key = (a, bySize ? sz : null);
                     string label = sz != null ? $"{a} {sz}" : a;
 
-                    if (remove) { maps[g][key] = new InsRule(); rowsTotal++; continue; }
+                    if (remove) { requested[g][key] = (null,0); rowsTotal++; continue; }
 
                     string typeName = row.Type;
                     if (string.IsNullOrEmpty(typeName) || typeName == NoIns || !_typeByName.TryGetValue(typeName, out var type))
@@ -199,7 +210,7 @@ namespace VKiPT.Utilities
                     { Log($"Пропущена {label}: неверная толщина «{txt}»."); continue; }
                     if (mm <= 0) { Log($"Пропущена {label}: толщина должна быть больше нуля."); continue; }
 
-                    maps[g][key] = new InsRule { Type = type, ThicknessMm = mm };
+                    requested[g][key] = (type,mm);
                     rowsTotal++;
                 }
             }
@@ -213,32 +224,41 @@ namespace VKiPT.Utilities
 
             SaveGridsToMemory();
             SaveSettings();
+            var scope=CurrentScope();
             SetRunning(true);
-            try
-            {
-                var r = InsulationService.Run(_uidoc, remove, bySize, maps, CurrentScope(), this);
-                foreach (var line in r.Log) Log(line);
-            }
-            catch (OperationCanceledException)
-            {
-                Log("Остановлено пользователем. Изменения отменены.");
-            }
-            catch (Exception ex)
-            {
-                Log("ОШИБКА: " + ex.Message);
-            }
-            finally
-            {
-                SetRunning(false);
-            }
+            if(!_bridge.TryRun(app=>{
+                try
+                {
+                    var current=app.ActiveUIDocument;
+                    if(current==null||!_document.IsValidObject||!Equals(current.Document,_document))
+                    {Log("Активен другой проект. Вернитесь в исходный проект.");return;}
+                    if(scope==InsScope.Selected&&current.Selection.GetElementIds().Count==0)
+                    {Log("Выберите элементы в Revit.");return;}
+                    var maps=new Dictionary<(string,string),InsRule>[3];
+                    for(int i=0;i<3;i++)
+                    {
+                        maps[i]=new Dictionary<(string,string),InsRule>();
+                        foreach(var entry in requested[i])
+                        {
+                            var type=remove?null:_document.GetElement(entry.Value.type) as PipeInsulationType;
+                            if(!remove&&type==null){Log("Тип изоляции изменён или удалён. Откройте окно повторно.");return;}
+                            maps[i][entry.Key]=new InsRule{Type=type,ThicknessMm=entry.Value.mm};
+                        }
+                    }
+                    var result=InsulationService.Run(current,remove,bySize,maps,scope,this);
+                    foreach(var line in result.Log)Log(line);
+                }
+                catch(Exception ex){CrashLog.Write(ex,"Изоляция: внешнее событие");Log("ОШИБКА: "+ex.Message);}
+                finally{SetRunning(false);}
+            },out var error)){SetRunning(false);Log(error);}
         }
 
 
         void SetRunning(bool on)
         {
-            _running=on;_cancel=false;
+            _running=on;
             foreach(var c in new[]{_action,_bulk,_table,_scopePanel,(FrameworkElement)_btnClose})c.IsEnabled=!on;
-            _btnRun.IsEnabled=true;if(!on){_bar.Value=0;_lblStatus.Text="";}UpdateMode();
+            _btnRun.IsEnabled=!on;if(!on){_bar.Value=0;_lblStatus.Text="";}UpdateMode();
         }
         void Log(string text){_tbLog.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}\r\n");_tbLog.ScrollToEnd();}
         public void Phase(string text,int total){_bar.Maximum=Math.Max(1,total);_bar.Value=0;_lblStatus.Text=text;_last=-1000;Pump(0);}
@@ -246,8 +266,7 @@ namespace VKiPT.Utilities
         void Pump(int current)
         {
             _bar.Value=Math.Max(0,Math.Min(current,_bar.Maximum));_lblStatus.Text=$"{_bar.Value} из {_bar.Maximum}";
-            _window.Dispatcher.Invoke(DispatcherPriority.Background,new Action(()=>{}));
-            if(_cancel)throw new OperationCanceledException();
+            // No nested message pump during a model transaction.
         }
     }
 }

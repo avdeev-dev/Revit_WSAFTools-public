@@ -28,16 +28,19 @@ required = (
 )
 for name in required:
     if alignment_panel.count('Button("' + name + '"') != 1:
-        raise SystemExit("Expected one direct ribbon button in Выравнивание: " + name)
+        raise SystemExit("Expected one direct ribbon button in Выравнивание / Зазоры: " + name)
     print("PASS: direct Alignment panel button:", name)
 
 if "VKiPT_PipeAlignSplit" in app or "paSplit" in app or "paSb" in app:
     raise SystemExit("Legacy pipe-alignment SplitButton remains")
-if 'net.AddItem(Button("VKiPT_CopyInsert"' not in app:
+if 'Button("VKiPT_CopyInsert"' not in app:
     raise SystemExit("Copy with insertion was unexpectedly removed from Networks")
-if "PipeGapPreview.Button = gapTools[1] as PushButton;" not in alignment_panel:
+if "PipeGapPreview.Button = previewTools[0] as PushButton;" not in alignment_panel:
     raise SystemExit("Gap preview button is not bound to the correct stacked item")
-print("PASS: no legacy SplitButton; AutoGap and preview are separate direct buttons")
+assert 'RibbonPanel gaps=app.CreateRibbonPanel(TabName,"Зазоры")' in alignment_panel
+assert alignment_panel.index('Button("VKiPT_RotateAxis"')<alignment_panel.index('RibbonPanel gaps=')
+assert alignment_panel.index('RibbonPanel gaps=')<alignment_panel.index('Button("VKiPT_PipeSpacing"')
+print("PASS: separate spacing group, stable button ids, rotation in alignment and preview binding")
 
 if "direction.CrossProduct(l.Direction)" in command:
     raise SystemExit("Strict 3D direction rejection still blocks sloped plan-parallel pipes")

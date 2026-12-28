@@ -289,7 +289,7 @@ print("PASS: verified-class inactive WinForms exception, bounded child tree, act
 assert 'PostableCommand.TileViews' in adaptive and 'PostableCommand.TabViews' in adaptive
 assert 'binding.BeforeExecuted+=OnBeforeLayoutCommand' in adaptive and 'RemoveAddInCommandBinding(binding.RevitCommandId)' in adaptive
 assert 'binding.Executed+=' not in adaptive and 'binding.CanExecute+=' not in adaptive
-assert 'AdaptiveLayoutPolicy.IsSplitter(name)' in adaptive and 'AdaptiveLayoutPolicy.IsDrag(dragStartX,dragStartY' in adaptive
+assert 'AdaptiveLayoutPolicy.ShouldProtectSplitter(name,' in adaptive and 'ShouldTrackTabDrag(name,ownedHeader)' in adaptive and 'AdaptiveLayoutPolicy.IsDrag(dragStartX,dragStartY' in adaptive
 assert 'Suspend("outside input")' not in adaptive and 'KeyEventArgs key' not in adaptive
 assert 'else if(!AdaptiveNativeGuard.CanInspectAttached' in adaptive and 'foreach(var h in attached)h.CloseMenus();' in adaptive
 assert 'waiting for resized layout' in adaptive and 'Suspend("suspended: outer pane resized' not in adaptive
@@ -310,7 +310,7 @@ assert "SameViewArea(nativeHost,r)" in policy and "(!nativeHost.Valid&&!exactRoo
 assert "new WindowInteropHelper(w).Owner=owner" in floating and "new StripWindow(owner,v,false)" in floating
 assert "SetParent(" not in floating and "Grid.SetRow(" not in floating and "SetWindowPos(" not in floating
 assert "OnViewActivating(object sender,ViewActivatingEventArgs e)=>PauseForContext()" in adaptive and "gate.AfterViewActivation" in adaptive
-assert "OnDialogShowing(object sender,DialogBoxShowingEventArgs e)=>PauseForContext()" in adaptive and "pair.Value.Count==1" in adaptive
+assert "OnDialogShowing(object sender,DialogBoxShowingEventArgs e)" in adaptive and "pair.Value.Count==1" in adaptive
 assert "validationDelay=fastAttach?350:750" in adaptive and "layoutOperation" in adaptive
 assert "AdaptiveLayoutPolicy.TrySurface" in adaptive and "foreground.ToInt64()" in adaptive
 assert "CloseFloating();Suspend(\"dispose\")" in adaptive
@@ -318,11 +318,11 @@ print("PASS: verified detached document ownership, no native layout writes outsi
 
 # 4.8.30: activation is read-only w.r.t. native layout; recover from host replacement.
 assert "TryRebindNativeHost(owner)" in adaptive and "retained rows" in adaptive
-assert "WaitForContext(owner,IsDocument" in adaptive and "native document host identity changed" not in adaptive
+assert 'WaitForContext("native host transition")' in adaptive and "native document host identity changed" not in adaptive
 assert "PresentationSource.FromVisual(current)" in pane and "if(!IsIntact())return false;" in pane
 assert "StillOwnsDocument" in floating and "else f.SetActive(false)" in adaptive
 assert "OldHostQuarantine(File.ReadLines(log))" in session
-assert "if(Suspend(reason))Report(\"waiting for stable layout\")" in adaptive
+assert "Suspend(" not in adaptive[adaptive.index("private bool WaitForContext"):adaptive.index("private static string LayoutStamp")]
 assert "PauseAdaptiveForContext()" in strip
 family=read("src/Core/FamilyParams/FamilyParamForm.cs")
 command=read("src/Core/FamilyParams/FamilyParamCommand.cs")

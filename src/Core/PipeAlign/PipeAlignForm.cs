@@ -13,14 +13,17 @@ using UIDocument=Autodesk.Revit.UI.UIDocument;
 
 namespace VKiPT.Utilities
 {
-    // Revit API operations stay in the modal command context. No dockable pane.
+    // Modeless window with detached analysis rows; all Revit operations run in ExternalEvent.
     public class PipeAlignForm : IDisposable
     {
         static readonly string[] SysParams={InsulationData.ParamAbbrev,"Имя системы","Классификация системы"};
-        readonly UIDocument _uidoc;
+        internal const string WindowSlot="VKiPT.PipeAlign.ModelessWindow";
+        readonly TasksBridge _bridge;
         readonly DB.Document _doc;
-        readonly List<DB.RevitLinkInstance> _links;
-        List<AlignPair> _pairs=new List<AlignPair>();
+        readonly List<(DB.ElementId Id,string Name)> _links;
+        DB.ElementId _analyzedLink;
+        DB.ElementId _analyzedView;
+        bool _selectedOnly;
         List<Row> _rows=new List<Row>();
         FluentDialog _window;
         ComboBox _cmbLink,_cmbSys;
@@ -29,26 +32,46 @@ namespace VKiPT.Utilities
         CheckBox _cbFree,_cbSys,_cbPlan,_cbHeight,_cbGap,_cbShowOk;
         DataGrid _grid;
         TextBlock _lblSummary;
-        bool closed,ready;
+        bool closed,ready,running;
         AlignOptions _analyzed;
         public PipeAlignForm(UIDocument uidoc)
         {
-            _uidoc = uidoc;
             _doc = uidoc.Document;
             _links = new DB.FilteredElementCollector(_doc).OfClass(typeof(DB.RevitLinkInstance)).Cast<DB.RevitLinkInstance>()
-                .Where(i => i.GetLinkDocument() != null).OrderBy(i => i.Name, NaturalComparer.Instance).ToList();
+                .Where(i => i.GetLinkDocument() != null).OrderBy(i => i.Name, NaturalComparer.Instance).Select(i=>(i.Id,i.Name)).ToList();
+            _bridge=TasksBridge.Create();
 
         }
-        public void ShowDialog(Forms.IWin32Window owner)
+        public void Show(Forms.IWin32Window owner)
         {
             if(_window!=null)throw new InvalidOperationException("Окно уже было открыто.");
             _window=new FluentDialog(owner?.Handle??IntPtr.Zero,"Выравнивание труб по связям — "+VersionInfo.Full,1220,760,720,500);
-            _window.Closed+=(o,e)=>closed=true;
+            _window.Closed+=(o,e)=>{
+                closed=true;
+                if(ReferenceEquals(AppDomain.CurrentDomain.GetData(WindowSlot),_window))AppDomain.CurrentDomain.SetData(WindowSlot,null);
+                _bridge.Dispose();
+            };
             BuildUi();LoadSettings();ready=true;
-            _window.Closing+=(o,e)=>SaveSettings();
-            _window.ShowDialog();
+            _window.Closing+=(o,e)=>{if(running){e.Cancel=true;return;}SaveSettings();};
+            _window.Show();AppDomain.CurrentDomain.SetData(WindowSlot,_window);
         }
-        public void Dispose(){if(_window!=null&&!closed)_window.Close();}
+        public void Dispose(){if(_window!=null&&!closed)_window.Close();else if(!running)_bridge.Dispose();}
+        void RunApi(Action<UIDocument> work)
+        {
+            if(running||closed)return;
+            running=true;_window.IsEnabled=false;_window.Cursor=Cursors.Wait;
+            if(!_bridge.TryRun(app=>{
+                try
+                {
+                    var current=app.ActiveUIDocument;
+                    if(current==null||!_doc.IsValidObject||!Equals(current.Document,_doc))
+                    {Log("Активен другой проект. Вернитесь в исходный проект.");return;}
+                    work(current);
+                }
+                catch(Exception ex){CrashLog.Write(ex,"Выравнивание: внешнее событие");Log("ОШИБКА: "+ex.Message);}
+                finally{running=false;_window.IsEnabled=true;_window.Cursor=null;}
+            },out var error)){running=false;_window.IsEnabled=true;_window.Cursor=null;Log(error);}
+        }
         Button ButtonFor(string text,Action run,bool primary=false)
         {
             var b=_window.MakeButton(text,primary);
@@ -78,7 +101,7 @@ namespace VKiPT.Utilities
         {
             var root=new DockPanel{LastChildFill=true};
             var footer=new DockPanel();
-            var close=ButtonFor("Закрыть",()=>_window.Close());close.IsCancel=true;DockPanel.SetDock(close,Dock.Right);footer.Children.Add(close);
+            var close=ButtonFor("Закрыть",()=>_window.Close());DockPanel.SetDock(close,Dock.Right);footer.Children.Add(close);
             _tbLog=_window.Edit("",int.MaxValue);_tbLog.IsReadOnly=true;_tbLog.AcceptsReturn=true;_tbLog.TextWrapping=TextWrapping.Wrap;_tbLog.Height=82;
             _tbLog.VerticalContentAlignment=VerticalAlignment.Top;_tbLog.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;FluentTable.ThemeResources(_tbLog,_window);footer.Children.Add(_tbLog);
             var logCard=_window.Panel(footer);DockPanel.SetDock(logCard,Dock.Bottom);root.Children.Add(logCard);
@@ -87,8 +110,7 @@ namespace VKiPT.Utilities
             Heading(options,"1. Связь и область");
             Label(options,"Связанная часть здания");
             _cmbLink=FluentTable.Combo(_window,_links.Select(l=>l.Name).ToList());if(_links.Count>0)_cmbLink.SelectedIndex=0;options.Children.Add(_cmbLink);
-            int sel=_uidoc.Selection.GetElementIds().Count;
-            _scope=new FluentChoice(_window,new[]{"Активный вид","Выбранные ("+sel+")"},0);_scope.SetOptionEnabled(1,sel>0);options.Children.Add(_scope);
+            _scope=new FluentChoice(_window,new[]{"Активный вид","Выбранные"},0);options.Children.Add(_scope);
             Label(options,"Имя системы из параметра");
             _cmbSys=new ComboBox{IsEditable=true,IsTextSearchEnabled=false,Background=_window.Card,Foreground=_window.Ink,BorderBrush=_window.BorderBrushSoft,MinHeight=30,Margin=new Thickness(3)};
             FluentTable.ThemeResources(_cmbSys,_window);foreach(var p in SysParams)_cmbSys.Items.Add(p);_cmbSys.Text=SysParams[0];options.Children.Add(_cmbSys);
@@ -150,32 +172,52 @@ namespace VKiPT.Utilities
         void Invalidate()
         {
             if(!ready)return;
-            _analyzed=null;_pairs.Clear();_rows.Clear();_grid.ItemsSource=null;
+            _analyzed=null;_rows.Clear();_grid.ItemsSource=null;
             _lblSummary.Text="Параметры изменились. Нажмите «Найти» повторно.";
         }
         public sealed class Row
         {
-            internal AlignPair Pair;
+            internal DB.ElementId HostId;
+            internal string Fingerprint;
+            internal bool Vertical,SysOk,DiamOk;
+            internal double PlanMm,HeightMm,GapMm;
+            internal bool Aligned(double tol)=>PlanMm<=tol&&HeightMm<=tol&&Math.Abs(GapMm)<=tol;
             public bool Checked{get;set;}
-            public string Id=>Pair.Host.Id.Value.ToString(CultureInfo.InvariantCulture);
-            public string Type=>Pair.Vertical?"стояк":"горизонт.";
-            public string System=>Pair.HostSys+" / "+Pair.LinkSys;
-            public string Diameter=>$"{Pair.HostDmm:0} / {Pair.LinkDmm:0}";
-            public string Plan=>Pair.PlanMm.ToString("0.#");
-            public string Height=>Pair.Vertical?"—":Pair.HeightMm.ToString("0.#");
-            public string Gap=>Pair.GapMm.ToString("0.#");
+            public string Id{get;internal set;}
+            public string Type=>Vertical?"стояк":"горизонт.";
+            public string System{get;internal set;}
+            public string Diameter{get;internal set;}
+            public string Plan=>PlanMm.ToString("0.#");
+            public string Height=>Vertical?"—":HeightMm.ToString("0.#");
+            public string Gap=>GapMm.ToString("0.#");
             public string Problems{get;set;}
+        }
+        // Capture geometry and pair identity within the API event. Never use a
+        // cached pipe/connector/XYZ from a WPF click or after the model changes.
+        static string Fingerprint(AlignPair pair)
+        {
+            string D(double v)=>v.ToString("R",CultureInfo.InvariantCulture);
+            string P(DB.XYZ p)=>D(p.X)+","+D(p.Y)+","+D(p.Z);
+            var line=PipeAlignService.LineOf(pair.Host);
+            return string.Join("|",pair.Host.UniqueId,pair.LinkPipe.UniqueId,pair.End.ToString(CultureInfo.InvariantCulture),
+                P(line.GetEndPoint(0)),P(line.GetEndPoint(1)),P(pair.F),D(pair.HostDmm),D(pair.LinkDmm),pair.HostSys,pair.LinkSys);
         }
         void Analyze()
         {
             if(_cmbLink.SelectedIndex<0){Log("Выберите связь.");return;}
-            var o=Options();var log=new List<string>();_window.Cursor=Cursors.Wait;
-            try{_pairs=PipeAlignService.Analyze(_uidoc,_links[_cmbLink.SelectedIndex],_scope.SelectedIndex==1,o,log);_analyzed=o;}
-            catch(Exception ex){log.Add("ОШИБКА: "+ex.Message);_pairs=new List<AlignPair>();_analyzed=null;}
-            finally{_window.Cursor=null;}
+            var o=Options();var linkId=_links[_cmbLink.SelectedIndex].Id;bool selected=_scope.SelectedIndex==1;
+            RunApi(uidoc=>AnalyzeNow(uidoc,linkId,selected,o));
+        }
+        void AnalyzeNow(UIDocument uidoc,DB.ElementId linkId,bool selected,AlignOptions o)
+        {
+            _analyzed=null;_rows.Clear();_grid.ItemsSource=null;
+            var link=_doc.GetElement(linkId) as DB.RevitLinkInstance;
+            if(link==null||link.GetLinkDocument()==null){Log("Связь выгружена или удалена.");return;}
+            var log=new List<string>();
+            var pairs=PipeAlignService.Analyze(uidoc,link,selected,o,log);
             foreach(var l in log)Log(l);
             _rows=new List<Row>();
-            foreach(var p in _pairs.OrderByDescending(p=>!p.Aligned(o.TolMm)).ThenBy(p=>p.HostSys,NaturalComparer.Instance))
+            foreach(var p in pairs.OrderByDescending(p=>!p.Aligned(o.TolMm)).ThenBy(p=>p.HostSys,NaturalComparer.Instance))
             {
                 var probs=new List<string>();
                 if(p.PlanMm>o.TolMm)probs.Add("ось");
@@ -183,8 +225,13 @@ namespace VKiPT.Utilities
                 if(Math.Abs(p.GapMm)>o.TolMm)probs.Add(p.GapMm>0?"зазор":"нахлёст");
                 if(!p.SysOk)probs.Add("ДРУГАЯ СИСТЕМА");
                 if(!p.DiamOk)probs.Add("другой диаметр");
-                _rows.Add(new Row{Pair=p,Checked=!p.Aligned(o.TolMm)&&(p.SysOk||!o.CheckSystem),Problems=probs.Count==0?"совпадает":string.Join(", ",probs)});
+                _rows.Add(new Row{HostId=p.Host.Id,Id=p.Host.Id.Value.ToString(CultureInfo.InvariantCulture),
+                    Fingerprint=Fingerprint(p),Vertical=p.Vertical,SysOk=p.SysOk,DiamOk=p.DiamOk,
+                    PlanMm=p.PlanMm,HeightMm=p.HeightMm,GapMm=p.GapMm,System=p.HostSys+" / "+p.LinkSys,
+                    Diameter=$"{p.HostDmm:0} / {p.LinkDmm:0}",Checked=!p.Aligned(o.TolMm)&&(p.SysOk||!o.CheckSystem),
+                    Problems=probs.Count==0?"совпадает":string.Join(", ",probs)});
             }
+            _analyzed=o;_analyzedLink=linkId;_selectedOnly=selected;_analyzedView=uidoc.ActiveView.Id;
             FillGrid();
         }
         void CommitGrid(){_grid.CommitEdit(DataGridEditingUnit.Cell,true);_grid.CommitEdit(DataGridEditingUnit.Row,true);}
@@ -192,34 +239,47 @@ namespace VKiPT.Utilities
         {
             if(_analyzed==null)return;
             CommitGrid();var o=_analyzed;
-            _grid.ItemsSource=_rows.Where(r=>_cbShowOk.IsChecked==true||!r.Pair.Aligned(o.TolMm)||!r.Pair.SysOk||!r.Pair.DiamOk).ToList();
-            _lblSummary.Text=_pairs.Count==0?"Пар не найдено. Проверьте зону поиска, зазор и свободные торцы.":$"Найдено: {_pairs.Count}; не совпадают: {_pairs.Count(p=>!p.Aligned(o.TolMm))}; другая система: {_pairs.Count(p=>!p.SysOk)}; другой диаметр: {_pairs.Count(p=>!p.DiamOk)}.";
+            _grid.ItemsSource=_rows.Where(r=>_cbShowOk.IsChecked==true||!r.Aligned(o.TolMm)||!r.SysOk||!r.DiamOk).ToList();
+            _lblSummary.Text=_rows.Count==0?"Пар не найдено. Проверьте зону поиска, зазор и свободные торцы.":$"Найдено: {_rows.Count}; не совпадают: {_rows.Count(p=>!p.Aligned(o.TolMm))}; другая система: {_rows.Count(p=>!p.SysOk)}; другой диаметр: {_rows.Count(p=>!p.DiamOk)}.";
         }
-        List<AlignPair> Checked()
+        List<Row> Checked()
         {
-            CommitGrid();return _grid.ItemsSource==null?new List<AlignPair>():_grid.ItemsSource.Cast<Row>().Where(r=>r.Checked).Select(r=>r.Pair).ToList();
+            CommitGrid();return _grid.ItemsSource==null?new List<Row>():_grid.ItemsSource.Cast<Row>().Where(r=>r.Checked).ToList();
         }
         void SelectInModel()
         {
             if(_analyzed==null){Log("Сначала выполните поиск.");return;}
-            var rows=_grid.SelectedItems.Cast<Row>().ToList();var pairs=rows.Count>0?rows.Select(r=>r.Pair).ToList():Checked();
-            if(pairs.Count==0)pairs=_pairs.Where(p=>!p.Aligned(_analyzed.TolMm)).ToList();
-            var ids=pairs.Select(p=>p.Host.Id).Distinct().ToList();if(ids.Count==0)return;
-            try{_uidoc.Selection.SetElementIds(ids);try{_uidoc.ShowElements(ids);}catch{}Log($"Выделено труб в модели: {ids.Count}.");}
-            catch(Exception ex){Log("ОШИБКА: "+ex.Message);}
+            var rows=_grid.SelectedItems.Cast<Row>().ToList();if(rows.Count==0)rows=Checked();
+            if(rows.Count==0)rows=_rows.Where(p=>!p.Aligned(_analyzed.TolMm)).ToList();
+            var ids=rows.Select(p=>p.HostId).Distinct().ToList();if(ids.Count==0)return;
+            RunApi(uidoc=>{
+                var valid=ids.Where(id=>_doc.GetElement(id)!=null).ToList();
+                if(valid.Count==0){Log("Элементы больше не найдены.");return;}
+                uidoc.Selection.SetElementIds(valid);try{uidoc.ShowElements(valid);}catch{}Log($"Выделено труб в модели: {valid.Count}.");
+            });
         }
         void DoAlign()
         {
             if(_analyzed==null){Log("Сначала выполните поиск.");return;}
-            var pairs=Checked();if(pairs.Count==0){Log("Отметьте строки для выравнивания.");return;}
-            bool plan=_cbPlan.IsChecked==true,height=_cbHeight.IsChecked==true,gap=_cbGap.IsChecked==true;
+            var rows=Checked();if(rows.Count==0){Log("Отметьте строки для выравнивания.");return;}
+            bool plan=_cbPlan.IsChecked==true,height=_cbHeight.IsChecked==true,gap=_cbGap.IsChecked==true,whole=_move.SelectedIndex==0;
             if(!plan&&!height&&!gap){Log("Выберите, что выравнивать.");return;}
-            if(MessageBox.Show(_window,$"Выровнять {pairs.Count} труб основной модели по трубам связи?",_window.Title,MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
-            var o=Options();_window.Cursor=Cursors.Wait;
-            try{foreach(var l in PipeAlignService.Align(_doc,pairs,plan,height,gap,_move.SelectedIndex==0,o))Log(l);}
-            catch(Exception ex){Log("ОШИБКА: "+ex.Message);}
-            finally{_window.Cursor=null;}
-            Analyze();
+            if(MessageBox.Show(_window,$"Выровнять {rows.Count} труб основной модели по трубам связи?",_window.Title,MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+            var o=_analyzed;var linkId=_analyzedLink;var viewId=_analyzedView;bool selected=_selectedOnly;
+            RunApi(uidoc=>{
+                if(!selected&&uidoc.ActiveView.Id!=viewId){Log("Активный вид изменился. Выполните поиск повторно.");return;}
+                var link=_doc.GetElement(linkId) as DB.RevitLinkInstance;
+                if(link==null||link.GetLinkDocument()==null){Log("Связь больше не доступна.");return;}
+                // Recompute in current model. If the confirmed pair no longer
+                // matches, reject the entire action, not silently change targets.
+                var fresh=PipeAlignService.Analyze(uidoc,link,selected,o,new List<string>());
+                var matches=fresh.ToLookup(Fingerprint);
+                if(rows.Any(r=>matches[r.Fingerprint].Count()!=1))
+                {Log("Модель или выбор изменились. Проверьте обновлённый анализ.");AnalyzeNow(uidoc,linkId,selected,o);return;}
+                var confirmed=rows.Select(r=>matches[r.Fingerprint].Single()).ToList();
+                foreach(var l in PipeAlignService.Align(_doc,confirmed,plan,height,gap,whole,o))Log(l);
+                AnalyzeNow(uidoc,linkId,selected,o);
+            });
         }
         static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "pipe_align.ini");
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;

@@ -21,8 +21,7 @@ namespace VKiPT.Utilities.Loader
             try
             {
                 if (Button == null) return;
-                Button.LargeImage = App.Icon(on ? "multi_on32.png" : "multi_off32.png");
-                Button.Image = App.Icon(on ? "multi_on16.png" : "multi_off16.png");
+                App.StateIcons(Button,on ? "multi_on" : "multi_off","Сети — тест",on);
                 Button.ItemText = on ? "Мультипостроение: вкл" : "Мультипостроение";
                 string tip = on
                     ? "Включено: начертите продолжение любой трубы пучка — остальные построятся параллельно, с прежними расстояниями между осями. Нажмите, чтобы выключить."

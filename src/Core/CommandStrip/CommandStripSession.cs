@@ -406,7 +406,7 @@ namespace VKiPT.Utilities
         }
         private void Open()
         {
-            StripLocal.Log("START command strip; attached="+AdaptiveRequested+"; Core="+VersionInfo.Version+"; Revit="+ui.Application.VersionNumber+" "+ui.Application.VersionBuild);
+            StripLocal.Log("START command strip; attached="+AdaptiveRequested+"; Core="+VersionInfo.Version+"; Loader="+(AppDomain.CurrentDomain.GetData("VKiPT.LoaderVersion")??"unknown")+"; Revit="+ui.Application.VersionNumber+" "+ui.Application.VersionBuild);
             Rebuild(ui);
         }
         private void CloseHosts()
@@ -516,7 +516,7 @@ namespace VKiPT.Utilities
                 if(uidoc==null||!StripNative.IsWindow(owner)||StripNative.IsIconic(owner))
                 {SuspendWindows("suspended: no active document or main window");return;}
                 if(!AdaptiveNativeGuard.Safe(owner,h=>windows.Any(w=>w.OwnsWindow(h))))
-                {SuspendWindows("suspended: foreground or secondary native window");return;}
+                {foreach(var w in windows)w.CloseMenus();return;}
                 var active=uidoc.ActiveGraphicalView;
                 var id=active?.Id;
                 if(id==null){SuspendWindows("suspended: no graphical view");return;}
@@ -541,7 +541,7 @@ namespace VKiPT.Utilities
                         if(!StripPlacementGate.TryFit(mainRect,drawingRect,viewRect,dpi,reserved,out bounds))
                         {SuspendWindows("suspended: view outside main drawing area or too small");return;}
                         // No document names/paths or native Revit child handles in diagnostics.
-                        sample=active.UniqueId+"|"+views.Count+"|"+mainRect+"|"+drawingRect+"|"+viewRect+"|"+dpi;
+                        sample=mainRect+"|"+drawingRect+"|"+viewRect+"|"+dpi;
                     }
                 }
                 finally

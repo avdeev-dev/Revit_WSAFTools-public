@@ -172,8 +172,12 @@ namespace VKiPT.Utilities
                 {
                     try
                     {
-                        var point=LoiSpatialForms.Position(e);
-                        if(options.Floor&&point!=null)item.FloorName=LoiRules.FloorAt(point.Z,levels,0.001);
+                        if(options.Floor)
+                        {
+                            var floorPoint=LoiSpatialForms.FloorPosition(e);
+                            if(floorPoint!=null)item.FloorName=LoiRules.FloorAt(floorPoint.Z,levels,0.001);
+                        }
+                        var point=options.Location?LoiSpatialForms.Position(e):null;
                         if(options.Location&&point!=null&&forms.Count>0&&forms.InvalidGeometry==0)
                         {
                             var r=forms.Locate(point);

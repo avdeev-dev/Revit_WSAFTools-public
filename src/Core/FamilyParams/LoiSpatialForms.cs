@@ -121,6 +121,17 @@ namespace VKiPT.Utilities
             }
             return LoiRules.ChooseForm(found,0.001);
         }
+        // Floor of a linear element is assigned from its lower physical end,
+        // independent of the Revit curve's direction. Keep midpoint for spatial forms.
+        internal static XYZ FloorPosition(Element e)
+        {
+            if(e.Location is LocationCurve lc&&lc.Curve!=null&&lc.Curve.IsBound)
+            {
+                XYZ a=lc.Curve.GetEndPoint(0),b=lc.Curve.GetEndPoint(1);
+                return LoiRules.LowerEndIndex(a.Z,b.Z)==0?a:b;
+            }
+            return Position(e);
+        }
         internal static XYZ Position(Element e)
         {
             if(e.Location is LocationPoint lp)return lp.Point;

@@ -111,29 +111,74 @@ namespace VKiPT.Utilities
             return true;
         }
 
-        internal static BitmapSource Get(string file,bool dark)
+        internal static BitmapSource Get(string file,bool dark,string group=null,bool active=false)
         {
             if(!TryName(file,out var key,out var size)||!Art.TryGetValue(key,out var paths))return null;
-            string id=key+size+(dark?"d":"l");
+            string palette=Palette(group);
+            bool highContrast=SystemParameters.HighContrast;
+            string id=key+size+(dark?"d":"l")+"|"+palette+"|"+active+"|"+highContrast;
             lock(Gate)
             {
                 if(Cache.TryGetValue(id,out var cached))return cached;
                 var normal=dark?Color.FromRgb(214,223,231):Color.FromRgb(65,78,90);
                 var accent=dark?Color.FromRgb(151,186,207):Color.FromRgb(51,104,134);
-                // State distinction relies on a check or dash, not colour alone.
+                if(!highContrast&&!string.IsNullOrEmpty(palette))
+                {
+                    normal=Tint(palette,dark);
+                    accent=normal;
+                }
+                if(highContrast){normal=SystemColors.ControlTextColor;accent=normal;}
+                Color tile=highContrast?SystemColors.HighlightColor:(dark?Color.FromRgb(51,103,145):Color.FromRgb(30,93,145));
+                if(active)normal=accent=highContrast?SystemColors.HighlightTextColor:Colors.White;
+                // State distinction relies on a filled tile and a label, not colour alone.
                 var visual=new DrawingVisual();
                 using(var dc=visual.RenderOpen())
                 {
                     dc.PushTransform(new ScaleTransform(size/32.0,size/32.0));
                     dc.DrawRectangle(Brushes.Transparent,null,new Rect(0,0,32,32));
+                    if(active){
+                        dc.DrawRoundedRectangle(new SolidColorBrush(tile),null,new Rect(0,0,32,32),5,5);
+                        dc.PushTransform(new ScaleTransform(.83,.83,16,16));
+                    }
                     Draw(dc,paths[0],normal,size==16?2.5:2.0);
                     if(!string.IsNullOrEmpty(paths[1]))Draw(dc,paths[1],accent,size==16?2.5:2.0);
+                    if(active)dc.Pop();
                     dc.Pop();
                 }
                 var bmp=new RenderTargetBitmap(size,size,96,96,PixelFormats.Pbgra32);
                 bmp.Render(visual);bmp.Freeze();
                 Cache[id]=bmp;
                 return bmp;
+            }
+        }
+
+        static string Palette(string group)
+        {
+            switch(group)
+            {
+                case "Сети": case "Сети — тест": return "green";
+                case "Экспорт вида": return "blue";
+                case "Выравнивание": return "red";
+                case "Зазоры": return "purple";
+                case "Вид": case "Фильтры видов": return "teal";
+                case "Условные обозначения": case "Оформление": case "Листы и виды": return "gold";
+                case "Расстановка отверстий": case "Рыба для схем": return "orange";
+                case "Инструменты": case "Связанные файлы": return "indigo";
+                default: return "";
+            }
+        }
+        static Color Tint(string p,bool dark)
+        {
+            switch(p)
+            {
+                case "green":return dark?Color.FromRgb(158,206,171):Color.FromRgb(49,109,66);
+                case "blue":return dark?Color.FromRgb(151,203,239):Color.FromRgb(36,101,151);
+                case "red":return dark?Color.FromRgb(235,168,166):Color.FromRgb(157,65,66);
+                case "purple":return dark?Color.FromRgb(207,183,240):Color.FromRgb(109,70,153);
+                case "teal":return dark?Color.FromRgb(154,214,209):Color.FromRgb(34,116,112);
+                case "gold":return dark?Color.FromRgb(235,207,146):Color.FromRgb(130,94,23);
+                case "orange":return dark?Color.FromRgb(240,190,144):Color.FromRgb(156,85,29);
+                default:return dark?Color.FromRgb(174,194,238):Color.FromRgb(67,89,151);
             }
         }
 

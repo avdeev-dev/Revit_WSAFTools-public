@@ -21,6 +21,7 @@ namespace VKiPT.Utilities.Loader
         {
             try { app.CreateRibbonTab(TabName); } catch { /* вкладка уже есть */ }
             string asm = Assembly.GetExecutingAssembly().Location;
+            AppDomain.CurrentDomain.SetData("VKiPT.LoaderVersion",Assembly.GetExecutingAssembly().GetName().Version.ToString(3));
 
             const bool commandStrip = true;
             AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.TestMode", false);
@@ -91,8 +92,14 @@ namespace VKiPT.Utilities.Loader
             testNet.AddItem(Button("VKiPT_GwsLength", "Расчёт длины ГВС\nот шахты", asm, typeof(GwsLengthCommand), "risers",
                     "Экспериментальная проверка длины ГВС от выбранных шахт до сантехнических приборов в том же лоте. " +
                     "Учитываются УЧП, низ перекрытия КР, высоты подключения, предел 12 м и обход конструктивных препятствий."));
-            net.AddItem(Button("VKiPT_CopyInsert", "Копировать с врезкой", asm, typeof(CopyInsertCommand), "copyinsert",
-                "Копирование узла (тройник с заглушкой, арматура…) с врезкой в трубу по свободным соосным коннекторам: " + "в указанные места или по стояку на уровнях; тип системы и параметры — как у трубы."));
+            var netActions=net.AddStackedItems(
+                Button("VKiPT_CopyInsert", "Копировать с врезкой", asm, typeof(CopyInsertCommand), "copyinsert",
+                "Копирование узла (тройник с заглушкой, арматура…) с врезкой в трубу по свободным соосным коннекторам: " + "в указанные места или по стояку на уровнях; тип системы и параметры — как у трубы."),
+                Button("VKiPT_OffsetCopy", "Копировать со смещением", asm, typeof(OffsetCopyCommand), "offsetcopy",
+                "Параллельная копия выделенной трассы труб (с поворотами и отводами): задайте смещение от оси и систему копий, затем щёлкните " +
+                "с нужной стороны трассы. Углы и тройники пересчитываются — расстояние до исходной трассы одинаково на всех участках."),
+                new PushButtonData("VKiPT_InheritElevation", "Наследовать отметку", asm, typeof(InheritElevationCommand).FullName));
+            InheritElevation.Button=netActions[2] as PushButton;
             var netSet = new PulldownButtonData("VKiPT_NetSettings", "Настройки")
             {
                 ToolTip = "Настройки автоизоляции (правила: тип трубы, диаметр, система) и мультипостроения.",
@@ -120,15 +127,10 @@ namespace VKiPT.Utilities.Loader
             AutoInsToggle.Init();
             MultiToggle.Button = toggles[1] as PushButton;
             MultiToggle.Init();
-            InheritElevation.Button = net.AddItem(new PushButtonData("VKiPT_InheritElevation", "Наследовать отметку", asm, typeof(InheritElevationCommand).FullName)) as PushButton;
             RegisterButton("VKiPT_InheritElevation", typeof(InheritElevationCommand));
             RegisterButton("VKiPT_AutoInsToggle", typeof(AutoInsulationToggleCommand));
             RegisterButton("VKiPT_MultiBuild", typeof(MultiBuildToggleCommand));
             if (CanUse("InheritElevation")) InheritElevation.Init();
-            net.AddItem(Button("VKiPT_OffsetCopy", "Копировать\nсо смещением", asm, typeof(OffsetCopyCommand), "offsetcopy",
-                "Параллельная копия выделенной трассы труб (с поворотами и отводами): задайте смещение от оси и систему копий, затем щёлкните " +
-                "с нужной стороны трассы. Углы и тройники пересчитываются — расстояние до исходной трассы одинаково на всех участках."));
-
             // ===== Экспорт вида: PDF и DWG — одним щелчком; папки и настройки — в списке
             RibbonPanel ex = app.CreateRibbonPanel(TabName, "Экспорт вида");
             ex.AddStackedItems(
@@ -143,7 +145,7 @@ namespace VKiPT.Utilities.Loader
             RibbonPanel va = app.CreateRibbonPanel(TabName, "Выравнивание");
             var vaMenu = va.AddItem(new PulldownButtonData("VKiPT_ViewAlignMenu", "Выровнять\nвид")
             {
-                ToolTip = "Выровнять план по оси, рамку 3D-вида по элементу, моделирование по углам модели (непрямоугольные оси).",
+                ToolTip = "Выровнять план по оси или рамку 3D-вида по элементу.",
                 LargeImage = Icon("alignplan32.png"), Image = Icon("alignplan16.png")
             }) as PulldownButton;
             IconOf["VKiPT_ViewAlignMenu"] = "alignplan";
@@ -154,9 +156,6 @@ namespace VKiPT.Utilities.Loader
                 "модели или связи) стала горизонтальной или вертикальной; или ортогонально внутреннему началу."));
                 vaMenu.AddPushButton(Button("VKiPT_Align3D", "Выровнять 3D", asm, typeof(Align3DCommand), "align3d",
                 "Выберите элемент на 3D-виде — рамка вида (и камера) повернётся по его длинной стороне; выключенная рамка включится вокруг элемента."));
-                vaMenu.AddPushButton(Button("VKiPT_ModelAngles", "Моделирование по углам модели", asm, typeof(ModelAnglesCommand), "modelangles",
-                "Для осей под нестандартным углом (9,72°, 3,34°…): выберите угол из списка осей модели и связей — план повернётся так, " +
-                "что эти оси станут на экране ортогональными, и привязки Revit (90°, 45°, 30°) заработают вдоль них. «Вернуть» — исходный поворот вида."));
             }
             va.AddItem(Button("VKiPT_AlignRotation", "Выровнять\nповорот", asm, typeof(AlignRotationCommand), "alignrot",
                 "Щелчок — элемент (Ctrl+щелчок — добавить ещё), следующий щелчок — ось: элементы повернутся в плане параллельно оси, без смещения. " +
@@ -169,16 +168,22 @@ namespace VKiPT.Utilities.Loader
                     "Выделите трубы или стояки и нажмите — выравнивание по связи сразу, по сохранённым настройкам."),
                 Button("VKiPT_PipeAlign", "Выровнять по связи…", asm, typeof(PipeAlignCommand), "alignlink",
                     "Поиск и выравнивание труб и стояков относительно выбранной связанной модели."),
-                Button("VKiPT_PipeSpacing", "Выставить зазор у труб", asm, typeof(PipeSpacingCommand), "pipegap",
-                    "Равное межосевое расстояние труб в проекции активного плана; уклон труб сохраняется."));
-            var gapTools = va.AddStackedItems(
+                Button("VKiPT_RotateAxis", "Поворот по оси", asm, typeof(RotateAxisCommand), "rotaxis",
+                "Выделите элементы (например, тройник и трубу ответвления), задайте угол по часовой или против часовой и выберите присоединённую трубу — ось поворота. " +
+                "Уклон оси учитывается; магистраль на оси не сдвигается, соединения сохраняются, по желанию поворачивается всё ответвление."));
+            RibbonPanel gaps=app.CreateRibbonPanel(TabName,"Зазоры");
+            var gapTools = gaps.AddStackedItems(
                 Button("VKiPT_AutoPipeSpacing", "Автозазор", asm, typeof(AutoPipeSpacingCommand), "pipegap",
                     "Сразу выбрать трубы и выставить межосевое расстояние по последним сохранённым настройкам, без окна настроек."),
+                Button("VKiPT_PipeSpacing", "Выставить зазор у труб", asm, typeof(PipeSpacingCommand), "pipegap",
+                    "Равное межосевое расстояние труб в проекции активного плана; уклон труб сохраняется."));
+            AutoGapButton=gapTools[0] as PushButton;
+            var previewTools=gaps.AddStackedItems(
                 Button("VKiPT_PipeGapPreview", "Отображение зазора", asm, typeof(PipeGapPreviewCommand), "gappreview",
                     "Временное измерение межосевого расстояния в проекции активного плана при перетаскивании предварительно выделенной трубы."),
                 Button("VKiPT_PipeGapPreviewSettings", "Настройки отображения зазора…", asm, typeof(PipeGapPreviewSettingsCommand), "settings",
                     "Максимальное межосевое расстояние поиска ближайшей трубы."));
-            PipeGapPreview.Button = gapTools[1] as PushButton;
+            PipeGapPreview.Button = previewTools[0] as PushButton;
             PipeGapPreview.Init();
 
             // ===== Расстановка отверстий
@@ -246,12 +251,6 @@ namespace VKiPT.Utilities.Loader
             app.Idling += RegisterContextMenuOnce;
 #endif
 
-            // ===== Поворот элемента по оси: тройник с ответвлением и т. п. — вокруг оси присоединённой трубы
-            RibbonPanel rax = app.CreateRibbonPanel(TabName, "Поворот элемента по оси");
-            rax.AddItem(Button("VKiPT_RotateAxis", "Поворот\nпо оси", asm, typeof(RotateAxisCommand), "rotaxis",
-                "Выделите элементы (например, тройник и трубу ответвления), задайте угол по часовой или против часовой и выберите присоединённую трубу — ось поворота. " +
-                "Уклон оси учитывается; магистраль на оси не сдвигается, соединения сохраняются, по желанию поворачивается всё ответвление."));
-
             // ===== Рыба для схем: принципиальная схема ВК по помещениям связей АР
             RibbonPanel fish = app.CreateRibbonPanel(TabName, "Рыба для схем");
             fish.AddItem(Button("VKiPT_Fish", "Рыба\nдля схем", asm, typeof(FishCommand), "fish",
@@ -316,6 +315,7 @@ namespace VKiPT.Utilities.Loader
             ApplyHiddenPanels(app);
             AppDomain.CurrentDomain.SetData("VKiPT.ButtonAllowed", (Func<string, bool>)ButtonAllowed);
             RecordTips(app);
+            OnThemeChanged(app);
             return Result.Succeeded;
         }
 
@@ -364,12 +364,12 @@ namespace VKiPT.Utilities.Loader
             ["Сети"] = "Работа с трубопроводными сетями: копирование узлов с врезкой, изоляция труб, заполнение параметров, наследование отметки и копирование со смещением.",
             ["Экспорт вида"] = "Выгрузка активного вида (или выделенных в диспетчере проекта видов) в PDF и DWG без размещения на листе; " +
                               "перед выгрузкой — окно выбора папки назначения.",
-            ["Выравнивание"] = "Выравнивание труб по связям и межосевому расстоянию в плане; поворот плана и рамки 3D-вида; поворот элементов параллельно оси без смещения.",
+            ["Выравнивание"] = "Выравнивание труб по связям; поворот плана, рамки 3D-вида и элементов вокруг оси.",
             ["Расстановка отверстий"] = "Боксы отверстий в местах пересечения сетей с конструкциями связей КР и АР: зазоры (в т.ч. по ЗнП), ориентация по конструкции, объединение, шахты.",
             ["Оформление"] = "Оформление планов: марки и размеры на виде, выравнивание марок, размещение видов на листах и переименование.",
             ["Условные обозначения"] = "Таблица условных обозначений трубопроводных систем выбранного вида: обозначение, наименование и линия цвета системы.",
             ["Инструменты"] = "Ленты задач и видимости, общие настройки мультиленты и приближение к выбранным элементам.",
-            ["Поворот элемента по оси"] = "Поворот выбранных элементов (тройник с ответвлением, отвод, арматура) вокруг оси присоединённой трубы с учётом её уклона без разрыва соединений.",
+            ["Зазоры"] = "Задание, автоматическое выставление и отображение межосевого расстояния труб.",
             ["Рыба для схем"] = "Заготовка принципиальной схемы ВК: этажи, корпуса, паркинг и выбранные помещения из связей АР на чертёжном виде.",
             ["Фильтры видов"] = "Видимость связей и категорий, 10 быстрых кнопок с настройками вида, быстрое создание фильтров видов.",
             ["Задачи"] = "Личные и общие задачи со сроками и напоминаниями, с привязкой к видам, листам и элементам модели.",
@@ -445,6 +445,10 @@ namespace VKiPT.Utilities.Loader
                 _tasksStarted = true;
                 if (CanUse("Tasks")) QatTasks.Init();              // кнопка «Задачи» на панели быстрого доступа (данные придут от службы задач)
                 if (CanUse("PipeAlignQuick")) ModifyTabButton.Init();       // «Выровнять по связи» во вкладке «Изменить» (видна при выборе труб)
+                InheritElevation.RefreshIcons();
+                PipeGapPreview.RefreshIcons();
+                AutoInsToggle.RefreshIcons();
+                MultiToggle.RefreshIcons();
                 RibbonTune.KeepText(TabName); // Revit не должен прятать подписи кнопок плагина при нехватке ширины
                 QatFunctions.Init();          // выбранные функции плагина — на панели быстрого доступа
                 try
@@ -566,6 +570,7 @@ namespace VKiPT.Utilities.Loader
             if(hidden.Contains("Мультилента")||items.Contains("VKiPT_MultiStrip"))
                 items.UnionWith(new[]{"VKiPT_Tasks","VKiPT_VisPane","VKiPT_MultiStripSettings"});
             if(hidden.Contains("Найти выбранное"))items.Add("VKiPT_FindSelected");
+            if(hidden.Contains("Поворот элемента по оси"))items.Add("VKiPT_RotateAxis");
             foreach(var p in app.GetRibbonPanels(TabName))
             {
                 if(p.Name==SettingsPanel)continue;
@@ -651,8 +656,8 @@ namespace VKiPT.Utilities.Loader
                 foreach (var p in app.GetRibbonPanels(TabName))
                     foreach (var it in p.GetItems())
                     {
-                        SetIcons(it);
-                        if (it is PulldownButton pd) foreach (var c in pd.GetItems()) SetIcons(c);
+                        SetIcons(it,p.Name);
+                        if (it is PulldownButton pd) foreach (var c in pd.GetItems()) SetIcons(c,p.Name);
                     }
                 InheritElevation.RefreshIcons();
                 PipeGapPreview.RefreshIcons();
@@ -662,25 +667,43 @@ namespace VKiPT.Utilities.Loader
             catch { }
         }
 
-        static void SetIcons(RibbonItem it)
+        static void SetIcons(RibbonItem it,string group)
         {
             try
             {
                 if (it is RibbonButton rb && IconOf.TryGetValue(it.Name, out var b))
                 {
-                    rb.LargeImage = Icon(b + "32.png");
-                    rb.Image = Icon(b + "16.png");
+                    rb.LargeImage = Icon(b + "32.png",group);
+                    rb.Image = Icon(b + "16.png",group);
                 }
             }
             catch { }
         }
 
         /// <summary>Иконка из ресурсов DLL. При ошибке — кнопка просто будет без картинки.</summary>
-        internal static ImageSource Icon(string file)
+        internal static PushButton AutoGapButton;
+        internal static void StateIcons(PushButton button,string key,string group,bool active)
+        {
+            if(button==null)return;
+            button.LargeImage=Icon(key+"32.png",group,active);
+            button.Image=Icon(key+"16.png",group,active);
+            RibbonTune.SetActiveState(TabName,button.Name,active,Dark);
+        }
+        internal static void SetAutoGapRunning(bool active)
         {
             try
             {
-                var modern = FluentRibbonIcons.Get(file, Dark);
+                if(AutoGapButton==null)return;
+                StateIcons(AutoGapButton,"pipegap","Зазоры",active);
+                AutoGapButton.ItemText=active?"Автозазор: вкл":"Автозазор";
+            }
+            catch{}
+        }
+        internal static ImageSource Icon(string file,string group=null,bool active=false)
+        {
+            try
+            {
+                var modern = FluentRibbonIcons.Get(file, Dark,group,active);
                 if (modern != null) return modern;
             }
             catch { /* Preserve the original embedded PNG fallback. */ }
@@ -731,7 +754,10 @@ namespace VKiPT.Utilities.Loader
             if(App.IsTestFeature(TargetType)&&!App.ExperimentalReady){TaskDialog.Show(App.TabName,"Инструмент доступен только в режиме «Тест». Дождитесь завершения переключения режима.");return Result.Cancelled;}
             if(Update2Boundary.Intercept(TargetType,out var updateResult))return updateResult;
             PipeGapPreview.Invalidate();
-            using(HotUpdateQueue.EnterCommand())return ExecuteCore(data,ref message,elements);
+            bool autoGap=TargetType=="VKiPT.Utilities.AutoPipeSpacingCommand";
+            if(autoGap)App.SetAutoGapRunning(true);
+            try{using(HotUpdateQueue.EnterCommand())return ExecuteCore(data,ref message,elements);}
+            finally{if(autoGap)App.SetAutoGapRunning(false);}
         }
         Result ExecuteCore(ExternalCommandData data,ref string message,ElementSet elements)
         {

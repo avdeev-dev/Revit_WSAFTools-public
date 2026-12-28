@@ -10,6 +10,7 @@ namespace VKiPT.Utilities
     // use one consistent coordinate system, and no Revit API is referenced.
     internal static class LoiRules
     {
+        internal static int LowerEndIndex(double first,double second)=>first<=second?0:1;
         private static readonly Regex FloorPattern=new Regex(@"(?<![\p{L}\p{N}])этаж\s*([пp]?\s*\d+)\s*(?:\(\s*(антресоль|техпространство)\s*\))?",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
         private static readonly Regex RoofPattern=new Regex(@"(?<![\p{L}\p{N}])кровля(?![\p{L}\p{N}])",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
         internal static string FloorName(string raw)

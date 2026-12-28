@@ -27,8 +27,7 @@ namespace VKiPT.Utilities.Loader
             try
             {
                 if (Button == null) return;
-                Button.LargeImage = App.Icon(on ? "autoins_on32.png" : "autoins_off32.png");
-                Button.Image = App.Icon(on ? "autoins_on16.png" : "autoins_off16.png");
+                App.StateIcons(Button,on ? "autoins_on" : "autoins_off","Сети — тест",on);
                 Button.ItemText = on ? "Автоизоляция: вкл" : "Автоизоляция";
                 string tip = on
                     ? "Включено: новые трубы (и по настройке фитинги и арматура) получают изоляцию по правилам модели. Нажмите, чтобы выключить."

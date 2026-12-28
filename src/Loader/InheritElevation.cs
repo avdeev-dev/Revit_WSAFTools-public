@@ -123,8 +123,7 @@ namespace VKiPT.Utilities.Loader
             try
             {
                 if (Button == null) return;
-                Button.LargeImage = App.Icon(Enabled ? "inherit_on32.png" : "inherit_off32.png");
-                Button.Image = App.Icon(Enabled ? "inherit_on16.png" : "inherit_off16.png");
+                App.StateIcons(Button,Enabled ? "inherit_on" : "inherit_off","Сети",Enabled);
                 Button.ItemText = Enabled ? "Наследовать отметку: вкл" : "Наследовать отметку";
             }
             catch { }

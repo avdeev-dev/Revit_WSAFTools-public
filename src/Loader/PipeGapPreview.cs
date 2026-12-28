@@ -74,7 +74,7 @@ namespace VKiPT.Utilities.Loader
         {
             if(Button==null)return;
             string icon=_enabled?"gappreview_on":"gappreview";
-            Button.LargeImage=App.Icon(icon+"32.png");Button.Image=App.Icon(icon+"16.png");
+            App.StateIcons(Button,icon,"Зазоры",_enabled);
             string tip=(_enabled?"Включено":"Выключено")+". Временное измерение межосевого расстояния в проекции активного плана при перетаскивании предварительно выделенной трубы. Радиус "+_max.ToString("0.#")+" мм. Нажмите для переключения.";
             App.RememberTip(Button.Name,tip);
             Button.ToolTip=App.TipsEnabled()?tip:"";

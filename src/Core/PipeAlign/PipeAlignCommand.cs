@@ -18,8 +18,14 @@ namespace VKiPT.Utilities
             if (doc.IsFamilyDocument) { TaskDialog.Show(title, "Команда работает в проекте."); return Result.Cancelled; }
             try
             {
-                using (var f = new PipeAlignForm(uidoc))
-                    f.ShowDialog(new WindowWrapper(data.Application.MainWindowHandle));
+                if(AppDomain.CurrentDomain.GetData(PipeAlignForm.WindowSlot) is System.Windows.Window existing&&existing.IsLoaded)
+                {
+                    if(existing.WindowState==System.Windows.WindowState.Minimized)existing.WindowState=System.Windows.WindowState.Normal;
+                    existing.Activate();return Result.Succeeded;
+                }
+                var f=new PipeAlignForm(uidoc);
+                try{f.Show(new WindowWrapper(data.Application.MainWindowHandle));}
+                catch{f.Dispose();throw;}
                 return Result.Succeeded;
             }
             catch (Exception ex)
