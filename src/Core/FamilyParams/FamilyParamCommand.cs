@@ -21,8 +21,14 @@ namespace VKiPT.Utilities
             }
             try
             {
-                using (var f = new FamilyParamForm(uidoc, FamilyParamSettings.Load()))
-                    f.ShowDialog(new WindowWrapper(data.Application.MainWindowHandle));
+                if (AppDomain.CurrentDomain.GetData(FamilyParamForm.WindowSlot) is System.Windows.Window existing && existing.IsLoaded)
+                {
+                    if (existing.WindowState==System.Windows.WindowState.Minimized)existing.WindowState=System.Windows.WindowState.Normal;
+                    existing.Activate();return Result.Succeeded;
+                }
+                var f=new FamilyParamForm(uidoc,FamilyParamSettings.Load());
+                try { f.Show(data.Application.MainWindowHandle); }
+                catch { f.Dispose();throw; }
                 return Result.Succeeded;
             }
             catch (Exception ex)

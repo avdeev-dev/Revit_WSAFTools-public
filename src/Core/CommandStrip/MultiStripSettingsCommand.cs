@@ -14,7 +14,7 @@ namespace VKiPT.Utilities
     {
         public Result Execute(ExternalCommandData data,ref string message,ElementSet elements)
         {
-            if(!CommandStripSession.Enabled||!CommandStripSession.MainMode||!CommandStripSession.SuspendAdaptiveForNativeOperation())return Result.Cancelled;
+            if(!CommandStripSession.Enabled||!CommandStripSession.MainMode||!CommandStripSession.PauseAdaptiveForContext())return Result.Cancelled;
             var options=new[]{
                 new[]{"mine","Мои задачи"},new[]{"late","Просрочено"},new[]{"today","Сегодня"},new[]{"chips","Карточки со сроками"},
                 new[]{"new","Новая задача"},new[]{"all","Все задачи"},new[]{"refresh","Обновить задачи"},

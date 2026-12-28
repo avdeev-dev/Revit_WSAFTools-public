@@ -15,6 +15,7 @@ namespace VKiPT.Utilities
     internal sealed class AdaptiveStripSession : IDisposable
     {
         private readonly UIApplication ui;
+        private readonly IntPtr mainOwner;
         private readonly Func<IntPtr,bool,bool,StripView[]> factory;
         private readonly InputManager input;
         private readonly Stopwatch clock=Stopwatch.StartNew();
@@ -27,7 +28,9 @@ namespace VKiPT.Utilities
         private Autodesk.Revit.DB.Document validatedDocument;
         private long validatedActiveId;
         private int validatedSurface=-1;
-        private bool keepSwitch,fastAttach,layoutOperation;
+        private bool fastAttach,layoutOperation,possibleTabDrag;
+        private int dragStartX,dragStartY,recoveryAttempts;
+        private long geometryBadSince=-1,contextBadSince=-1;
         private long validationDelay=750;
         private IntPtr activeFloating;
         private bool presented,inspectionPaused;
@@ -39,7 +42,7 @@ namespace VKiPT.Utilities
 
         internal AdaptiveStripSession(UIApplication app,Func<IntPtr,bool,bool,StripView[]> factory)
         {
-            ui=app;this.factory=factory;
+            ui=app;mainOwner=app.MainWindowHandle;this.factory=factory;
             input=InputManager.Current;
             try
             {
@@ -82,21 +85,34 @@ namespace VKiPT.Utilities
         private void BeforeInput(object sender,PreProcessInputEventArgs e)
         {
             if(disposed||failed||attached.Count==0||!CommandStripSession.AdaptiveAllowed)return;
-            // Do not tear down the strip on model selection, normal keyboard
-            // input, hover, flyout interaction, or unrelated toolbar clicks.
-            // Only a positively identified docking header/splitter can detach here.
-            if(!(e.StagingItem.Input is MouseButtonEventArgs mouse)||mouse.ButtonState!=MouseButtonState.Pressed)return;
-            var source=mouse.OriginalSource as DependencyObject;
-            if(!(source is System.Windows.Media.Visual))source=Mouse.DirectlyOver as DependencyObject;
             try
             {
-                if(attached.Any(h=>h.OwnsInput(source)))return;
-                bool docking=attached.Any(h=>h.OwnsHeaderInput(source));
-                for(var node=source;!docking&&node is System.Windows.Media.Visual;node=System.Windows.Media.VisualTreeHelper.GetParent(node))
-                    docking=AdaptiveLayoutPolicy.IsDockingControl(node.GetType().FullName);
-                if(!docking)return;
-                if(changing){interrupted=true;return;}
-                ClearVisible();Suspend("document tab or splitter input");
+                var mouse=e.StagingItem.Input as MouseEventArgs;
+                if(mouse==null)return;
+                if(mouse is MouseButtonEventArgs button)
+                {
+                    if(button.ChangedButton!=MouseButton.Left)return;
+                    if(button.ButtonState!=MouseButtonState.Pressed){possibleTabDrag=false;return;}
+                    possibleTabDrag=false;
+                    var source=mouse.OriginalSource as DependencyObject;
+                    if(!(source is System.Windows.Media.Visual))source=Mouse.DirectlyOver as DependencyObject;
+                    if(attached.Any(h=>h.OwnsInput(source)))return;
+                    bool header=attached.Any(h=>h.OwnsHeaderInput(source)),splitter=false;
+                    for(var node=source;node is System.Windows.Media.Visual;node=System.Windows.Media.VisualTreeHelper.GetParent(node))
+                    {
+                        string name=node.GetType().FullName;
+                        splitter|=AdaptiveLayoutPolicy.IsSplitter(name);
+                        header|=AdaptiveLayoutPolicy.IsDockingControl(name);
+                    }
+                    if(splitter){BeforeNativeChange("document splitter input");return;}
+                    if(header&&AdaptiveNativeGuard.TryCursor(out dragStartX,out dragStartY))possibleTabDrag=true;
+                    return; // Normal tab clicks do not remove a row.
+                }
+                if(possibleTabDrag&&mouse.LeftButton==MouseButtonState.Pressed&&AdaptiveNativeGuard.TryCursor(out int x,out int y)&&
+                   AdaptiveLayoutPolicy.IsDrag(dragStartX,dragStartY,x,y,Math.Max(4,(int)Math.Ceiling(4*StripNative.GetDpiForWindow(mainOwner)/96.0))))
+                {
+                    possibleTabDrag=false;BeforeNativeChange("document tab drag");
+                }
             }
             catch(Exception ex){Fail("docking input guard",ex);}
         }
@@ -131,48 +147,35 @@ namespace VKiPT.Utilities
             foreach(var h in floating)h.SetActive(false);
             activeIndex=-1;activeFloating=IntPtr.Zero;
         }
-        private void OnViewActivating(object sender,ViewActivatingEventArgs e)
+        // Activation changes what is displayed, not necessarily the pane.
+        // Leave the rows and all windows visible; commands are disabled until
+        // the active view and any new native host are positively validated.
+        internal void PauseForContext()
         {
             if(disposed||failed||!CommandStripSession.AdaptiveAllowed)return;
-            keepSwitch=false;
+            if(!input.Dispatcher.CheckAccess()){CommandStripSession.MarkAdaptiveFaulted();return;}
+            if(changing){interrupted=true;return;}
             try
             {
-                var target=e.NewActiveView;
-                if(target!=null&&visibleViews.TryGetValue(target.Id.Value,out int surface)&&
-                    AdaptiveLayoutPolicy.KeepOnActivation(Equals(target.Document,validatedDocument),
-                    !changing&&!inspectionPaused,validatedActiveId,target.Id.Value,validatedSurface,surface)&&
-                    attached.All(h=>h.IsIntact()&&h.HasOriginalNativeHost(ui.MainWindowHandle)))
-                {
-                    keepSwitch=true;
-                    DisableCopies();
-                    CommandStripSession.RequestAdaptiveIdle();
-                    return; // A verified, already visible surface; no host mutation.
-                }
-                ClearVisible();
-                DisableCopies();
-                BeforeNativeChange("view activating");
+                DisableCopies();ClearVisible();
+                inspectionPaused=true;
+                fastAttach=true;contextBadSince=-1;layoutChangedAt=clock.ElapsedMilliseconds;
+                status="";
+                CommandStripSession.RequestAdaptiveIdle();
             }
-            catch(Exception ex){Fail("view activation guard",ex);}
+            catch(Exception ex){Fail("view context transition",ex);}
         }
+        private void OnViewActivating(object sender,ViewActivatingEventArgs e)=>PauseForContext();
         private void OnViewActivated(object sender,ViewActivatedEventArgs e)
         {
             if(disposed||failed||!CommandStripSession.AdaptiveAllowed)return;
             if(changing){interrupted=true;return;}
-            // The pre-event already removed any rows that could be at risk:
-            // don't detach for a second time or restart the long layout gate.
-            if(!keepSwitch&&attached.Count>0)BeforeNativeChange("unpaired view activation");
-            if(!keepSwitch&&!layoutOperation)
-            {
-                fastAttach=true;
-                gate.AfterViewActivation(clock.ElapsedMilliseconds);
-            }
-            keepSwitch=false;
-            status="";
-            CommandStripSession.RequestAdaptiveIdle();
+            PauseForContext();
+            if(attached.Count==0&&!layoutOperation)gate.AfterViewActivation(clock.ElapsedMilliseconds);
         }
-        private void OnDialogShowing(object sender,DialogBoxShowingEventArgs e)=>BeforeNativeChange("dialog showing");
+        private void OnDialogShowing(object sender,DialogBoxShowingEventArgs e)=>PauseForContext();
         private void OnDocumentClosing(object sender,DocumentClosingEventArgs e)=>BeforeNativeChange("document closing");
-        private void OnDocumentOpening(object sender,DocumentOpeningEventArgs e)=>BeforeNativeChange("document opening");
+        private void OnDocumentOpening(object sender,DocumentOpeningEventArgs e)=>PauseForContext();
         private void BeforeNativeChange(string reason)
         {
             if(disposed||failed||!CommandStripSession.AdaptiveAllowed)return;
@@ -180,8 +183,7 @@ namespace VKiPT.Utilities
             if(changing){interrupted=true;return;}
             try
             {
-                if(reason!="view activating"&&reason!="unpaired view activation")
-                {layoutOperation=true;ClearVisible();CloseFloating();}
+                layoutOperation=true;ClearVisible();CloseFloating();
                 Suspend(reason);
             }
             catch(Exception ex){Fail(reason,ex);}
@@ -191,7 +193,7 @@ namespace VKiPT.Utilities
         {
             if(reason=="native command"||reason=="test mode"){layoutOperation=true;CloseFloating();}
             gate.Suspend(clock.ElapsedMilliseconds);
-            fastAttach=false;
+            possibleTabDrag=false;geometryBadSince=contextBadSince=-1;fastAttach=false;
             ClearVisible();
             CommandStripSession.StopAdaptiveIdle();
             if(changing){interrupted=true;return attached.Count==0&&!rollbackFailed;}
@@ -297,7 +299,11 @@ namespace VKiPT.Utilities
         private void SyncFloating(AdaptiveNativeGuard.FloatingDocument[] docs,IntPtr active)
         {
             foreach(var f in floating.ToArray())
-                if(!docs.Any(f.Matches)){f.Dispose();floating.Remove(f);}
+                if(!docs.Any(f.Matches))
+                {
+                    if(!f.StillOwnsDocument){f.Dispose();floating.Remove(f);}
+                    else f.SetActive(false); // inactive document: keep only our already-proven owned window
+                }
             foreach(var key in floatSamples.Keys.ToArray())
                 if(!docs.Any(d=>d.Handle==key))floatSamples.Remove(key);
             foreach(var d in docs)
@@ -355,8 +361,8 @@ namespace VKiPT.Utilities
                     if(!AdaptiveNativeGuard.Safe(owner,OwnsPopup,out string guardReason,IsDocument))
                     {
                         foreach(var f in floating)f.CloseMenus();
-                        if(!AdaptiveNativeGuard.CanInspectAttached(owner,OwnsPopup,out _,IsDocument))
-                            foreach(var f in floating)f.Suspend();
+                        // A dialog or other app does not destroy any real document surface.
+                        foreach(var f in floating)f.SetActive(false);
                         ClearVisible();gate.Suspend(clock.ElapsedMilliseconds);
                         nativeNotice="";Report("suspended: "+guardReason);return false;
                     }
@@ -370,8 +376,8 @@ namespace VKiPT.Utilities
                 else if(!AdaptiveNativeGuard.CanInspectAttached(owner,OwnsPopup,out bool otherForeground,IsDocument))
                 {
                     foreach(var h in attached)h.CloseMenus();
-                    foreach(var f in floating){f.CloseMenus();if(!otherForeground)f.Suspend();}
-                    inspectionPaused=true;
+                    foreach(var f in floating)f.CloseMenus();
+                    DisableCopies();ClearVisible();inspectionPaused=true;
                     CommandStripSession.StopAdaptiveIdle();
                     return true;
                 }
@@ -381,14 +387,39 @@ namespace VKiPT.Utilities
                 {Suspend();Report("suspended: main WPF root unavailable");return false;}
                 var panes=AdaptivePaneHost.FindPanes(root);
                 var foreground=ForegroundOwner(owner,docs);
+                foreach(var f in floating.ToArray())
+                    if(!docs.Any(f.Matches))
+                {
+                    if(!f.StillOwnsDocument){f.Dispose();floating.Remove(f);}
+                    else f.SetActive(false); // inactive document: keep only our already-proven owned window
+                }
                 if(attached.Count>0)
                 {
                     if(attached.Any(h=>!panes.Contains(h.Pane)||!h.IsIntact()))
-                    {Fail("document layout changed unexpectedly");return false;}
+                    {
+                        // A replaced pane is not itself a crash. Roll back only
+                        // our own rows. Suspend quarantines only failed rollback.
+                        if(Suspend("document layout changed"))Report("waiting for stable layout");
+                        return false;
+                    }
                     if(panes.Length!=attached.Count)
                     {Suspend("additional document panes detected");Report("waiting for stable layout");return false;}
                     if(attached.Any(h=>!h.HasOriginalNativeHost(owner)))
-                    {Fail("native document host identity changed");return false;}
+                    {
+                        DisableCopies();ClearVisible();
+                        if(attached.All(h=>h.HasOriginalNativeHost(owner)||h.TryRebindNativeHost(owner)))
+                        {
+                            attachedAt=layoutChangedAt=clock.ElapsedMilliseconds;
+                            validationDelay=350;fastAttach=true;geometryBadSince=-1;
+                            StripLocal.Log("ADAPTIVE replaced native view host, retained rows");
+                            Report("waiting for resized layout");
+                            return true;
+                        }
+                        // Re-docking sometimes briefly has no visible native host.
+                        // Keep intact rows and retry until the new content is available.
+                        if(WaitForContext(owner,IsDocument,"native host transition"))return true;
+                        return false;
+                    }
                     string stamp=LayoutStamp(owner,attached);
                     if(attachedLayout!=stamp)
                     {
@@ -404,10 +435,20 @@ namespace VKiPT.Utilities
                         // Transient view activation/geometry: retain intact rows,
                         // disable commands until the next validated active view.
                         DisableCopies();ClearVisible();
-                        Report("waiting for active view");return true;
+                        if(WaitForContext(owner,IsDocument,"view geometry transition"))return true;
+                        return false;
                     }
+                    contextBadSince=-1;
                     if(attached.Any(h=>!h.GeometrySeparated(owner)))
-                    {Fail("native view overlaps strip or geometry changed");return false;}
+                    {
+                        DisableCopies();ClearVisible();
+                        if(geometryBadSince<0)geometryBadSince=clock.ElapsedMilliseconds;
+                        if(clock.ElapsedMilliseconds-geometryBadSince<1200){Report("waiting for resized layout");return true;}
+                        if(++recoveryAttempts>3){Fail("persistent native view overlaps strip");return false;}
+                        if(Suspend("transient geometry recovery"))Report("waiting for stable layout");
+                        return false;
+                    }
+                    geometryBadSince=-1;recoveryAttempts=0;
                     if(activeIndex!=active||activeFloating!=floatActive)
                     {
                         foreach(var h in attached)h.SetActive(false);
@@ -417,7 +458,7 @@ namespace VKiPT.Utilities
                     foreach(var h in attached)h.Pulse();
                     SyncFloating(docs,floatActive);
                     layoutOperation=false;
-                    if(floating.Count==docs.Length)
+                    if(docs.All(d=>floating.Any(f=>f.Matches(d))))
                     {Report("attached and validated: "+attached.Count+" pane(s); detached="+floating.Count);CommandStripSession.StopAdaptiveIdle();}
                     else Report("waiting for detached document layout");
                     return true;
@@ -432,7 +473,7 @@ namespace VKiPT.Utilities
                 {
                     TryMap(snapshot,owner,Array.Empty<AdaptivePaneHost>(),docs,foreground,out _,out _,out _,true);
                     layoutOperation=false;
-                    if(floating.Count==docs.Length){Report("detached document windows: "+floating.Count);CommandStripSession.StopAdaptiveIdle();}
+                    if(docs.All(d=>floating.Any(f=>f.Matches(d)))){Report("detached document windows: "+floating.Count);CommandStripSession.StopAdaptiveIdle();}
                     else Report("waiting for detached document layout");
                     return floating.Count>0;
                 }
@@ -478,6 +519,22 @@ namespace VKiPT.Utilities
                 return true;
             }
             catch(Exception ex){Fail("inspection/attachment",ex);return false;}
+        }
+
+        // A temporary missing host/UIView is expected during re-docking.
+        // If it does not resolve, rebuild only when the normal native safety
+        // gate confirms no modal window, drag or unknown secondary surface.
+        private bool WaitForContext(IntPtr owner,Func<IntPtr,bool> isDocument,string reason)
+        {
+            long now=clock.ElapsedMilliseconds;
+            if(contextBadSince<0)contextBadSince=now;
+            if(now-contextBadSince>1500&&!BusyInput()&&AdaptiveNativeGuard.Safe(owner,OwnsPopup,out _,isDocument))
+            {
+                if(Suspend(reason))Report("waiting for stable layout");
+                return false;
+            }
+            Report("waiting for active view");
+            return true;
         }
 
         private static string LayoutStamp(IntPtr owner,IEnumerable<AdaptivePaneHost> panes)=>

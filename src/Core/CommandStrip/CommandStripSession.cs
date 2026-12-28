@@ -89,7 +89,27 @@ namespace VKiPT.Utilities
         }
         private static bool RecoverAttachedPreference()
         {
-            if(!RecoverInterruptedAttachment())return AdaptiveLayoutPolicy.DefaultAttached(Read(AttachedFile));
+            if(!RecoverInterruptedAttachment())
+            {
+#if REVIT2024
+                if(Read(AttachedFile)=="0"&&Read("command-strip-recovery-430.txt")!="1")
+                {
+                    Save("command-strip-recovery-430.txt","1");
+                    try
+                    {
+                        var log=Path.Combine(Folder,"command-strip.log");
+                        if(File.Exists(log)&&AdaptiveLayoutPolicy.OldHostQuarantine(File.ReadLines(log)))
+                        {
+                            Save(AttachedFile,"1");
+                            Log("ADAPTIVE restored preference after verified 4.8.29 clean host rollback");
+                            return true;
+                        }
+                    }
+                    catch{ /* Leave deliberate or unverified opt-out unchanged. */ }
+                }
+#endif
+                return AdaptiveLayoutPolicy.DefaultAttached(Read(AttachedFile));
+            }
             Save(AttachedFile,"0");
             return false;
         }
@@ -167,6 +187,11 @@ namespace VKiPT.Utilities
         }
         // May be called from a dispatcher exception handler: set a flag only, never touch WPF here.
         internal static void MarkAdaptiveFaulted()=>AppDomain.CurrentDomain.SetData(FaultKey,true);
+        internal static bool PauseAdaptiveForContext()
+        {
+            if(AdaptiveAllowed&&AppDomain.CurrentDomain.GetData(Key) is CommandStripSession session)session.adaptive?.PauseForContext();
+            return true;
+        }
         internal static bool SuspendAdaptiveForNativeOperation()
         {
             if(!AdaptiveAllowed)return false;

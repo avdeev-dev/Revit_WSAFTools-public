@@ -88,7 +88,7 @@ namespace VKiPT.Utilities
         static string GoToImpl(UIApplication app, TaskLink l)
         {
             if (l == null) return "Задача не привязана к виду.";
-            if(!CommandStripSession.SuspendAdaptiveForNativeOperation())return "Не удалось безопасно снять мультиленту. Перезапустите Revit.";
+            CommandStripSession.PauseAdaptiveForContext();
             var uidoc = app.ActiveUIDocument;
             var doc = uidoc?.Document;
             var v = doc?.GetElement(l.ViewUid) as View;

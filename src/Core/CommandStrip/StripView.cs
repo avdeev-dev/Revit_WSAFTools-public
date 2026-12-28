@@ -309,14 +309,14 @@ namespace VKiPT.Utilities
             text=(text??"").Replace("\r"," ").Replace("\n"," ");
             return text.Length<=limit?text:text.Substring(0,limit-1)+"…";
         }
-        private void AddAction(StackPanel row,string title,Action action,string tooltip=null,bool detachForDialog=false)
+        private void AddAction(StackPanel row,string title,Action action,string tooltip=null,bool pauseForDialog=false)
         {
             var button=Button(CompactTitle(title),Accent,Surface);
             if(tooltip!=null||adaptiveCompact)button.ToolTip=tooltip??title;
             SizeStripButton(button);
             button.Click+=(s,e)=>CrashLog.Safe(()=>{
                 CloseMenu();
-                if(detachForDialog&&adaptiveCopy&&!CommandStripSession.SuspendAdaptiveForNativeOperation())return;
+                if(pauseForDialog&&adaptiveCopy&&!CommandStripSession.PauseAdaptiveForContext())return;
                 action();
             },"командная строка");
             row.Children.Add(button);
@@ -349,8 +349,8 @@ namespace VKiPT.Utilities
                             AddMenu(tasksRow,date+Short(t.Title,26),fg,bg,()=>TaskMenu(t.Title,new[]{entry}));
                         }
                 }
-                if(!hiddenButtons.Contains("new"))AddAction(tasksRow,"+ Задача",()=>taskService.NewTask(false),detachForDialog:true);
-                if(!hiddenButtons.Contains("all"))AddAction(tasksRow,"Все задачи",taskService.ShowFloating,detachForDialog:true);
+                if(!hiddenButtons.Contains("new"))AddAction(tasksRow,"+ Задача",()=>taskService.NewTask(false),pauseForDialog:true);
+                if(!hiddenButtons.Contains("all"))AddAction(tasksRow,"Все задачи",taskService.ShowFloating,pauseForDialog:true);
                 if(!hiddenButtons.Contains("refresh"))AddAction(tasksRow,"↻",taskService.RefreshStripTasks);
             }
 
@@ -393,7 +393,7 @@ namespace VKiPT.Utilities
                 visibilityActions.Children.Add(temporaryViewButton);
                 UpdateTemporaryViewButton();
             }
-            if(!hiddenButtons.Contains("vis-settings"))AddAction(visibilityActions,"⚙",()=>visService.ShowStripSettings(new WindowWrapper(owner)),"Настройки видимости",detachForDialog:true);
+            if(!hiddenButtons.Contains("vis-settings"))AddAction(visibilityActions,"⚙",()=>visService.ShowStripSettings(new WindowWrapper(owner)),"Настройки видимости",pauseForDialog:true);
         }
         private void UpdateTemporaryViewButton()
         {
@@ -439,7 +439,7 @@ namespace VKiPT.Utilities
                     var button=Button(caption,fg,bg);button.ToolTip=tip;
                     button.Click+=(s,e)=>CrashLog.Safe(()=>{
                         CloseMenu();
-                        if(adaptiveCopy&&!CommandStripSession.SuspendAdaptiveForNativeOperation())return;
+                        if(adaptiveCopy&&!CommandStripSession.PauseAdaptiveForContext())return;
                         action();
                     },"командная строка: задача");
                     actions.Children.Add(button);

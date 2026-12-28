@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using VKiPT.Utilities;
 using VKiPT.Utilities.Shared;
@@ -64,6 +65,21 @@ internal static class AdaptiveLayoutPolicyTests
             !AdaptiveLayoutPolicy.IsDockingControl("Xceed.Wpf.AvalonDock.Controls.LayoutDocumentPaneControl")&&
             !AdaptiveLayoutPolicy.IsDockingControl("System.Windows.Controls.Button")&&
             !AdaptiveLayoutPolicy.IsDockingControl(null),"only positively identified docking controls detach");
+        check(AdaptiveLayoutPolicy.IsSplitter("System.Windows.Controls.GridSplitter")&&
+            !AdaptiveLayoutPolicy.IsSplitter("Xceed.Wpf.AvalonDock.Controls.LayoutDocumentTabItem")&&
+            !AdaptiveLayoutPolicy.IsDrag(100,100,102,102,5)&&AdaptiveLayoutPolicy.IsDrag(100,100,105,100,5),
+            "normal tab click does not detach; actual tab drag or splitter keeps native protection");
+        var cleanDock=new[]{
+            "START command strip; attached=True; Core=4.8.29; Revit=2024",
+            "ADAPTIVE detach complete: native document host identity changed",
+            "ADAPTIVE disabled for session: native document host identity changed",
+            "STOP","ADAPTIVE quarantined; restart required; attached preference disabled"};
+        check(AdaptiveLayoutPolicy.OldHostQuarantine(cleanDock),"restore attached preference after verified 4.8.29 false quarantine");
+        check(!AdaptiveLayoutPolicy.OldHostQuarantine(cleanDock.Concat(new[]{"START command strip; attached=False; Core=4.8.29; Revit=2024"}))&&
+            !AdaptiveLayoutPolicy.OldHostQuarantine(cleanDock.Concat(new[]{"ADAPTIVE disabled for session: rollback incomplete"}))&&
+            !AdaptiveLayoutPolicy.OldHostQuarantine(cleanDock.Skip(1))&&
+            !AdaptiveLayoutPolicy.OldHostQuarantine(cleanDock.Where(s=>!s.Contains("detach complete"))),
+            "do not override later opt-out, unrelated faults or incomplete evidence");
         check(AdaptiveLayoutPolicy.HoverEnabled("")&&AdaptiveLayoutPolicy.HoverEnabled("1")&&!AdaptiveLayoutPolicy.HoverEnabled("0"),"hover defaults on, explicit opt out");
         check(CommandStripIdlePolicy.Deadline(1000,1000)==4000&&CommandStripIdlePolicy.NeedsIdle(1000,4000,1000)&&!CommandStripIdlePolicy.NeedsIdle(4000,4000,1000)&&
             !CommandStripIdlePolicy.NeedsIdle(1000,5001,1000),"idle deadline bounded and expired requests stop");

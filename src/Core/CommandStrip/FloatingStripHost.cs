@@ -33,6 +33,8 @@ namespace VKiPT.Utilities
         }
         internal bool Matches(AdaptiveNativeGuard.FloatingDocument doc)=>
             !disposed&&owner==doc.Handle&&ReferenceEquals(root,doc.Root)&&windows.All(w=>!w.IsClosed);
+        internal bool StillOwnsDocument => !disposed&&StripNative.IsWindow(owner)&&root.IsLoaded&&root.IsVisible&&
+            ReferenceEquals(HwndSource.FromHwnd(owner)?.RootVisual,root)&&windows.All(w=>!w.IsClosed);
         internal bool OwnsWindow(IntPtr hwnd)=>windows.Any(w=>w.OwnsWindow(hwnd));
         internal void SetActive(bool active){foreach(var v in contents)v.SetAdaptiveActive(active);}
         internal void CloseMenus(){foreach(var v in contents)v.CloseMenu();}

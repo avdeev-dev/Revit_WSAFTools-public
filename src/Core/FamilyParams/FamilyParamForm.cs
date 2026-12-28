@@ -10,6 +10,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using System.Windows.Markup;
 using Forms=System.Windows.Forms;
 using DB=Autodesk.Revit.DB;
 using UIDocument=Autodesk.Revit.UI.UIDocument;
@@ -19,7 +20,18 @@ namespace VKiPT.Utilities
     public class FamilyParamForm : IDisposable,IProgressSink
     {
         static readonly string[] SysParams={InsulationData.ParamAbbrev,"Имя системы","Классификация системы"};
-        readonly UIDocument _uidoc;
+        readonly DB.Document _document;
+        readonly TasksBridge _bridge;
+        internal const string WindowSlot="VKiPT.FamilyParams.ModelessWindow";
+        FluentChoice _tabs,_loiScope;
+        FrameworkElement _manualBody,_loiBody,_rdBody;
+        CheckBox _loiSystem,_loiFloor,_loiLocation,_loiKit,_loiDiameter,_loiSize;
+        ComboBox _loiLink;
+        TextBox _loiKitValue,_loiLog;
+        TextBlock _loiStatus;
+        bool _manualInitialized;
+        DB.ElementId _loadedView;
+        FpScope _loadedScope;
         readonly FamilyParamSettings _s;
         FluentDialog _window;
         FluentChoice _scope;
@@ -32,21 +44,58 @@ namespace VKiPT.Utilities
         Button _btnRun,_btnClose;
         UIElement[] _lockable;
         List<Row> _rows=new List<Row>();
-        bool _running,_cancel,closed,ready,refreshing,bulk;
+        bool _running,closed,ready,refreshing,bulk;
         string _loadedParam;
         readonly Stopwatch _tick=Stopwatch.StartNew();
         long _last=-1000;
-        public FamilyParamForm(UIDocument uidoc,FamilyParamSettings s){_uidoc=uidoc;_s=s;}
-        public void ShowDialog(Forms.IWin32Window owner)
+        public FamilyParamForm(UIDocument uidoc,FamilyParamSettings s)
+        {
+            _document=uidoc.Document;_s=s;_bridge=TasksBridge.Create();
+        }
+        public void Show(IntPtr owner)
         {
             if(_window!=null)throw new InvalidOperationException("Окно уже было открыто.");
-            _window=new FluentDialog(owner?.Handle??IntPtr.Zero,"Заполнение параметров семейств — "+VersionInfo.Full,1180,790,670,500);
-            _window.Closed+=(o,e)=>closed=true;
-            Build();ready=true;Reload();
-            _window.Closing+=(o,e)=>{if(_running||refreshing){e.Cancel=true;return;}SaveRows();SaveSettings();};
-            _window.ShowDialog();
+            _window=new FluentDialog(owner,"Заполнение параметров семейств — "+VersionInfo.Full,1180,790,670,500);
+            _window.Closing+=(o,e)=>{if(_running){e.Cancel=true;return;}if(ready){SaveRows();SaveSettings();}};
+            _window.Closed+=(o,e)=>{
+                closed=true;
+                if(ReferenceEquals(AppDomain.CurrentDomain.GetData(WindowSlot),_window))AppDomain.CurrentDomain.SetData(WindowSlot,null);
+                if(!_running)_bridge.Dispose();
+            };
+            Build();ready=true;
+            _window.Show();
+            AppDomain.CurrentDomain.SetData(WindowSlot,_window);
+            RefreshLinks();
         }
-        public void Dispose(){if(_window!=null&&!closed)_window.Close();}
+        public void Dispose()
+        {
+            if(_window!=null&&!closed)_window.Close();
+            else if(!_running)_bridge.Dispose();
+        }
+        // Every model read/write is executed by TasksBridge, never by a WPF click,
+        // timer, progress message pump or selection callback.
+        void RunApi(Action<UIDocument> work)
+        {
+            if(_running||closed)return;
+            SetRunning(true);
+            if(!_bridge.TryRun(app=>{
+                try
+                {
+                    if(closed)return;
+                    var current=app.ActiveUIDocument;
+                    if(current==null||!_document.IsValidObject||!Equals(current.Document,_document))
+                    {Log("Активен другой проект. Вернитесь в исходный проект или откройте новое окно.");return;}
+                    work(current);
+                }
+                catch(Exception ex){CrashLog.Write(ex,"LOI: внешнее событие");if(!closed)Log("ОШИБКА: "+ex.Message);}
+                finally
+                {
+                    if(!closed)SetRunning(false);
+                    else _window.Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(_bridge.Dispose));
+                }
+            },out var error))
+            {SetRunning(false);Log(error);}
+        }
         Button Btn(string title,Action action,bool primary=false)
         {
             var b=_window.MakeButton(title,primary);
@@ -56,16 +105,108 @@ namespace VKiPT.Utilities
         ComboBox Editable(IEnumerable<string> items,string value)
         {
             var c=new ComboBox{IsEditable=true,IsTextSearchEnabled=true,Background=_window.Card,Foreground=_window.Ink,BorderBrush=_window.BorderBrushSoft,MinHeight=30,Margin=new Thickness(3)};
+            // Explicit editor template: native WPF themes can paint the editable
+            // component white even when the ComboBox background itself is dark.
+            if(!SystemParameters.HighContrast)
+            {
+                const string xaml=@"<ControlTemplate xmlns=""http://schemas.microsoft.com/winfx/2006/xaml/presentation"" xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"" TargetType=""{x:Type ComboBox}"">
+<Grid><Border Background=""{TemplateBinding Background}"" BorderBrush=""{TemplateBinding BorderBrush}"" BorderThickness=""1"" CornerRadius=""6""/>
+<Grid Margin=""1""><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width=""28""/></Grid.ColumnDefinitions>
+<TextBox x:Name=""PART_EditableTextBox"" Background=""{TemplateBinding Background}"" Foreground=""{TemplateBinding Foreground}"" BorderThickness=""0"" Padding=""7,4"" VerticalContentAlignment=""Center""><TextBox.Template><ControlTemplate TargetType=""{x:Type TextBox}""><Border Background=""{TemplateBinding Background}"" Padding=""{TemplateBinding Padding}"" CornerRadius=""5""><ScrollViewer x:Name=""PART_ContentHost""/></Border></ControlTemplate></TextBox.Template></TextBox>
+<ToggleButton Grid.Column=""1"" Focusable=""False"" IsChecked=""{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}"" ClickMode=""Press"" Background=""{TemplateBinding Background}"" Foreground=""{TemplateBinding Foreground}""><ToggleButton.Template><ControlTemplate TargetType=""{x:Type ToggleButton}""><Border Background=""{TemplateBinding Background}"" CornerRadius=""5""><TextBlock Text=""⌄"" Foreground=""{TemplateBinding Foreground}"" HorizontalAlignment=""Center"" VerticalAlignment=""Center""/></Border></ControlTemplate></ToggleButton.Template></ToggleButton></Grid>
+<Popup x:Name=""PART_Popup"" Placement=""Bottom"" AllowsTransparency=""True"" IsOpen=""{TemplateBinding IsDropDownOpen}"" Focusable=""False""><Border Background=""{TemplateBinding Background}"" BorderBrush=""{TemplateBinding BorderBrush}"" BorderThickness=""1"" CornerRadius=""6"" Padding=""4"" MinWidth=""{TemplateBinding ActualWidth}""><ScrollViewer MaxHeight=""{TemplateBinding MaxDropDownHeight}"" VerticalScrollBarVisibility=""Auto""><ItemsPresenter/></ScrollViewer></Border></Popup></Grid>
+<ControlTemplate.Triggers><Trigger Property=""IsEnabled"" Value=""False""><Setter Property=""Opacity"" Value=""0.55""/></Trigger></ControlTemplate.Triggers></ControlTemplate>";
+                c.Template=(ControlTemplate)XamlReader.Parse(xaml);
+            }
             FluentTable.ThemeResources(c,_window);foreach(var p in items)c.Items.Add(p);c.Text=value??"";return c;
+        }
+        IntPtr Handle=>new WindowInteropHelper(_window).Handle;
+        TextBox LogBox()
+        {
+            var t=_window.Edit("",int.MaxValue);t.IsReadOnly=true;t.AcceptsReturn=true;t.TextWrapping=TextWrapping.Wrap;
+            t.VerticalContentAlignment=VerticalAlignment.Top;t.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;FluentTable.ThemeResources(t,_window);return t;
+        }
+        FrameworkElement BuildLoi()
+        {
+            var root=new DockPanel{LastChildFill=true};
+            var settings=new StackPanel();
+            _loiScope=new FluentChoice(_window,new[]{"Весь проект","Активный вид","Выбранные"},0);
+            settings.Children.Add(_window.Text("Область заполнения",14));settings.Children.Add(_loiScope);
+            _loiSystem=_window.Check("SMNX_Имя системы",false);
+            _loiFloor=_window.Check("SMNX_Этаж",false);
+            _loiLocation=_window.Check("SMNX_Номер корпуса и SMNX_Номер секции",false);
+            _loiKit=_window.Check("SMNX_Комплект",false);
+            _loiDiameter=_window.Check("SMNX_Диаметр_Число",false);
+            _loiSize=_window.Check("SMNX_Размер",false);
+            settings.Children.Add(_loiSystem);settings.Children.Add(_loiFloor);settings.Children.Add(_loiLocation);
+            var links=new DockPanel{Margin=new Thickness(26,0,0,6)};
+            var refresh=Btn("Обновить связи",RefreshLinks);DockPanel.SetDock(refresh,Dock.Right);links.Children.Add(refresh);
+            _loiLink=FluentTable.Combo(_window,Array.Empty<LoiLinkChoice>());_loiLink.ToolTip="Выберите связанную модель КФП";
+            links.Children.Add(_loiLink);settings.Children.Add(_window.Text("Связанный файл КФП",12,_window.Muted));settings.Children.Add(links);
+            settings.Children.Add(_loiKit);_loiKitValue=_window.Edit("",300);_loiKitValue.Margin=new Thickness(26,0,4,6);
+            _loiKitValue.ToolTip="Значение SMNX_Комплект";settings.Children.Add(_loiKitValue);
+            settings.Children.Add(_loiDiameter);settings.Children.Add(_loiSize);
+            _loiKitValue.IsEnabled=false;_loiKit.Checked+=(o,e)=>_loiKitValue.IsEnabled=true;_loiKit.Unchecked+=(o,e)=>_loiKitValue.IsEnabled=false;
+            var settingsCard=_window.Panel(settings);DockPanel.SetDock(settingsCard,Dock.Top);root.Children.Add(settingsCard);
+            var footer=new DockPanel();var actions=new WrapPanel();
+            actions.Children.Add(Btn("Заполнить",RunLoi,true));actions.Children.Add(Btn("Закрыть",()=>_window.Close()));DockPanel.SetDock(actions,Dock.Right);footer.Children.Add(actions);
+            _loiStatus=_window.Text("",12,_window.Muted);footer.Children.Add(_loiStatus);DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
+            _loiLog=LogBox();root.Children.Add(_window.Panel(_loiLog));
+            return root;
+        }
+        void RefreshLinks()
+        {
+            long keep=(_loiLink.SelectedItem as LoiLinkChoice)?.Id??0;
+            RunApi(uidoc=>{
+                var links=LoiFillService.Links(uidoc.Document);
+                _loiLink.ItemsSource=links;
+                _loiLink.SelectedItem=links.FirstOrDefault(x=>x.Id==keep);
+                if(_loiLink.SelectedItem==null)
+                {
+                    var kfp=links.Where(x=>x.Label.IndexOf("КФП",StringComparison.OrdinalIgnoreCase)>=0).ToList();
+                    if(kfp.Count==1)_loiLink.SelectedItem=kfp[0];
+                }
+                Log("Загруженных связей: "+links.Count+".");
+            });
+        }
+        void RunLoi()
+        {
+            var o=new LoiOptions{Scope=(FpScope)_loiScope.SelectedIndex,System=_loiSystem.IsChecked==true,
+                Floor=_loiFloor.IsChecked==true,Location=_loiLocation.IsChecked==true,Kit=_loiKit.IsChecked==true,
+                Diameter=_loiDiameter.IsChecked==true,Size=_loiSize.IsChecked==true,
+                LinkId=(_loiLink.SelectedItem as LoiLinkChoice)?.Id??0,KitValue=_loiKitValue.Text};
+            if(!o.System&&!o.Floor&&!o.Location&&!o.Kit&&!o.Diameter&&!o.Size){Log("Отметьте параметры для заполнения.");return;}
+            if(o.Kit&&string.IsNullOrWhiteSpace(o.KitValue)){MessageBox.Show(_window,"Введите значение SMNX_Комплект.",_window.Title,MessageBoxButton.OK,MessageBoxImage.Warning);return;}
+            if(o.Location&&o.LinkId==0){MessageBox.Show(_window,"Выберите связанный файл КФП.",_window.Title,MessageBoxButton.OK,MessageBoxImage.Warning);return;}
+            RunApi(uidoc=>ShowOutcome(uidoc,LoiFillService.Fill(uidoc,o,rows=>LoiDialogs.ChooseSystems(Handle,rows),this)));
+        }
+        void RunTransfer()
+        {
+            RunApi(uidoc=>{
+                var roots=LoiFillService.Roots(uidoc,FpScope.Selected).Where(e=>e is DB.FamilyInstance f&&f.SuperComponent==null).ToList();
+                if(roots.Count==0){Log("Выберите родительские семейства в модели и повторите команду.");return;}
+                var choices=LoiFillService.TransferChoices(roots);
+                if(choices.Count==0){Log("Нет доступных исходных параметров.");return;}
+                var selected=LoiDialogs.ChooseParameters(Handle,choices);
+                if(selected!=null)ShowOutcome(uidoc,LoiFillService.Transfer(uidoc,roots,selected,this));
+            });
+        }
+        void ShowOutcome(UIDocument uidoc,LoiOutcome outcome)
+        {
+            if(outcome.Cancelled){Log("Отменено: модель не изменена.");return;}
+            foreach(var note in outcome.Notes)Log(note);
+            Log($"Элементов: {outcome.Elements}; записей: {outcome.Result.Set}; во вложенных: {outcome.Result.NestedSet}; без изменений: {outcome.Result.Same}; ошибок: {outcome.Issues}.");
+            if(outcome.Issues>outcome.Result.Errors.Count)Log("В таблице приведены первые "+outcome.Result.Errors.Count+" ошибок.");
+            if(outcome.Result.Errors.Count>0)
+                using(var ef=new FamilyParamErrorsForm(uidoc,outcome.Result.Errors))ef.ShowDialog(new WindowWrapper(Handle));
         }
         void Build()
         {
             var root=new DockPanel{LastChildFill=true};
             var top=new StackPanel();
             var title=_window.Text("Элементы и группировка",15);title.FontWeight=FontWeights.SemiBold;top.Children.Add(title);
-            int selected=_uidoc.Selection.GetElementIds().Count;
-            int scope=Math.Max(0,Math.Min(2,_s.Scope));if(scope==2&&selected==0)scope=0;
-            _scope=new FluentChoice(_window,new[]{"Весь проект","Активный вид","Выбранные ("+selected+")"},scope);_scope.SetOptionEnabled(2,selected>0);top.Children.Add(_scope);
+            int scope=Math.Max(0,Math.Min(2,_s.Scope));
+            _scope=new FluentChoice(_window,new[]{"Весь проект","Активный вид","Выбранные"},scope);top.Children.Add(_scope);
             var group=new WrapPanel();
             _cbFamily=_window.Check("По семейству",_s.ByFamily);_cbType=_window.Check("По типу",_s.ByType);
             _cbSystem=_window.Check("По системе",_s.BySystem);_cbSysFam=_window.Check("Включать системные семейства",_s.IncludeSystemFamilies);
@@ -87,7 +228,7 @@ namespace VKiPT.Utilities
             _tbLog=_window.Edit("",int.MaxValue);_tbLog.IsReadOnly=true;_tbLog.AcceptsReturn=true;_tbLog.TextWrapping=TextWrapping.Wrap;_tbLog.Height=70;_tbLog.VerticalContentAlignment=VerticalAlignment.Top;_tbLog.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;FluentTable.ThemeResources(_tbLog,_window);bottom.Children.Add(_tbLog);
             _bar=new ProgressBar{Height=6,Minimum=0,Maximum=1,Foreground=_window.Accent,Background=_window.Alternate,BorderThickness=new Thickness(0)};bottom.Children.Add(_bar);
             var buttons=new DockPanel();var right=new WrapPanel();
-            _btnRun=Btn("Заполнить",OnRun,true);_btnClose=Btn("Закрыть",()=>_window.Close());_btnClose.IsCancel=true;right.Children.Add(_btnRun);right.Children.Add(_btnClose);DockPanel.SetDock(right,Dock.Right);buttons.Children.Add(right);
+            _btnRun=Btn("Заполнить",OnRun,true);_btnClose=Btn("Закрыть",()=>_window.Close());right.Children.Add(Btn("Перенести параметры во вложенные семейства",RunTransfer));right.Children.Add(_btnRun);right.Children.Add(_btnClose);DockPanel.SetDock(right,Dock.Right);buttons.Children.Add(right);
             _lblStatus=_window.Text("",12,_window.Muted);buttons.Children.Add(_lblStatus);bottom.Children.Add(buttons);
             var bottomCard=_window.Panel(bottom);DockPanel.SetDock(bottomCard,Dock.Bottom);root.Children.Add(bottomCard);
             _grid=FluentTable.Create(_window);_grid.CanUserSortColumns=false;
@@ -106,8 +247,22 @@ namespace VKiPT.Utilities
                 if(e.Key!=Key.Space||e.OriginalSource is TextBox||e.OriginalSource is ComboBox||e.OriginalSource is CheckBox)return;
                 if(e.OriginalSource is DataGridRow||e.OriginalSource is DataGridCell||e.OriginalSource==_grid){var rows=_grid.SelectedItems.Cast<Row>().ToList();if(rows.Count>0){bool on=!rows.All(r=>r.Use);foreach(var r in rows)r.Use=on;e.Handled=true;}}
             };
-            root.Children.Add(_grid);_window.SetBody(root);
-            _lockable=new UIElement[]{topCard,massCard,_grid,checks,_btnClose};
+            root.Children.Add(_grid);
+            _manualBody=root;_loiBody=BuildLoi();_rdBody=_window.Text("Данный раздел в процессе разработки",16,_window.Muted);
+            var outer=new DockPanel{LastChildFill=true};
+            _tabs=new FluentChoice(_window,new[]{"Заполнить LOI ОПР","Заполнить LOI РД","Заполнить параметры семейств"},0);
+            DockPanel.SetDock(_tabs,Dock.Top);outer.Children.Add(_tabs);
+            var layers=new Grid();layers.Children.Add(_loiBody);layers.Children.Add(_rdBody);layers.Children.Add(_manualBody);outer.Children.Add(layers);
+            _rdBody.Visibility=_manualBody.Visibility=Visibility.Collapsed;
+            _tabs.Changed+=i=>{
+                _loiBody.Visibility=i==0?Visibility.Visible:Visibility.Collapsed;
+                _rdBody.Visibility=i==1?Visibility.Visible:Visibility.Collapsed;
+                _manualBody.Visibility=i==2?Visibility.Visible:Visibility.Collapsed;
+                if(i==2&&!_manualInitialized){_manualInitialized=true;Reload();}
+            };
+            _window.SetBody(outer);
+            _lockable=new UIElement[]{_tabs,_manualBody,_loiBody};
+
             void Changed(){if(!ready||refreshing||_running)return;_cmbSysParam.IsEnabled=_cbSystem.IsChecked==true;SaveRows();Reload();}
             foreach(var c in new[]{_cbFamily,_cbType,_cbSystem,_cbSysFam}){c.Checked+=(o,e)=>Changed();c.Unchecked+=(o,e)=>Changed();}
             _scope.Changed+=i=>Changed();
@@ -134,9 +289,16 @@ namespace VKiPT.Utilities
         FpOptions Options()=>new FpOptions{Scope=(FpScope)_scope.SelectedIndex,ByFamily=_cbFamily.IsChecked==true,ByType=_cbType.IsChecked==true,BySystem=_cbSystem.IsChecked==true,IncludeSystemFamilies=_cbSysFam.IsChecked==true,SystemParam=_cmbSysParam.Text.Trim()};
         void Reload()
         {
-            refreshing=true;_window.Cursor=Cursors.Wait;_loadedParam=null;
+            var options=Options();
+            RunApi(uidoc=>ReloadCore(uidoc,options));
+        }
+        void ReloadCore(UIDocument uidoc,FpOptions o)
+        {
+            refreshing=true;_loadedParam=null;
             try{
-                var o=Options();var groups=FamilyParamFiller.BuildGroups(_uidoc,o);
+                _scope.SetLabel(2,"Выбранные ("+uidoc.Selection.GetElementIds().Count+")");
+                var groups=FamilyParamFiller.BuildGroups(uidoc,o,this);
+                _loadedView=uidoc.Document.ActiveView.Id;_loadedScope=o.Scope;
                 _grid.Columns[2].Visibility=o.ByFamily?Visibility.Visible:Visibility.Collapsed;
                 _grid.Columns[3].Visibility=o.ByType?Visibility.Visible:Visibility.Collapsed;
                 _grid.Columns[4].Visibility=o.BySystem?Visibility.Visible:Visibility.Collapsed;
@@ -153,7 +315,7 @@ namespace VKiPT.Utilities
                 string keep=_cmbBulkParam.Text;_cmbBulkParam.Items.Clear();foreach(var p in all)_cmbBulkParam.Items.Add(p);_cmbBulkParam.Text=keep;
                 _loadedParam=o.SystemParam;Log($"Строк: {groups.Count}, элементов: {groups.Sum(g=>g.Ids.Count)}.");
             }catch(Exception ex){_rows.Clear();_grid.ItemsSource=null;Log("Ошибка чтения модели: "+ex.Message);}
-            finally{refreshing=false;_window.Cursor=null;UpdateCount();}
+            finally{refreshing=false;UpdateCount();}
         }
         void CommitGrid(){_grid.CommitEdit(DataGridEditingUnit.Cell,true);_grid.CommitEdit(DataGridEditingUnit.Row,true);}
         void SaveRows(){CommitGrid();foreach(var r in _rows)if(!string.IsNullOrEmpty(r.Parameter))_s.Rows[r.Group.Key]=(r.Parameter,r.Value??"");}
@@ -174,7 +336,7 @@ namespace VKiPT.Utilities
         void SetAll(bool on){CommitGrid();bulk=true;try{foreach(var r in _rows)r.Use=on;}finally{bulk=false;UpdateCount();}}
         void OnRun()
         {
-            if(_running){_cancel=true;_btnRun.IsEnabled=false;return;}
+            if(_running)return;
             if(_loadedParam==null||(_cbSystem.IsChecked==true&&_loadedParam!=_cmbSysParam.Text.Trim())){Log("Обновите список после изменения параметра системы.");return;}
             CommitGrid();var jobs=new List<FpJob>();
             foreach(var r in _rows.Where(x=>x.Use))
@@ -189,48 +351,51 @@ namespace VKiPT.Utilities
 
             SaveRows();
             SaveSettings();
-            SetRunning(true);
-            FpResult res = null;
-            try
-            {
-                var doc = _uidoc.Document;
-                using (var t = new DB.Transaction(doc, "Заполнение параметров семейств"))
+            var opts=Options();bool nested=_cbNested.IsChecked==true,onlyEmpty=_cbOnlyEmpty.IsChecked==true;
+            RunApi(uidoc=>{
+                // Resolve live scope before any write. Never silently apply stale view/selection
+                // rows to elements outside the scope displayed when the user made the assignments.
+                if(_loadedScope!=opts.Scope||(opts.Scope==FpScope.ActiveView&&_loadedView!=uidoc.Document.ActiveView.Id))
+                {Log("Активный вид или область изменились. Обновите список.");return;}
+                if(opts.Scope==FpScope.Selected)
                 {
-                    t.Start();
-                    var fo = t.GetFailureHandlingOptions();
-                    fo.SetFailuresPreprocessor(new WarningSwallower());
-                    t.SetFailureHandlingOptions(fo);
-                    res = FamilyParamFiller.Fill(doc, jobs, (_cbNested.IsChecked==true), (_cbOnlyEmpty.IsChecked==true), _cmbSysParam.Text.Trim(), this);
-                    t.Commit();
+                    var ids=new HashSet<DB.ElementId>(uidoc.Selection.GetElementIds());
+                    if(jobs.Any(j=>j.Group.Ids.Any(id=>!ids.Contains(id))))
+                    {Log("Выбор элементов изменился. Обновите список.");return;}
                 }
-                Log($"Готово: записано {res.Set}" + (res.NestedSet > 0 ? $", во вложенных {res.NestedSet}" : "") +
-                    $", без изменений {res.Same}" + (res.SkippedNotEmpty > 0 ? $", пропущено непустых {res.SkippedNotEmpty}" : "") +
-                    $", ошибок {res.Errors.Count}.");
-            }
-            catch (OperationCanceledException) { Log("Остановлено пользователем. Изменения отменены."); }
-            catch (Exception ex) { Log("ОШИБКА: " + ex.Message); }
-            finally { SetRunning(false); }
-
-            if (res != null && res.Errors.Count > 0)
-                using (var ef = new FamilyParamErrorsForm(_uidoc, res.Errors)) ef.ShowDialog(new WindowWrapper(new WindowInteropHelper(_window).Handle));
+                var doc=uidoc.Document;FpResult res;
+                using(var t=new DB.Transaction(doc,"Заполнение параметров семейств"))
+                {
+                    if(t.Start()!=DB.TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать транзакцию.");
+                    res=FamilyParamFiller.Fill(doc,jobs,nested,onlyEmpty,opts.SystemParam,this);
+                    if(t.Commit()!=DB.TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил запись параметров.");
+                }
+                Log($"Готово: записано {res.Set}, во вложенных {res.NestedSet}, без изменений {res.Same}, пропущено непустых {res.SkippedNotEmpty}, ошибок {res.Errors.Count}.");
+                if(res.Errors.Count>0)
+                    using(var ef=new FamilyParamErrorsForm(uidoc,res.Errors))ef.ShowDialog(new WindowWrapper(Handle));
+            });
         }
-
 
         void SetRunning(bool on)
         {
-            _running=on;_cancel=false;
+            _running=on;
             foreach(var c in _lockable)c.IsEnabled=!on;
-            _btnRun.IsEnabled=true;_btnRun.Content=on?"Стоп":"Заполнить";
-            if(!on){_bar.Value=0;_lblStatus.Text="";}
+            _window.Cursor=on?Cursors.Wait:null;
+            if(on){_lblStatus.Text=_loiStatus.Text="Выполнение запроса Revit…";}
+            else{_bar.Value=0;_lblStatus.Text=_loiStatus.Text="";}
         }
-        void Log(string text){_tbLog.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}\r\n");_tbLog.ScrollToEnd();}
+        void Log(string text)
+        {
+            var t=_tabs?.SelectedIndex==2?_tbLog:_loiLog;
+            if(t==null)return;
+            t.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}\r\n");t.ScrollToEnd();
+        }
         public void Phase(string text,int total){_bar.Maximum=Math.Max(1,total);_bar.Value=0;_lblStatus.Text=text;_last=-1000;Pump(0);}
         public void Report(int current){long t=_tick.ElapsedMilliseconds;if(t-_last<100&&current<_bar.Maximum)return;_last=t;Pump(current);}
         void Pump(int current)
         {
             _bar.Value=Math.Max(0,Math.Min(current,_bar.Maximum));_lblStatus.Text=$"{_bar.Value} из {_bar.Maximum}";
-            _window.Dispatcher.Invoke(DispatcherPriority.Background,new Action(()=>{}));
-            if(_cancel)throw new OperationCanceledException();
+            _loiStatus.Text=_lblStatus.Text;
         }
     }
 }

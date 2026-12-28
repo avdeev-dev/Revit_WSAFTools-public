@@ -17,8 +17,8 @@ namespace VKiPT.Utilities
         private const string HostType="UIFramework.MFCMDIFrameHost";
         private readonly Grid grid;
         private readonly FrameworkElement pane,header,background,document;
-        private readonly HwndHost nativeHost;
-        private readonly IntPtr nativeHandle;
+        private HwndHost nativeHost;
+        private IntPtr nativeHandle;
         private readonly RowDefinition headerRow,documentRow;
         private readonly RowDefinition topRow=new RowDefinition{Height=GridLength.Auto}, bottomRow=new RowDefinition{Height=GridLength.Auto};
         private readonly object originalRow,originalSpan;
@@ -100,6 +100,23 @@ namespace VKiPT.Utilities
         {
             var current=FindValidHost(document);
             return ReferenceEquals(current,nativeHost)&&current.Handle==nativeHandle&&AdaptiveNativeGuard.RootedIn(nativeHandle,owner);
+        }
+
+        // A tab switch or re-docking may replace the native content inside
+        // the SAME reserved document row. Only update our reference, never
+        // move the new HwndHost or edit its layout.
+        internal bool TryRebindNativeHost(IntPtr owner)
+        {
+            if(!IsIntact())return false;
+            var current=FindValidHost(document);
+            if(current==null||!AdaptiveNativeGuard.RootedIn(current.Handle,owner)||
+               !ReferenceEquals(PresentationSource.FromVisual(pane),PresentationSource.FromVisual(current)))return false;
+            uint thread=StripNative.GetWindowThreadProcessId(owner,out uint pid);
+            if(thread==0||pid==0||StripNative.GetWindowThreadProcessId(current.Handle,out uint hostPid)!=thread||hostPid!=pid)return false;
+            var oldHost=nativeHost;var oldHandle=nativeHandle;
+            nativeHost=current;nativeHandle=current.Handle;
+            if(TryRectangle(owner,out _))return true;
+            nativeHost=oldHost;nativeHandle=oldHandle;return false;
         }
 
         internal bool TryRectangle(IntPtr owner,out StripScreenRect rect)
@@ -232,13 +249,19 @@ namespace VKiPT.Utilities
         internal bool Detach()
         {
             bool ok=true;
+            // A re-dock can discard the entire old layout tree. In that case
+            // remove our controls/rows but never edit a native child Revit
+            // already moved elsewhere.
+            bool retired=!grid.IsLoaded&&PresentationSource.FromVisual(grid)==null;
             void Attempt(Action action)
             {
                 try{action();}catch(Exception ex){ok=false;StripLocal.Log("ADAPTIVE rollback failed: "+ex.GetType().Name);}
             }
             void Restore(DependencyObject target,DependencyProperty property,object old,int expected)
             {
-                if(!Equals(target.ReadLocalValue(property),expected)){ok=false;return;}
+                object current=target.ReadLocalValue(property);
+                if(Equals(current,old))return;
+                if(!Equals(current,expected)){if(!retired)ok=false;return;}
                 if(old==DependencyProperty.UnsetValue)target.ClearValue(property);else target.SetValue(property,old);
             }
             foreach(var v in views)
@@ -249,8 +272,8 @@ namespace VKiPT.Utilities
             }
             // Restore only the original properties we actually changed, then remove only our rows.
             // Never move or try to reconstruct a native child or a replaced Revit grid.
-            Attempt(()=>{if(changedRow){if(grid.Children.Contains(document))Restore(document,Grid.RowProperty,originalRow,assignedDocRow);else ok=false;}});
-            Attempt(()=>{if(changedSpan){if(grid.Children.Contains(background))Restore(background,Grid.RowSpanProperty,originalSpan,assignedSpan);else ok=false;}});
+            Attempt(()=>{if(changedRow){if(grid.Children.Contains(document))Restore(document,Grid.RowProperty,originalRow,assignedDocRow);else if(!retired)ok=false;}});
+            Attempt(()=>{if(changedSpan){if(grid.Children.Contains(background))Restore(background,Grid.RowSpanProperty,originalSpan,assignedSpan);else if(!retired)ok=false;}});
             Attempt(()=>{if(grid.RowDefinitions.Contains(bottomRow))grid.RowDefinitions.Remove(bottomRow);});
             Attempt(()=>{if(grid.RowDefinitions.Contains(topRow))grid.RowDefinitions.Remove(topRow);});
             views=Array.Empty<StripView>();

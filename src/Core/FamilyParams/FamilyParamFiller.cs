@@ -60,21 +60,7 @@ namespace VKiPT.Utilities
         {
             Document doc = uidoc.Document;
             pr = pr ?? NullProgress.Instance;
-            IEnumerable<Element> src;
-            switch (o.Scope)
-            {
-                case FpScope.Selected:
-                    var ids = uidoc.Selection.GetElementIds();
-                    src = ids.Count == 0 ? Enumerable.Empty<Element>()
-                        : new FilteredElementCollector(doc, ids).WhereElementIsNotElementType().ToElements();
-                    break;
-                case FpScope.ActiveView:
-                    src = new FilteredElementCollector(doc, doc.ActiveView.Id).WhereElementIsNotElementType().ToElements();
-                    break;
-                default:
-                    src = new FilteredElementCollector(doc).WhereElementIsNotElementType().ToElements();
-                    break;
-            }
+            var src = Collect(uidoc, o.Scope);
 
             var groups = new Dictionary<string, FpGroup>();
             foreach (Element e in src)
@@ -116,9 +102,35 @@ namespace VKiPT.Utilities
                 .ThenBy(g => g.System, NaturalComparer.Instance).ToList();
         }
 
+        internal static readonly BuiltInCategory[] LoiCategories = {
+            BuiltInCategory.OST_MechanicalEquipment, BuiltInCategory.OST_PipeAccessory,
+            BuiltInCategory.OST_PipeCurves, BuiltInCategory.OST_PipeFitting,
+            BuiltInCategory.OST_PlumbingFixtures, BuiltInCategory.OST_Sprinklers,
+            BuiltInCategory.OST_GenericModel
+        };
+        internal static bool IsLoiCategory(Element e) => e?.Category != null &&
+            LoiCategories.Any(c => (long)c == e.Category.Id.Value);
+        internal static IList<Element> Collect(UIDocument uidoc, FpScope scope)
+        {
+            var doc = uidoc.Document;
+            FilteredElementCollector collector;
+            if (scope == FpScope.Selected)
+            {
+                var ids = uidoc.Selection.GetElementIds();
+                if (ids.Count == 0) return new List<Element>();
+                collector = new FilteredElementCollector(doc, ids);
+            }
+            else if (scope == FpScope.ActiveView)
+                collector = new FilteredElementCollector(doc, doc.ActiveView.Id);
+            else collector = new FilteredElementCollector(doc);
+            using (collector)
+                return collector.WherePasses(new ElementMulticategoryFilter(LoiCategories.ToList()))
+                    .WhereElementIsNotElementType().ToElements();
+        }
+
         static bool IsTarget(Element e, FpOptions o)
         {
-            if (e?.Category == null || e.Category.CategoryType != CategoryType.Model) return false;
+            if (!IsLoiCategory(e)) return false;
             if (e is FamilyInstance fi) return fi.SuperComponent == null;   // вложенные заполняются через родителя
             return o.IncludeSystemFamilies && e.GetTypeId() != ElementId.InvalidElementId &&
                    e.Document.GetElement(e.GetTypeId()) is ElementType;
@@ -204,6 +216,7 @@ namespace VKiPT.Utilities
                 if (!(doc.GetElement(id) is FamilyInstance sub)) continue;
                 string fam = sub.Symbol?.FamilyName ?? "", typ = sub.Symbol?.Name ?? "";
                 string where = $"Вложенное в «{path}»";
+                if (!IsLoiCategory(sub)) { FillNested(doc, sub, name, value, onlyEmpty, r, path, depth + 1); continue; }
                 Parameter p = sub.LookupParameter(name);
                 bool isType = false;
                 if (p == null && sub.Symbol != null) { p = sub.Symbol.LookupParameter(name); isType = p != null; }

@@ -62,6 +62,35 @@ namespace VKiPT.Utilities
 
         // A document-header hit is tested by reference to the inspected host.
         // Never classify all descendants of a document pane as docking input.
+        internal static bool IsSplitter(string name) =>
+            name=="System.Windows.Controls.GridSplitter"||
+            name=="Xceed.Wpf.AvalonDock.Controls.LayoutGridResizerControl";
+        internal static bool IsDrag(int startX,int startY,int x,int y,int threshold) =>
+            Math.Abs((long)x-startX)>=Math.Max(1,threshold)||Math.Abs((long)y-startY)>=Math.Max(1,threshold);
+        internal static bool OldHostQuarantine(IEnumerable<string> lines)
+        {
+            // Recover only the last, precisely diagnosed 4.8.29 session.
+            // A newer start or any different fault supersedes the evidence.
+            int step=0;
+            bool eligible=false;
+            foreach(var l in lines)
+            {
+                if(l.Contains("START command strip;"))
+                {eligible=l.Contains("START command strip; attached=True; Core=4.8.29;");step=0;continue;}
+                if(!eligible)continue;
+                if(l.Contains("ADAPTIVE detach complete:"))
+                    step=l.EndsWith("ADAPTIVE detach complete: native document host identity changed",StringComparison.Ordinal)?1:0;
+                else if(l.Contains("ADAPTIVE disabled for session:"))
+                {
+                    if(step==1&&l.EndsWith("ADAPTIVE disabled for session: native document host identity changed",StringComparison.Ordinal))step=2;
+                    else{eligible=false;step=0;}
+                }
+                else if(l.Contains("ADAPTIVE quarantined;")&&step==2)step=3;
+                else if(l.Contains("ADAPTIVE previous process ended with an outstanding attachment")||
+                        l.Contains("ADAPTIVE rollback failed")||l.Contains("ADAPTIVE restored preference")){eligible=false;step=0;}
+            }
+            return eligible&&step==3;
+        }
         internal static bool IsDockingControl(string name) =>
             name=="System.Windows.Controls.GridSplitter"||
             name=="Xceed.Wpf.AvalonDock.Controls.LayoutGridResizerControl"||

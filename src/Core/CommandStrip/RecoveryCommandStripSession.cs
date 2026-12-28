@@ -22,6 +22,7 @@ namespace VKiPT.Utilities
         internal static void MarkAdaptiveFaulted()=>AppDomain.CurrentDomain.SetData(FaultKey,true);
         // No attachment to roll back. Never interfere with the native command.
         internal static bool SuspendAdaptiveForNativeOperation()=>true;
+        internal static bool PauseAdaptiveForContext()=>true;
 
         private readonly Autodesk.Revit.DB.Document document;
         private readonly Autodesk.Revit.DB.ElementId viewId;
