@@ -5,7 +5,7 @@ using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using Autodesk.Revit.UI;
+using UIApplication=Autodesk.Revit.UI.UIApplication;
 using Autodesk.Revit.UI.Events;
 using DB=Autodesk.Revit.DB;
 
