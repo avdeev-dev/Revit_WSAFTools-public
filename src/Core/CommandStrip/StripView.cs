@@ -17,7 +17,8 @@ namespace VKiPT.Utilities
         private readonly Brush PopupSurface;
         private readonly ControlTemplate buttonTemplate;
         private Brush Surface=B("#E5E8EB"), ButtonFill;
-        private readonly bool darkTheme,adaptiveCompact,adaptiveCopy,recoveryWindow;
+        private readonly bool darkTheme,adaptiveCopy,recoveryWindow;
+        private bool adaptiveCompact;
         private bool adaptiveActive;
         private readonly Brush Ink=B("#172435"), Muted=B("#52647A"),
             BorderBrushSoft=B("#D9E1E9"), Accent=B("#1766BF"), BlueBg=B("#E6F0FC"),
@@ -125,7 +126,7 @@ namespace VKiPT.Utilities
                 StripLocal.Log("Density "+density);
             };
             service.Children.Add(densityButton);
-            if(adaptiveCompact)densityButton.Visibility=Visibility.Collapsed;
+
             AddMenu(service,"⚙",Muted,Surface,SettingsMenu);
             var exit=Button("×",Muted,Surface);exit.ToolTip=showTasks&&showVisibility?"Закрыть обе ленты":"Закрыть эту ленту";
             exit.Click+=(s,e)=>CloseRequested?.Invoke();service.Children.Add(exit);
@@ -218,8 +219,19 @@ namespace VKiPT.Utilities
             b.Padding=new Thickness(density==StripDensity.Standard?7:5,0,density==StripDensity.Standard?7:5,0);
             b.Margin=new Thickness(1,density==StripDensity.Standard?1:0,1,density==StripDensity.Standard?1:0);
         }
+        internal bool AdaptiveCompact=>adaptiveCompact;
+        internal bool SetAdaptiveCompact(bool compact)
+        {
+            if(closed||!adaptiveCopy||adaptiveCompact==compact)return false;
+            CloseMenu();
+            adaptiveCompact=compact;
+            density=compact?StripDensity.Minimal:StripLocal.LoadDensity();
+            ApplyDensity();
+            return true;
+        }
         private void ApplyDensity()
         {
+            densityButton.Visibility=adaptiveCompact?Visibility.Collapsed:Visibility.Visible;
             densityButton.Content=density==StripDensity.Standard?"Стандартный":
                 density==StripDensity.Compact?"Компактный":"Минимальный";
             densityButton.ToolTip="Высота панели: "+densityButton.Content+". Нажмите для переключения режима";
@@ -493,13 +505,21 @@ namespace VKiPT.Utilities
                 choices["vis-settings"]="Настройки видимости";
             }
             var draft=new HashSet<string>(hiddenButtons,StringComparer.Ordinal);
+            var choicesBoxes=new List<CheckBox>();
+            var bulkChoices=new WrapPanel();
+            var chooseAll=Button("ВКЛ все",Accent,Surface);
+            var chooseNone=Button("ВЫКЛ все",Ink,Surface);
+            chooseAll.ToolTip=chooseNone.ToolTip="Все пункты «Показывать на ленте». Сохранение — кнопкой «Применить».";
+            chooseAll.Click+=(s,e)=>{foreach(var box in choicesBoxes)box.IsChecked=true;};
+            chooseNone.Click+=(s,e)=>{foreach(var box in choicesBoxes)box.IsChecked=false;};
+            bulkChoices.Children.Add(chooseAll);bulkChoices.Children.Add(chooseNone);stack.Children.Add(bulkChoices);
             foreach(var entry in choices)
             {
                 var key=entry.Key;
                 var box=new CheckBox{Content=entry.Value,Foreground=Ink,IsChecked=!hiddenButtons.Contains(key),Margin=new Thickness(5,3,5,3)};
                 box.Checked+=(s,e)=>draft.Remove(key);
                 box.Unchecked+=(s,e)=>draft.Add(key);
-                stack.Children.Add(box);
+                choicesBoxes.Add(box);stack.Children.Add(box);
             }
             var apply=Button("Применить",Accent,BlueBg);
             apply.Click+=(s,e)=>{
@@ -565,6 +585,11 @@ namespace VKiPT.Utilities
             var actions=new WrapPanel();stack.Children.Add(actions);
             var hide=Button(systems?"Скрыть выбранные":"Скрыть выбранные",Ink,Surface);
             var show=Button(systems?"Изолировать":"Показать выбранные",Accent,BlueBg);
+            var enableAll=Button("ВКЛ все",Accent,BlueBg);
+            var disableAll=Button("ВЫКЛ все",Ink,Surface);
+            enableAll.ToolTip=systems?"Убрать только фильтр систем WFAS; другие фильтры и связи не изменяются.":"Показать все связи из текущего списка с учётом поиска.";
+            disableAll.ToolTip=systems?"Скрыть все найденные именованные системы основной модели; другие категории и связи не изменяются.":"Скрыть все связи из текущего списка с учётом поиска.";
+            actions.Children.Add(enableAll);actions.Children.Add(disableAll);
             var reset=Button("Сбросить фильтр систем",Ink,Surface);
             reset.ToolTip="Удаляет только фильтр систем WFAS с текущего вида. Остальные фильтры и связи не меняются.";
             actions.Children.Add(hide);actions.Children.Add(show);
@@ -620,6 +645,8 @@ namespace VKiPT.Utilities
                 all.IsEnabled=editable;clear.IsEnabled=editable;refresh.IsEnabled=!busy;
                 hide.IsEnabled=editable&&selected.Count>0;show.IsEnabled=editable&&selected.Count>0;
                 selectionStatus.Text="Выбрано: "+selected.Count+(selected.Count>0?" · вне поиска: "+selected.Count(x=>!Filtered().Contains(x)):"");
+                enableAll.IsEnabled=editable&&(systems?data.SystemsFilterActive:Filtered().Any());
+                disableAll.IsEnabled=editable&&(systems?data.Rows.Count>0:Filtered().Any());
                 reset.IsEnabled=available&&systems&&!data.TemporaryActive&&data.SystemsFilterActive;
                 bool scoped=editable&&!systems&&!string.IsNullOrEmpty(data.ProjectScope);
                 presetPanel.IsEnabled=scoped;
@@ -705,7 +732,7 @@ namespace VKiPT.Utilities
                     Render();
                 })));
             }
-            void Apply(bool positive,bool resetMode=false)
+            void Apply(bool positive,bool resetMode=false,bool bulk=false)
             {
                 if(!Alive()||busy||data==null)return;
                 if(resetMode)
@@ -713,10 +740,12 @@ namespace VKiPT.Utilities
                     // Require an explicit in-popup confirmation; do not open an unowned modal window.
                     if(!systems||data.TemporaryActive||!data.SystemsFilterActive)return;
                 }
-                else if(selected.Count==0||data.TemporaryActive)return;
+                else if(data.TemporaryActive)return;
+                var target=bulk?(systems?data.Rows.AsEnumerable():Filtered()).ToArray():selected.ToArray();
+                if(!resetMode&&target.Length==0)return;
                 var expected=data;
-                var names=selected.Select(x=>x.Name).ToArray();
-                var ids=selected.Select(x=>x.Id).ToArray();
+                var names=target.Select(x=>x.Name).ToArray();
+                var ids=target.Select(x=>x.Id).ToArray();
                 busy=true;UpdateButtons();status.Text="Применение…";
                 int ticket=++request;
                 Action<string> done=error=>Dispatcher.BeginInvoke(new Action(()=>{
@@ -775,6 +804,8 @@ namespace VKiPT.Utilities
             refresh.Click+=(s,e)=>Load();
             hide.Click+=(s,e)=>Apply(false);show.Click+=(s,e)=>Apply(true);
             reset.Click+=(s,e)=>Apply(false,true);
+            enableAll.Click+=(s,e)=>Apply(true,systems,true);
+            disableAll.Click+=(s,e)=>Apply(false,false,true);
             stack.Loaded+=(s,e)=>{if(!loaded){loaded=true;Load();}};
             stack.Unloaded+=(s,e)=>{++request;loaded=false;busy=false;};
             UpdateButtons();

@@ -464,6 +464,22 @@ namespace VKiPT.Utilities
                         return false;
                     }
                     geometryBadSince=-1;recoveryAttempts=0;
+                    // The native row is already verified. Changing our own
+                    // controls' height is sufficient; do not detach/recreate it.
+                    if(!BusyInput())
+                    {
+                        bool densityChanged=false;
+                        foreach(var h in attached)densityChanged|=h.RefreshDensity();
+                        if(densityChanged)
+                        {
+                            attachedAt=layoutChangedAt=clock.ElapsedMilliseconds;
+                            validationDelay=150;fastAttach=true;
+                            ClearVisible();DisableCopies();
+                            CommandStripSession.RequestAdaptiveIdle();
+                            Report("waiting for resized strip density");
+                            return true;
+                        }
+                    }
                     if(activeIndex!=active||activeFloating!=floatActive)
                     {
                         foreach(var h in attached)h.SetActive(false);
@@ -508,7 +524,7 @@ namespace VKiPT.Utilities
                     foreach(var h in candidates)
                     {
                         attached.Add(h);
-                        h.Prepare(factory(owner,AdaptiveLayoutPolicy.Compact(candidates.Length+docs.Length,h.Width),true));
+                        h.Prepare(factory(owner,AdaptiveLayoutPolicy.Compact(h.Width,false)||h.Pane.ActualHeight<240,true));
                         if(interrupted)break;
                     }
                     if(!interrupted&&CommandStripSession.AdaptiveAllowed&&attached.Count==candidates.Length&&

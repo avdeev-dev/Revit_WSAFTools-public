@@ -19,7 +19,8 @@ namespace VKiPT.Utilities
         internal FloatingStripHost(AdaptiveNativeGuard.FloatingDocument doc,Func<IntPtr,bool,bool,StripView[]> factory)
         {
             owner=doc.Handle;root=doc.Root;
-            contents=factory(owner,true,false);
+            uint dpi=StripNative.GetDpiForWindow(owner);if(dpi==0)dpi=96;
+            contents=factory(owner,AdaptiveLayoutPolicy.Compact(doc.Bounds.Width*96.0/dpi,false)||doc.Bounds.Height*96.0/dpi<225,false);
             try
             {
                 foreach(var v in contents)
@@ -42,7 +43,11 @@ namespace VKiPT.Utilities
         internal bool Place(AdaptiveNativeGuard.FloatingDocument doc)
         {
             if(!Matches(doc)||!StripNative.IsWindow(owner))return false;
-            uint dpi=StripNative.GetDpiForWindow(owner);
+            uint dpi=StripNative.GetDpiForWindow(owner);if(dpi==0)dpi=96;
+            // Width is in physical pixels; density thresholds are WPF DIP.
+            bool compact=doc.Bounds.Height*96.0/dpi<225||
+                AdaptiveLayoutPolicy.Compact(doc.Bounds.Width*96.0/dpi,contents.Length>0&&contents[0].AdaptiveCompact);
+            foreach(var v in contents)v.SetAdaptiveCompact(compact);
             int reserved=contents.Sum(v=>v.StripHeight+24);
             if(!StripPlacementGate.TryFit(doc.Bounds,doc.Bounds,doc.Bounds,dpi,reserved,out var bounds))
             {Suspend();return false;}

@@ -335,3 +335,13 @@ assert "ElementMulticategoryFilter(LoiCategories.ToList())" in filler
 assert "t.Commit()!=TransactionStatus.Committed" in loi and "memory.SaveChoices" in loi
 assert "LoiDialogs.ChooseSystems" in family and "LoiDialogs.ChooseParameters" in family
 print("PASS: view/dialog retention, validated re-dock recovery, modeless LOI external event, category and commit contracts")
+
+# 4.8.32: label density follows verified surface size without removing native rows.
+assert "Compact(double width,bool wasCompact)" in policy and "width<(wasCompact?860:740)" in policy
+assert "AdaptiveLayoutPolicy.Compact(h.Width,false)" in adaptive
+assert "foreach(var h in attached)densityChanged|=h.RefreshDensity()" in adaptive
+assert "SetAdaptiveCompact(compact)" in pane and "SetAdaptiveCompact(compact)" in floating
+assert "doc.Bounds.Width*96.0/dpi" in floating
+assert "density=compact?StripDensity.Minimal:StripLocal.LoadDensity()" in strip
+assert "densityButton.Visibility=adaptiveCompact?Visibility.Collapsed:Visibility.Visible" in strip
+print("PASS: dynamic per-surface density, restore user preference and preserve existing native row")

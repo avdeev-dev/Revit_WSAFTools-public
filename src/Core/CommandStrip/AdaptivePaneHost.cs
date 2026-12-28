@@ -244,6 +244,15 @@ namespace VKiPT.Utilities
         {
             foreach(var v in views)v.SetAdaptiveActive(active);
         }
+        internal bool RefreshDensity()
+        {
+            if(!IsIntact()||views.Length==0)return false;
+            double availableHeight=document.ActualHeight+views.Sum(v=>v.StripHeight);
+            bool compact=availableHeight<225||AdaptiveLayoutPolicy.Compact(Width,views[0].AdaptiveCompact);
+            bool changed=false;
+            foreach(var v in views)changed|=v.SetAdaptiveCompact(compact);
+            return changed;
+        }
         internal void Pulse(){foreach(var v in views)v.Pulse();}
 
         internal bool Detach()

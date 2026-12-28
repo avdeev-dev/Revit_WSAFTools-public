@@ -58,8 +58,13 @@ internal static class AdaptiveLayoutPolicyTests
         check(!AdaptiveLayoutPolicy.TryActive(new StripScreenRect(1000,100,1600,900),new[]{left,right},out _),"adaptive reject floating view");
         check(!AdaptiveLayoutPolicy.ValidLayout(new[]{default(StripScreenRect)})&&
             !AdaptiveLayoutPolicy.ValidLayout(new StripScreenRect[7]),"adaptive bounded valid layout");
-        check(AdaptiveLayoutPolicy.Compact(2,1000)&&AdaptiveLayoutPolicy.Compact(3,350)&&
-            !AdaptiveLayoutPolicy.Compact(1,1000)&&AdaptiveLayoutPolicy.Compact(1,500),"adaptive density by pane count and width");
+        check(!AdaptiveLayoutPolicy.Compact(1000,false)&&AdaptiveLayoutPolicy.Compact(500,false)&&
+            !AdaptiveLayoutPolicy.Compact(1000,true)&&AdaptiveLayoutPolicy.Compact(800,true)&&
+            !AdaptiveLayoutPolicy.Compact(800,false)&&AdaptiveLayoutPolicy.Compact(700,false),
+            "adaptive density restores full labels after pane expands; resize hysteresis");
+        check(AdaptiveLayoutPolicy.Compact(double.NaN,true)&&!AdaptiveLayoutPolicy.Compact(0,false)&&
+            AdaptiveLayoutPolicy.Compact(739,false)&&!AdaptiveLayoutPolicy.Compact(860,true),
+            "adaptive density invalid measurement retains mode and threshold boundaries");
         check(AdaptiveLayoutPolicy.ShouldTrackTabDrag("Xceed.Wpf.AvalonDock.Controls.LayoutDocumentTabItem",true)&&
             !AdaptiveLayoutPolicy.ShouldTrackTabDrag("Xceed.Wpf.AvalonDock.Controls.LayoutDocumentTabItem",false)&&
             !AdaptiveLayoutPolicy.ShouldTrackTabDrag("Xceed.Wpf.AvalonDock.Controls.LayoutAnchorableTabItem",true),

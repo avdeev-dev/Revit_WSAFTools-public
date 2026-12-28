@@ -24,6 +24,9 @@ namespace VKiPT.Utilities
         readonly WrapPanel _sub;
         readonly TextBox _search;
         readonly TextBlock _banner;
+        readonly Button _bulkOn,_bulkOff;
+        long[] _bulkIds=Array.Empty<long>();
+        int _bulkGroup;
         readonly Panel _items;
         readonly bool _strip, _full;
         readonly double _maxWidth, _maxHeight;
@@ -82,13 +85,18 @@ namespace VKiPT.Utilities
             _banner = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 4, 2, 2), Foreground = _fg2 };
             row2.Children.Add(_search); row2.Children.Add(_banner);
             Grid.SetRow(row2, 2); Children.Add(row2);
+            var bulk=new WrapPanel{Margin=new Thickness(6,0,6,2)};
+            _bulkOn=BulkButton("ВКЛ все",true);
+            _bulkOff=BulkButton("ВЫКЛ все",false);
+            bulk.Children.Add(_bulkOn);bulk.Children.Add(_bulkOff);
+            Grid.SetRow(bulk,3);Children.Add(bulk);
 
             _items = strip&&full?(Panel)new Grid():new StackPanel();
             _items.Margin=new Thickness(4,2,4,4);
             _scroll = new ScrollViewer { Content = _items, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
             if(strip)FluentScroll.Apply(_scroll,_bg,_stripBorder,_tabOn);
             Grid.SetRow(_scroll, 4); Children.Add(_scroll);
-            if(strip){Width=Math.Min(350,maxWidth);MaxHeight=maxHeight;Height=double.NaN;RowDefinitions[4].Height=GridLength.Auto;_scroll.MaxHeight=Math.Max(80,maxHeight-112);}
+            if(strip){Width=Math.Min(350,maxWidth);MaxHeight=maxHeight;Height=double.NaN;RowDefinitions[4].Height=GridLength.Auto;_scroll.MaxHeight=Math.Max(80,maxHeight-142);}
 
             _debounce = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(350) };
             _debounce.Tick += (s, e) => Safe(() => { _debounce.Stop(); if (!_detached && IsLoaded && IsVisible) _svc.Refresh(); }, "обновление");
@@ -106,6 +114,26 @@ namespace VKiPT.Utilities
                 else _debounce.Stop();
             };
             Render();
+        }
+
+        Button BulkButton(string text,bool visible)
+        {
+            var b=new Button{Content=text,Foreground=_fg,Background=_bg,BorderBrush=_stripBorder??_pal.Border,
+                BorderThickness=new Thickness(1),Padding=new Thickness(8,3,8,3),Margin=new Thickness(2),
+                MinHeight=26,Cursor=Cursors.Hand,Template=StripFluentStyle.ButtonTemplate(_tabOn),IsEnabled=false};
+            b.Click+=(s,e)=>Safe(()=>{
+                if(_actionPending||_bulkIds.Length==0)return;
+                var expected=_snap;var ids=_bulkIds.ToArray();int group=_bulkGroup;
+                RunAction(expected,app=>VisApp.SetGroupVisibility(app,expected,group,ids,visible));
+            },text);
+            return b;
+        }
+        void BulkItems(int group,IEnumerable<VisItem> items,bool enabled=true)
+        {
+            _bulkGroup=group;
+            _bulkIds=items.Select(x=>x.Id).Distinct().ToArray();
+            _bulkOn.IsEnabled=_bulkOff.IsEnabled=enabled&&!_actionPending&&_snap.ViewOk&&_bulkIds.Length>0;
+            _bulkOn.ToolTip=_bulkOff.ToolTip="Все пункты текущего списка ("+_bulkIds.Length+"), с учётом поиска и настроек. Только на текущем виде.";
         }
 
         PaneButton TabButton(string text, Action a)
@@ -235,6 +263,7 @@ namespace VKiPT.Utilities
         {
             _items.Children.Clear();
             _items.IsEnabled=!_actionPending;
+            BulkItems(-1,Enumerable.Empty<VisItem>(),false);
             if(_items is Grid empty){empty.RowDefinitions.Clear();empty.ColumnDefinitions.Clear();}
             if (!_snap.ViewOk || _detached) return;
             var expected = _snap;
@@ -246,6 +275,7 @@ namespace VKiPT.Utilities
                 if(_linkMode==0)
                 {
                     var worksets=_snap.Worksets.Where(x=>Match(x.Name)).OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(x=>x.Id).ToList();
+                    BulkItems(4,worksets,_snap.Workshared);
                     bool IsLink(VisItem ws)=>ws.Name.StartsWith("0_Связи",StringComparison.CurrentCultureIgnoreCase);
                     UIElement WorksetItem(VisItem ws)
                     {
@@ -278,10 +308,12 @@ namespace VKiPT.Utilities
                 else
                 {
                     var labels=VisLinkNames.Labels(_snap.Links.Select(x=>x.Name),_vs.LinkAliases,_vs.UseShortNames);
-                    foreach(var it in _snap.Links.Where(x=>!_vs.HiddenLinks.Contains(x.Name)&&
+                    var links=_snap.Links.Where(x=>!_vs.HiddenLinks.Contains(x.Name)&&
                         (Match(x.Name)||Match(x.WsName)||Match(labels[x.Name])))
                         .OrderBy(x=>labels[x.Name],StringComparer.CurrentCultureIgnoreCase)
-                        .ThenBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(x=>x.Id))
+                        .ThenBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(x=>x.Id).ToList();
+                    BulkItems(3,links);
+                    foreach(var it in links)
                     {
                         string label=labels[it.Name];
                         string details=it.Name+(string.IsNullOrEmpty(it.WsName)?"":"\n"+it.WsName);
@@ -296,18 +328,21 @@ namespace VKiPT.Utilities
             {
                 var list = _section == 0 ? _snap.Model : _section == 1 ? _snap.Annot : _snap.Filters;
                 var hidden = _section == 0 ? _vs.HiddenModel : _section == 1 ? _vs.HiddenAnnot : null;
-                foreach (var it in list.Where(x => (hidden == null || !hidden.Contains(x.Name)) && Match(x.Name)).OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(x=>x.Id))
+                var rows=list.Where(x=>(hidden==null||!hidden.Contains(x.Name))&&Match(x.Name))
+                    .OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(x=>x.Id).ToList();
+                BulkItems(_section,rows);
+                foreach(var it in rows)
                 {
                     long id = it.Id;
                     _items.Children.Add(Item(it.Name, "", it.On, true, _section == 2
-                        ? (Action)(() => _svc.Do(expected, app => VisApp.ToggleFilter(app, id)))
-                        : () => _svc.Do(expected, app => VisApp.ToggleCategory(app, id))));
+                        ? (Action)(() => RunAction(expected, app => VisApp.ToggleFilter(app, id)))
+                        : () => RunAction(expected, app => VisApp.ToggleCategory(app, id))));
                 }
                 if (list.Count == 0) _items.Children.Add(Note(_section == 2 ? "На виде нет фильтров." : "Нет категорий."));
             }
             if(_strip&&_full&&_items is Grid grid)
             {
-                int rows=Math.Max(1,(int)((_maxHeight-112)/26));
+                int rows=Math.Max(1,(int)((_maxHeight-142)/26));
                 int cellWidth=_tab==0?560:230;
                 int cols=_tab==0&&_linkMode==0?1:Math.Max(1,Math.Min(5,Math.Min((int)(_maxWidth/cellWidth),(int)Math.Ceiling(_items.Children.Count/(double)rows))));
                 ColumnMajorLayout.Apply(grid,cols);
@@ -319,6 +354,7 @@ namespace VKiPT.Utilities
         {
             if (_detached || _actionPending) return;
             _actionPending=true;_message=null;_items.IsEnabled=false;
+            _bulkOn.IsEnabled=_bulkOff.IsEnabled=false;
             _svc.Do(expected,action,message=>Post(()=>{
                 _actionPending=false;_message=message;Render();
             }));

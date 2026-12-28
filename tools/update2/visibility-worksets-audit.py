@@ -144,3 +144,17 @@ assert 'ExperimentalMode.Enabled' not in strip and 'if (!CommandStripSession.Ena
 assert 'ExperimentalMode.Enabled' not in multi and '(тест)' not in multi
 assert 'QuickCommandAllowed(child)' in app and 'if (!panel.Visible) continue;' in app
 print("PASS: unified multi-ribbon advanced controls, permissions and current-mode native dispatch")
+
+# 4.8.32: bulk visibility uses the exact filtered list and one transactional
+# action (not a loop of toggles or separate transactions).
+for token in ('BulkItems(4,worksets','BulkItems(3,links)','BulkItems(_section,rows)','RunAction(expected,app=>VisApp.SetGroupVisibility(app,expected,group,ids,visible))',
+              '_bulkOn.IsEnabled=_bulkOff.IsEnabled=false'):
+    assert token in pane, token
+bulk=app[app.index("internal static string SetGroupVisibility"):app.index("// Experimental quick visibility.")]
+assert bulk.count("InView(app,")==1 and 'keys.Distinct()' in bulk and 'expected.Links' in bulk
+assert 'link.UniqueId!=item.UniqueId' in bulk and 'link.IsNestedLink' in bulk
+assert 'Category.GetCategory(doc,id)' in bulk and 'WorksetOn(doc,v,id)!=visible' in bulk
+assert 'v.SetFilterVisibility(id,visible)' in bulk and 'v.SetCategoryHidden(id,!visible)' in bulk
+assert 'SetWorksetVisibility(ws' not in bulk and 'doc.Delete(' not in bulk
+assert 'enableAll.Click+=(s,e)=>Apply(true,systems,true)' in strip and 'disableAll.Click+=(s,e)=>Apply(false,false,true)' in strip
+print("PASS: scoped bulk visibility, atomic transaction and status guard")

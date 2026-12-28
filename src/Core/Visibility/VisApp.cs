@@ -12,7 +12,7 @@ namespace VKiPT.Utilities
     internal sealed class VisItem
     {
         public long Id;
-        public string Name = "";
+        public string Name = "", UniqueId = "";
         public bool On;                 // настройка видимости типа связи или рабочего набора на виде
         public bool Closed;             // рабочий набор закрыт; не меняем состояние открытия
         public long WsId;
@@ -255,7 +255,7 @@ namespace VKiPT.Utilities
                 {
                     string name = link.Name;
                     counts[name] = counts.TryGetValue(name, out int c) ? c + 1 : 1;
-                    var it = new VisItem { Id = link.Id.Value, Name = counts[name] > 1 ? $"{name} (#{counts[name]})" : name };
+                    var it = new VisItem { Id = link.Id.Value, UniqueId=link.UniqueId, Name = counts[name] > 1 ? $"{name} (#{counts[name]})" : name };
                     it.On = !link.IsHidden(v);
                     if (linksCatHidden) it.WsName = "Категория связанных файлов скрыта на виде.";
                     s.Links.Add(it);
@@ -291,7 +291,8 @@ namespace VKiPT.Utilities
                 // фильтры вида
                 foreach (var id in v.GetFilters())
                 {
-                    var it = new VisItem { Id = id.Value, Name = doc.GetElement(id)?.Name ?? id.ToString() };
+                    var filter=doc.GetElement(id);
+                    var it = new VisItem { Id = id.Value, UniqueId=filter?.UniqueId??"", Name = filter?.Name ?? id.ToString() };
                     try { it.On = v.GetFilterVisibility(id); } catch { }
                     s.Filters.Add(it);
                 }
@@ -367,6 +368,75 @@ namespace VKiPT.Utilities
                     throw new InvalidOperationException("Revit не изменил видимость рабочего набора. Проверьте шаблон вида.");
             });
 
+
+        // A single reversible transaction over the exact filtered list the user
+        // saw. Do() validates the active view and original document first.
+        // Do not change global workset settings, link instances, templates,
+        // unrelated categories, or filter definitions.
+        internal static string SetGroupVisibility(UIApplication app,VisSnapshot expected,int group,long[] keys,bool visible)
+            =>InView(app,visible?"Включить видимость группы":"Выключить видимость группы",(doc,v)=>{
+                if(expected==null||keys==null||keys.Length==0)
+                    throw new InvalidOperationException("Нет пунктов для изменения.");
+                List<VisItem> source=group==0?expected.Model:group==1?expected.Annot:group==2?expected.Filters:
+                    group==3?expected.Links:group==4?expected.Worksets:null;
+                if(source==null)throw new InvalidOperationException("Неизвестный раздел видимости.");
+                var entries=source.ToDictionary(x=>x.Id);
+                var targets=keys.Distinct().Select(key=>{
+                    if(!entries.TryGetValue(key,out var item))throw new InvalidOperationException("Список изменился. Обновите меню.");
+                    return item;
+                }).ToArray();
+                if(group==3)
+                {
+                    var all=targets.Select(item=>{
+                        var link=doc.GetElement(new ElementId(item.Id)) as RevitLinkType;
+                        if(link==null||link.IsNestedLink||link.UniqueId!=item.UniqueId)
+                            throw new InvalidOperationException("Связанный файл больше недоступен. Обновите список.");
+                        return link;
+                    }).ToList();
+                    var ids=all.Where(link=>link.IsHidden(v)==visible).Select(link=>link.Id).ToList();
+                    if(ids.Count>0){if(visible)v.UnhideElements(ids);else v.HideElements(ids);}
+                    if(all.Any(link=>link.IsHidden(v)==visible))
+                        throw new InvalidOperationException("Не все связи изменены. Проверьте шаблон вида.");
+                    return;
+                }
+                var existingFilters=group==2?new HashSet<ElementId>(v.GetFilters()):null;
+                foreach(var item in targets)
+                {
+                    if(group==4)
+                    {
+                        if(!doc.IsWorkshared)throw new InvalidOperationException("Модель без рабочих наборов.");
+                        var id=new WorksetId(checked((int)item.Id));
+                        var workset=doc.GetWorksetTable().GetWorkset(id);
+                        if(workset==null||workset.Kind!=WorksetKind.UserWorkset||workset.Name!=item.Name)
+                            throw new InvalidOperationException("Рабочий набор изменился. Обновите список.");
+                        // Keep inherited settings if already in the desired state.
+                        if(WorksetOn(doc,v,id)!=visible)
+                            v.SetWorksetVisibility(id,visible?WorksetVisibility.Visible:WorksetVisibility.Hidden);
+                        if(WorksetOn(doc,v,id)!=visible)
+                            throw new InvalidOperationException("Revit не изменил видимость рабочего набора «"+item.Name+"».");
+                    }
+                    else if(group==2)
+                    {
+                        var id=new ElementId(item.Id);
+                        if(!existingFilters.Contains(id)||doc.GetElement(id)?.UniqueId!=item.UniqueId)
+                            throw new InvalidOperationException("Фильтр вида изменился. Обновите список.");
+                        if(v.GetFilterVisibility(id)!=visible)v.SetFilterVisibility(id,visible);
+                        if(v.GetFilterVisibility(id)!=visible)
+                            throw new InvalidOperationException("Revit не изменил видимость фильтра «"+item.Name+"».");
+                    }
+                    else
+                    {
+                        var id=new ElementId(item.Id);
+                        var category=Category.GetCategory(doc,id);
+                        if(category==null||category.Parent!=null||category.CategoryType!=(group==0?CategoryType.Model:CategoryType.Annotation)||
+                           item.Id==(long)BuiltInCategory.OST_RvtLinks||!category.get_AllowsVisibilityControl(v))
+                            throw new InvalidOperationException("Категория больше недоступна: «"+item.Name+"».");
+                        if(v.GetCategoryHidden(id)==visible)v.SetCategoryHidden(id,!visible);
+                        if(v.GetCategoryHidden(id)==visible)
+                            throw new InvalidOperationException("Revit не изменил видимость категории «"+item.Name+"».");
+                    }
+                }
+            });
 
         // Experimental quick visibility. Collect only on explicit popup refresh/action, never on Idling.
         internal sealed class QuickVisibilityRow

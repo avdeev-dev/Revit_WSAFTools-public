@@ -167,7 +167,12 @@ namespace VKiPT.Utilities
         }
         internal static bool KeepOnActivation(bool sameDocument,bool validated,long oldId,long targetId,int oldSurface,int targetSurface) =>
             sameDocument&&validated&&oldSurface>=0&&targetSurface>=0&&(oldId==targetId||oldSurface!=targetSurface);
-        internal static bool Compact(int paneCount,double width) => paneCount>1 || width<620;
+        // Decide per document surface in device-independent units. Never lock
+        // a wide window into compact mode just because another view is open.
+        // Hysteresis prevents resize/rounding jitter near the width boundary.
+        internal static bool Compact(double width,bool wasCompact) =>
+            double.IsNaN(width)||double.IsInfinity(width)||width<=0
+                ?wasCompact:width<(wasCompact?860:740);
         private static double Area(StripScreenRect r)=>(double)r.Width*r.Height;
         private static double Overlap(StripScreenRect a,StripScreenRect b)=>
             (double)Math.Max(0L,(long)Math.Min(a.Right,b.Right)-Math.Max(a.Left,b.Left))*
