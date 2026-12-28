@@ -1,0 +1,18 @@
+{
+  "bootstrap_sha256": "975ecd90195268d45564c82d023ed5ecca206ccbcdfa50e472557fae0daed40f",
+  "bootstrap_version": "3.0.1",
+  "contract": "1",
+  "files": {
+    "VKiPT.Utilities.Bootstrap.Update3.dll": "975ecd90195268d45564c82d023ed5ecca206ccbcdfa50e472557fae0daed40f",
+    "VKiPT.Utilities.dll": "48f67f2eb40748caff788fc924295c07c060edcb0b52d191eb1c601ee28acf30"
+  },
+  "loader_sha256": "48f67f2eb40748caff788fc924295c07c060edcb0b52d191eb1c601ee28acf30",
+  "loader_version": "4.7.15",
+  "non_hot_sha256": "387e8473cbc070e57240a73a2c874f3da6ee723d8fc8820ee4ef8b625d4f2739",
+  "product": "WFAS_Tools",
+  "revit": "2024",
+  "source_artifact": 18043799995,
+  "source_artifact_sha256": "62de3120798674600f3981b5f9b6288dff63f39d0c47b46fb656e298a237e0dd",
+  "source_commit": "4d39c252808f843893e598d356df6bc6c26f29f8",
+  "source_run": 52285522722
+}
