@@ -74,10 +74,17 @@ namespace VKiPT.Utilities
     {
         public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
         {
+            if(data.Application.ActiveUIDocument?.Document==null||data.Application.ActiveUIDocument.Document.IsFamilyDocument||!ExperimentalMode.Enabled)return Result.Cancelled;
+            try{ViewNamingWindow.Open(data.Application);return Result.Succeeded;}
+            catch(Exception ex){message=ex.Message;CrashLog.Write(ex,"наименование видов: открытие");return Result.Failed;}
+        }
+
+        internal static Result Legacy(UIApplication app)
+        {
             const string title = "Переименовать виды по маске";
-            var uidoc = data.Application.ActiveUIDocument;
+            var uidoc = app.ActiveUIDocument;
             var doc = uidoc?.Document;
-            if (doc == null || doc.IsFamilyDocument) return Result.Cancelled;
+            if (doc == null || doc.IsFamilyDocument || !ExperimentalMode.Enabled) return Result.Cancelled;
             var views = SheetsService.SelectedViews(uidoc, includeSheets: true);
             if (views.Count == 0)
             {
@@ -89,7 +96,7 @@ namespace VKiPT.Utilities
                 List<(View v,string newName,string note)> plan;
                 using(var f=new RenameViewsForm(doc,views))
                 {
-                    if(f.ShowDialog(new WindowWrapper(data.Application.MainWindowHandle))!=DialogResult.OK)return Result.Cancelled;
+                    if(f.ShowDialog(new WindowWrapper(app.MainWindowHandle))!=DialogResult.OK)return Result.Cancelled;
                     plan=f.Plan.ToList();
                 }
                 var log=SheetsService.Rename(doc,plan);
@@ -98,7 +105,6 @@ namespace VKiPT.Utilities
             }
             catch (Exception ex)
             {
-                message = ex.Message;
                 TaskDialog.Show(title + " — ошибка", ex.ToString());
                 return Result.Failed;
             }

@@ -188,6 +188,7 @@ static class Program
         StripPlacementGateTests.Run(Check);
         AdaptiveLayoutPolicyTests.Run(Check);
         LoiRulesTests.Run(Check);
+        ViewNamingRulesTests.Run(Check);
         TagShelfEdgeTests.Run(Check);
         InheritElevationTests.Run(Check);
         VisLinkNameTests.Run(Check);
