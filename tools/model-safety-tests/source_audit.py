@@ -31,3 +31,11 @@ for file in (offset, vf):
 zoom = read("FindSelected/FindSelectedCommand.cs")
 check(ordered(zoom, "parentLinks", "explicitHost", "var hostIds", "foreach (var id in hostIds)", "foreach (var r in refs)", "li.GetTotalTransform()", "ZoomAndCenterRectangle"), "linked selection uses transformed child bounds rather than the parent link by default")
 check("Selection.SetElementIds" not in zoom and "uidoc.ShowElements" not in zoom, "zoom cannot discard linked selection or invoke a different view fallback")
+
+auto = read("Insulation/AutoInsulation.cs")
+check(ordered(auto, "InsulationPolicy.Resolve", "if (conflict)", "if (rule == null || rule.None)", "var existing"), "auto conflict/no-insulation rule cannot mutate model")
+check(ordered(auto, "AutoInsStatus.Same", "!AutoInsOwnership.IsOwned", "AutoInsStatus.Protected", "new SubTransaction(doc)", "item.Start()", "PipeInsulation.Create", "AutoInsOwnership.Mark", "item.Commit()"), "same/manual/changed insulation protected before write; auto changes marked and committed atomically")
+check("doc.Delete(" not in auto and "FailureCleaner.Attach" not in auto, "autoinsulation never deletes model elements or uses deleting failure handler")
+check(ordered(auto, "item.RollBack()", "existing.SetEquals", "restored.GetTypeId()", "AutoInsRollbackException"), "auto failed write confirms restoration of old ids/type/thickness before continuing")
+check(ordered(auto, "ApplyToAll", "group.Start()", "ModelEditSafety.Attach", "t.Commit()", "AutoInsOwnership.IsOwned", "group.Assimilate()", "return report;"), "auto batch reports only post-commit verified results")
+check(ordered(ins, "InsulationPolicy.DecideManual", "ManualAction.Unchanged", "ManualAction.Protected", "ManualAction.Conflict", "new SubTransaction(doc)", "doc.Delete(existing)"), "manual unchanged/protected/conflict outcomes all skip before destructive write")

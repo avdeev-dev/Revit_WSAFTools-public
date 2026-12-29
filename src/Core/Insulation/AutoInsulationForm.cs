@@ -49,12 +49,16 @@ namespace VKiPT.Utilities
             var options=new StackPanel();
             options.Children.Add(_window.Text("Работа",14));
             _cbEnabled=_window.Check("Автоизоляция включена на этом компьютере",enabled);
-            _cbFittings=_window.Check("Также фитинги и арматура (по подключённой трубе)",rules.Fittings);
-            _cbUpdate=_window.Check("Пересчитывать при смене диаметра, типа или системы",rules.Update);
-            options.Children.Add(_cbEnabled);options.Children.Add(_window.Text(status,12,_window.Muted));
+            _cbFittings=_window.Check("Также фитинги и арматура (по всем подключённым системам)",rules.Fittings);
+            _cbUpdate=_window.Check("Обновлять неизменённую автоизоляцию при смене диаметра, типа или системы",rules.Update);
+            options.Children.Add(_cbEnabled);
+            var sessionStatus=_window.Text(status,12,_window.Muted);
+            if(AutoInsulation.Session.Details.Count>0)
+                sessionStatus.ToolTip="Первые конфликты/ошибки обработчика за сеанс:\n"+string.Join("\n",AutoInsulation.Session.Details);
+            options.Children.Add(sessionStatus);
             options.Children.Add(_cbFittings);options.Children.Add(_cbUpdate);
-            options.Children.Add(_window.Text("Новая труба получает изоляцию в той же операции (Ctrl+Z отменяет вместе). Правила хранятся в модели.",12,_window.Muted));
-            var optionsPanel=_window.Panel(options);DockPanel.SetDock(optionsPanel,Dock.Top);root.Children.Add(optionsPanel);
+            options.Children.Add(_window.Text("Новая труба получает изоляцию в той же операции (Ctrl+Z отменяет вместе). Ручная, ранее созданная и изменённая по типу/толщине изоляция сохраняется. Правило «без изоляции» не удаляет существующую.",12,_window.Muted));
+            var optionsPanel=_window.ScrollSection(_window.Panel(options),root,0.42);DockPanel.SetDock(optionsPanel,Dock.Top);root.Children.Add(optionsPanel);
             var bottom=new StackPanel();
             _notice=_window.Text("",12,_window.Muted);_notice.Margin=new Thickness(6,4,6,4);bottom.Children.Add(_notice);
             var footer=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
@@ -67,7 +71,7 @@ namespace VKiPT.Utilities
             var panel=new DockPanel();
             var header=new StackPanel();
             header.Children.Add(_window.Text("Правила автоизоляции",14));
-            header.Children.Add(_window.Text("Первое подходящее правило сверху имеет приоритет. Частные правила ставьте выше общих.",12,_window.Muted));
+            header.Children.Add(_window.Text("Первое подходящее правило сверху имеет приоритет. При неоднозначных системах/типах с разными результатами элемент пропускается.",12,_window.Muted));
             _counter=_window.Text("",12,_window.Muted);header.Children.Add(_counter);
             var actions=new WrapPanel();
             void ActionButton(string title,Action action)
@@ -113,9 +117,9 @@ namespace VKiPT.Utilities
                 DB.BuiltInCategory.OST_PipeAccessory
             });
             return new DB.FilteredElementCollector(doc).WherePasses(filter).WhereElementIsNotElementType()
-                .Select(e=>e.get_Parameter(DB.BuiltInParameter.RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM)?.AsString())
+                .SelectMany(InsulationData.RuleAbbrevs)
                 .Where(a=>!string.IsNullOrWhiteSpace(a)).Select(a=>a.Trim())
-                .Distinct(StringComparer.CurrentCultureIgnoreCase).OrderBy(a=>a,NaturalComparer.Instance).ToList();
+                .Distinct(InsulationPolicy.Names).OrderBy(a=>a,NaturalComparer.Instance).ToList();
         }
         internal bool ShowDialog()=>_window.ShowDialog()==true;
         void Commit(){_grid.CommitEdit(DataGridEditingUnit.Cell,true);_grid.CommitEdit(DataGridEditingUnit.Row,true);}
@@ -166,6 +170,16 @@ namespace VKiPT.Utilities
                 string type=row.PipeType??AutoInsDraftRow.AnyType,ins=row.Insulation??AutoInsDraftRow.NoIns;
                 res.Rules.Add(new AutoInsRule{System=(row.System??"").Trim(),PipeType=type==AutoInsDraftRow.AnyType?"":type,
                     DMin=dmin,DMax=dmax,Insulation=ins==AutoInsDraftRow.NoIns?"":ins,ThickMm=th});
+            }
+            var overlaps=InsulationPolicy.Overlaps(res.Rules);
+            if(overlaps.Count>0)
+            {
+                string pairs=string.Join(", ",overlaps.Select(p=>p.first+" → "+p.later));
+                string extra=overlaps.Count==20?" (показано до 20)":"";
+                if(MessageBox.Show(_window,"Пересекающиеся правила с разными результатами: "+pairs+extra+
+                    ".\nПри совпадении условий действует первая строка. Проверьте порядок. Сохранить такой приоритет?",
+                    _window.Title,MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)
+                { _notice.Text="Проверьте приоритет пересекающихся правил: "+pairs+extra; return false; }
             }
             Result=res;return true;
         }

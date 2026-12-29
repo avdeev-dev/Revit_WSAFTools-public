@@ -40,6 +40,13 @@ checks = {
     ),
     "GWS cancellation not swallowed by geometry fallback":
         analyzer.count("catch(OperationCanceledException){throw;}") >= 2,
+    "GWS vertical collision uses actual solids in API context and rejects fabricated path":
+        "CheckVerticalAxis(plan.Points.First()" in analyzer and "CheckVerticalAxis(plan.Points.Last()" in analyzer and
+        "solid.IntersectWithCurve(line,opts)" in analyzer and "candidate.Plan=null;" in analyzer and
+        "route.VerticalEvidence!=VerticalAxisEvidence.Blocked" in renderer,
+    "GWS partial obstacle geometry and route limits are explicit":
+        "!obstacle.SolidsComplete" in analyzer and "plan.EndpointPairsLimited" in analyzer and
+        "plan.ShortestWithinSearchProven" in analyzer,
     "GWS delete-old step checks cancellation":
         "DeleteOld(doc, view, schema,Checkpoint)" in renderer and "if (ids.Count > 0) doc.Delete(ids);" in renderer,
     "GWS commit verifies cancellation and context":

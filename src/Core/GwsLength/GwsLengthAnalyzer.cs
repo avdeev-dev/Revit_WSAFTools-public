@@ -388,6 +388,9 @@ namespace VKiPT.Utilities.GwsLength
         public bool ProvenExcess;
         public bool LowerBoundOnly;
         public bool Unverified;
+        public bool SlabUnverified;
+        public VerticalAxisEvidence VerticalEvidence;
+
     }
 
     internal sealed class GwsShaftResult
@@ -757,8 +760,8 @@ namespace VKiPT.Utilities.GwsLength
                 string lotLabel="лот "+shaft.LotName+" №"+shaft.LotNumber;
                 if(lotFixtures.Count==0){shaftResult.PairDetails.Add(lotLabel+": нет подтверждённых приборов");continue;}
                 double diagnosticLimit=GwsRoutePlanner.DiagnosticSearchLimit(settings.MaxRouteLengthMm,settings.SearchRadiusMm);
-                var obstaclesByHeight=new Dictionary<double,Tuple<List<RouteObstacle>,RouteFootprint>>();
-                Tuple<List<RouteObstacle>,RouteFootprint> AtHeight(double routeZ)
+                var obstaclesByHeight=new Dictionary<double,Tuple<List<RouteObstacle>,RouteFootprint,HashSet<GwsObstacle>>>();
+                Tuple<List<RouteObstacle>,RouteFootprint,HashSet<GwsObstacle>> AtHeight(double routeZ)
                 {
                     if(obstaclesByHeight.TryGetValue(routeZ,out var existing))return existing;
                     var sections=new List<Tuple<GwsObstacle,RouteFootprint>>();
@@ -779,6 +782,7 @@ namespace VKiPT.Utilities.GwsLength
                     // fabricated as a physical obstacle at that height.
                     var sourceFootprint=own??BoundingFootprint(shaft.ModelBounds,Transform.Identity,toRoute);
                     var rectangles=new List<RouteObstacle>();
+                    var linkedOpenings=new HashSet<GwsObstacle>();
                     foreach(var part in sections)
                     {
                         checkpoint();
@@ -798,10 +802,11 @@ namespace VKiPT.Utilities.GwsLength
                         string id=obstacle.Source.DisplayName+" / "+obstacle.Name+" ID "+obstacle.Element.Id.Value+
                             (obstacle.IsShaft?" [шахта]":" ["+obstacle.Category+"]");
                         rectangles.Add(new RouteObstacle(section,id,ownSource||linkedOpening));
+                        if(linkedOpening)linkedOpenings.Add(obstacle);
                         if(linkedOpening)shaftResult.PairDetails.Add("Z "+ToMm(routeZ).ToString("0")+" — общая оболочка/совпадающая шахта: "+id+
                             "; пересечение с сечением источника "+(100*sourceFootprint.OverlapArea(section)/sourceFootprint.Area).ToString("0")+"%; разрешён только выход, не сквозной проход.");
                     }
-                    var slice=Tuple.Create(rectangles,sourceFootprint);
+                    var slice=Tuple.Create(rectangles,sourceFootprint,linkedOpenings);
                     obstaclesByHeight[routeZ]=slice;return slice;
                 }
                 foreach(GwsFixture fixture in lotFixtures)
@@ -856,11 +861,16 @@ namespace VKiPT.Utilities.GwsLength
                         settings.ObstacleClearanceMm,limit,checkpoint);
                     RoutePlan plan=null;
                     if(!proven&&budget>=0)plan=Search(budget);
+                    if(plan!=null)values+=SearchDetails("основной поиск",plan);
                     checkpoint();
                     if(plan==null||!plan.Success)
                     {
                         double diagnosticBudget=GwsRoutePlanner.HorizontalBudget(diagnosticLimit,pairInitial,pairRise,drop);
-                        if(radius<=diagnosticBudget+1e-6&&diagnosticBudget>budget)plan=Search(diagnosticBudget);
+                        if(radius<=diagnosticBudget+1e-6&&diagnosticBudget>budget)
+                        {
+                            plan=Search(diagnosticBudget);
+                            values+=SearchDetails("диагностический поиск",plan);
+                        }
                     }
                     checkpoint();
                     if(plan==null||!plan.Success)
@@ -878,11 +888,34 @@ namespace VKiPT.Utilities.GwsLength
                         XYZ world=toWorld.OfPoint(new XYZ(Mm(p.X),Mm(p.Y),0));
                         return new RoutePoint(ToMm(world.X),ToMm(world.Y));
                     }).ToList();
+                    // Verify only the calculated vertical centre-lines against
+                    // the observed obstacle solids. This is not a full 3D pipe
+                    // clearance or connection proof; no route is fabricated.
+                    var startAxis=CheckVerticalAxis(plan.Points.First(),shaft.FloorZ+Mm(settings.ShaftRiseStartMm),routeZ,
+                        obstacles,shaft,routeObstacles.Item3,true,out string startAxisDetails);
+                    var endAxis=CheckVerticalAxis(plan.Points.Last(),fixture.FloorZ+Mm(fixture.DropMm),routeZ,
+                        obstacles,shaft,routeObstacles.Item3,false,out string endAxisDetails);
+                    var vertical=(VerticalAxisEvidence)Math.Max((int)startAxis,(int)endAxis);
+                    values+="; ось подъёма: "+startAxisDetails+"; ось опуска: "+endAxisDetails;
+                    if(plan.EndpointAllowanceMm>1e-6)values+="; подвод к смещённым точкам не проверен в 3D";
                     var candidate=new GwsRouteCandidate{Shaft=shaft,Fixture=fixture,Plan=plan,InitialDropMm=pairInitial,RiseMm=pairRise,
                         HorizontalMm=plan.LengthMm,DropMm=drop,TotalMm=GwsRoutePlanner.RouteLength(pairInitial,pairRise,plan.LengthMm,drop),
-                        ProvenExcess=proven,Unverified=!slabConfirmed};
+                        ProvenExcess=proven,SlabUnverified=!slabConfirmed,VerticalEvidence=vertical,
+                        Unverified=!slabConfirmed||vertical!=VerticalAxisEvidence.Clear};
                     if(plan.EndpointTransitions)values+="; локальный выход/подход (без пересечения чужих физических препятствий; зазор на примыкании локально сокращён)";
                     if(plan.EndpointAllowanceMm>1e-6)values+="; уточнены точки внутри габаритов, запас длины "+(plan.EndpointAllowanceMm/1000).ToString("0.00")+" м (учтён в полной длине)";
+                    double plannedLength=candidate.TotalMm;
+                    // A blocked centre-line is not a feasible route. Retain the
+                    // independent lower estimate only, never draw the rejected
+                    // plan as if it were a path.
+                    if(vertical==VerticalAxisEvidence.Blocked)
+                    {
+                        values+="; отклонённый плановый вариант "+(plannedLength/1000).ToString("0.00")+" м";
+                        candidate.Plan=null;
+                        candidate.HorizontalMm=radius;
+                        candidate.TotalMm=lower;
+                        candidate.LowerBoundOnly=true;
+                    }
                     if(candidate.TotalMm<=settings.MaxRouteLengthMm+1e-6&&inRadius&&!proven&&!candidate.Unverified)
                     {
                         shaftResult.Reachable.Add(candidate);
@@ -892,8 +925,11 @@ namespace VKiPT.Utilities.GwsLength
                     {
                         if(proven)shaftResult.ProvenTooLong++;else shaftResult.UnknownPairs++;
                         shaftResult.DiagnosticRoutes.Add(candidate);
-                        shaftResult.PairDetails.Add(prefix+"найден маршрут "+(candidate.TotalMm/1000).ToString("0.00")+" м; "+
-                            (candidate.Unverified?"не подтверждено перекрытие у прибора":proven?"превышение доказано нижней границей":"более короткий маршрут не подтверждён")+"; "+values);
+                        shaftResult.PairDetails.Add(prefix+(candidate.LowerBoundOnly?"нижняя оценка ":"плановый маршрут ")+(candidate.TotalMm/1000).ToString("0.00")+" м; "+
+                            (candidate.SlabUnverified?"не подтверждено перекрытие у прибора":
+                            candidate.VerticalEvidence==VerticalAxisEvidence.Blocked?"коллизия вертикальной оси; остальные варианты не доказаны":
+                            candidate.VerticalEvidence==VerticalAxisEvidence.Unknown?"геометрия вертикальной оси не подтверждена":
+                            proven?"превышение доказано нижней границей":"более короткий маршрут не подтверждён")+"; "+values);
                     }
                 }
                 }
@@ -944,6 +980,75 @@ namespace VKiPT.Utilities.GwsLength
 
             result.RouteCount = result.Shafts.Sum(x => x.Reachable.Count);
             return result;
+        }
+
+        static string SearchDetails(string label,RoutePlan plan)
+            =>"; "+label+": пар "+plan.EndpointPairsTried+", лимит графа "+plan.EndpointPairsLimited+
+                (plan.Success&&!plan.ShortestWithinSearchProven?"; минимум в проверенных вариантах не доказан":"");
+
+        VerticalAxisEvidence CheckVerticalAxis(RoutePoint point,double lower,double upper,List<GwsObstacle> obstacles,
+            GwsShaft shaft,HashSet<GwsObstacle> linkedOpenings,bool atShaft,out string details)
+        {
+            double x=Mm(point.X),y=Mm(point.Y);
+            if(upper-lower<=GeometryTolerance){details="нет вертикального участка";return VerticalAxisEvidence.Clear;}
+            var blocked=new List<string>();
+            var unknown=new List<string>();
+            foreach(var obstacle in obstacles)
+            {
+                checkpoint();
+                if(!obstacle.Bounds.ContainsXY(x,y)||obstacle.Bounds.MaxZ<=lower+GeometryTolerance||
+                    obstacle.Bounds.MinZ>=upper-GeometryTolerance)continue;
+                bool own=atShaft&&obstacle.IsShaft&&obstacle.Source.Instance==null&&obstacle.Element.Id==shaft.Element.Id;
+                if(own)continue;
+                bool matched=atShaft&&linkedOpenings.Contains(obstacle);
+                EnsureObstacleSolids(obstacle);
+                bool complete=obstacle.SolidsComplete&&obstacle.Solids.Count>0;
+                bool hit=false;
+                try
+                {
+                    var inverse=obstacle.Source.ToHost.Inverse;
+                    var a=inverse.OfPoint(new XYZ(x,y,lower));var b=inverse.OfPoint(new XYZ(x,y,upper));
+                    using var line=Line.CreateBound(a,b);
+                    using var opts=new SolidCurveIntersectionOptions{ResultType=SolidCurveIntersectionMode.CurveSegmentsInside};
+                    foreach(var solid in obstacle.Solids)
+                    {
+                        checkpoint();
+                        try
+                        {
+                            using var intersection=solid.IntersectWithCurve(line,opts);
+                            if(intersection==null){complete=false;continue;}
+                            for(int i=0;i<intersection.SegmentCount;i++)
+                            {
+                                using var segment=intersection.GetCurveSegment(i);
+                                if(segment.Length>GeometryTolerance){hit=true;break;}
+                            }
+                        }
+                        catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
+                        catch(OperationCanceledException){throw;}
+                        catch{complete=false;}
+                        if(hit)break;
+                    }
+                }
+                catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
+                catch(OperationCanceledException){throw;}
+                catch{complete=false;}
+                var evidence=GwsRoutePlanner.ClassifyVerticalAxis(complete,hit,false,matched);
+                string identity=obstacle.Source.DisplayName+" / "+obstacle.Name+" ID "+obstacle.Element.Id.Value;
+                if(evidence==VerticalAxisEvidence.Blocked)blocked.Add(identity);
+                else if(evidence==VerticalAxisEvidence.Unknown)unknown.Add(identity+(matched?" (совпадающая оболочка)":" (нет надёжной геометрии)"));
+            }
+            if(blocked.Count>0)
+            {
+                details="пересечение Solid — "+string.Join("; ",blocked.Take(8));
+                return VerticalAxisEvidence.Blocked;
+            }
+            if(unknown.Count>0)
+            {
+                details="не подтверждена — "+string.Join("; ",unknown.Take(8));
+                return VerticalAxisEvidence.Unknown;
+            }
+            details="нет выявленного пересечения в выбранных препятствиях (ось, без диаметра/зазора)";
+            return VerticalAxisEvidence.Clear;
         }
 
         // Worker is constructed in a static method whose inputs are detached
@@ -1078,13 +1183,27 @@ namespace VKiPT.Utilities.GwsLength
             return false;
         }
 
-        List<Solid> GetSolids(Element element)
+        List<Solid> GetSolids(Element element)=>GetSolids(element,out _);
+        List<Solid> GetSolids(Element element,out bool complete)
         {
             var solids = new List<Solid>();
-            try { Flatten(element.get_Geometry(geometryOptions), solids); }
+            complete=false;
+            try
+            {
+                var geometry=element.get_Geometry(geometryOptions);
+                if(geometry!=null){Flatten(geometry,solids);complete=true;}
+            }
+            catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
             catch(OperationCanceledException){throw;}
             catch { }
             return solids;
+        }
+
+        void EnsureObstacleSolids(GwsObstacle obstacle)
+        {
+            if(obstacle.Solids!=null)return;
+            obstacle.Solids=GetSolids(obstacle.Element,out bool complete);
+            obstacle.SolidsComplete=complete;
         }
 
         void Flatten(GeometryElement geometry, List<Solid> solids)
@@ -1251,10 +1370,10 @@ namespace VKiPT.Utilities.GwsLength
         List<RouteFootprint> SliceObstacles(GwsObstacle obstacle,double z,Transform toRoute)
         {
             if(obstacle.Sections.TryGetValue(z,out var cached))return cached;
-            if(obstacle.Solids==null)obstacle.Solids=GetSolids(obstacle.Element);
+            EnsureObstacleSolids(obstacle);
             var result=new List<RouteFootprint>();
             var shaftPoints=new List<RoutePoint>();
-            bool unreliable=obstacle.Solids.Count==0;
+            bool unreliable=obstacle.Solids.Count==0||!obstacle.SolidsComplete;
             foreach(var solid in obstacle.Solids)
             {
                 checkpoint();
@@ -1280,6 +1399,7 @@ namespace VKiPT.Utilities.GwsLength
                         }
                     }
                 }
+                catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
                 catch(OperationCanceledException){throw;}
                 catch{points.Clear();unreliable=true;}
                 if(obstacle.IsShaft)shaftPoints.AddRange(points);
@@ -1403,6 +1523,7 @@ namespace VKiPT.Utilities.GwsLength
             public Element Element;
             public GwsModelSource Source;
             public List<Solid> Solids;
+            public bool SolidsComplete;
             public Dictionary<double,List<RouteFootprint>> Sections=new Dictionary<double,List<RouteFootprint>>();
             public string Category, Name;
             public bool IsShaft;

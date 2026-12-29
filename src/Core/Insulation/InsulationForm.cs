@@ -54,7 +54,7 @@ namespace VKiPT.Utilities
             DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
             var action=new StackPanel();
             action.Children.Add(_window.Text("Действие",13,_window.Muted));
-            _mode=new FluentChoice(_window,new[]{"Добавить / заменить","Удалить изоляцию"},0);
+            _mode=new FluentChoice(_window,new[]{"Только добавить","Добавить / заменить","Удалить изоляцию"},0);
             action.Children.Add(_mode);_cbBySize=_window.Check("Группировать по размеру",s.BySize);action.Children.Add(_cbBySize);
             _action=_window.Panel(action);top.Children.Add(_action);
             var hint=_window.Text("Отметьте строки для обработки. Системы — по параметру «"+InsulationData.ParamAbbrev+"».",12,_window.Muted);hint.Margin=new Thickness(6,4,6,4);top.Children.Add(hint);
@@ -173,7 +173,7 @@ namespace VKiPT.Utilities
         string ScopeText()=>CurrentScope()==InsScope.Selected?"выбранные элементы":CurrentScope()==InsScope.ActiveView?"активный вид":"весь проект";
         void UpdateMode()
         {
-            bool remove=_mode.SelectedIndex==1;
+            bool remove=_mode.SelectedIndex==2;
             foreach(var grid in _grids){grid.Columns[3].Visibility=grid.Columns[4].Visibility=remove?Visibility.Collapsed:Visibility.Visible;}
             _cmbBulkType.IsEnabled=_tbBulkThick.IsEnabled=_btnBulk.IsEnabled=!remove&&!_running;
             _btnRun.Content=_running?"Выполняется…":remove?"Удалить":"Выполнить";
@@ -182,7 +182,8 @@ namespace VKiPT.Utilities
         {
             if (_running)return;
 
-            bool remove = _mode.SelectedIndex == 1;
+            bool remove = _mode.SelectedIndex == 2;
+            bool replace = _mode.SelectedIndex == 1;
             bool bySize = _bySizeShown;
             var requested = new Dictionary<(string, string),(ElementId type,double mm)>[3];
             int rowsTotal = 0;
@@ -208,7 +209,7 @@ namespace VKiPT.Utilities
                     if (txt.Length == 0) { Log($"Пропущена {label}: не указана толщина."); continue; }
                     if (!double.TryParse(txt, NumberStyles.Float, CultureInfo.InvariantCulture, out double mm))
                     { Log($"Пропущена {label}: неверная толщина «{txt}»."); continue; }
-                    if (mm <= 0) { Log($"Пропущена {label}: толщина должна быть больше нуля."); continue; }
+                    if (!InsulationPolicy.Finite(mm) || mm <= 0) { Log($"Пропущена {label}: толщина должна быть больше нуля."); continue; }
 
                     requested[g][key] = (type,mm);
                     rowsTotal++;
@@ -219,7 +220,12 @@ namespace VKiPT.Utilities
 
             if (remove && MessageBox.Show(_window,
                     $"Удалить изоляцию у элементов отмеченных систем ({rowsTotal} строк)?\nОбласть: {ScopeText()}.",
-                    _window.Title, MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                    _window.Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+                return;
+
+            if (replace && MessageBox.Show(_window,
+                    $"Заменить существующую изоляцию у элементов отмеченных систем ({rowsTotal} строк)?\nОбласть: {ScopeText()}.\nСовпадающую изоляцию и элементы с противоречивыми правилами плагин не изменит.",
+                    _window.Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
                 return;
 
             SaveGridsToMemory();
@@ -245,7 +251,7 @@ namespace VKiPT.Utilities
                             maps[i][entry.Key]=new InsRule{Type=type,ThicknessMm=entry.Value.mm};
                         }
                     }
-                    var result=InsulationService.Run(current,remove,bySize,maps,scope,this);
+                    var result=InsulationService.Run(current,remove,bySize,maps,scope,this,replace);
                     foreach(var line in result.Log)Log(line);
                 }
                 catch(Exception ex){CrashLog.Write(ex,"Изоляция: внешнее событие");Log("ОШИБКА: "+ex.Message);}

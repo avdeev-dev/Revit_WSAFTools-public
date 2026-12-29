@@ -26,7 +26,8 @@ namespace VKiPT.Utilities
             errorColumn=!Finite(min)?2:!Finite(max)?3:!Finite(thickness)?5:-1;
             if(errorColumn>=0){error="числа введены неверно.";return false;}
             if((Insulation??NoIns)!=NoIns&&thickness<=0){errorColumn=5;error="укажите толщину изоляции.";return false;}
-            if(max<min){var x=min;min=max;max=x;}
+            if(min<0){errorColumn=2;error="минимальный диаметр не может быть отрицательным.";return false;}
+            if(max<min){errorColumn=3;error="максимальный диаметр меньше минимального.";return false;}
             error=null;return true;
         }
     }

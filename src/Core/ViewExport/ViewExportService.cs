@@ -87,8 +87,9 @@ namespace VKiPT.Utilities
         public static List<View> TargetViews(UIDocument uidoc)
         {
             var doc = uidoc.Document;
-            var sel = uidoc.Selection.GetElementIds().Select(doc.GetElement).OfType<View>().Where(v => !v.IsTemplate && v.CanBePrinted).ToList();
-            if (sel.Count > 0) return sel;
+            var sel = uidoc.Selection.GetElementIds().Select(doc.GetElement).OfType<View>().ToList();
+            // Explicitly selected, but unprintable views must not fall back to another view.
+            if (sel.Count > 0) return sel.All(v=>!v.IsTemplate&&v.CanBePrinted)?sel:new List<View>();
             var a = uidoc.ActiveGraphicalView;
             return a != null && !a.IsTemplate && a.CanBePrinted ? new List<View> { a } : new List<View>();
         }
@@ -102,7 +103,7 @@ namespace VKiPT.Utilities
             foreach (var c in Path.GetInvalidFileNameChars()) n = n.Replace(c, '_');
             n = n.Trim(' ', '.', '_');
             if(n.Length>120)n=n.Substring(0,120).TrimEnd(' ','.');
-            if(System.Text.RegularExpressions.Regex.IsMatch(n,@"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)",System.Text.RegularExpressions.RegexOptions.IgnoreCase))n="_"+n;
+            if(System.Text.RegularExpressions.Regex.IsMatch(n,@"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)",System.Text.RegularExpressions.RegexOptions.IgnoreCase))n="_"+(n.Length>119?n.Substring(0,119):n);
             return n.Length > 0 ? n : "Вид";
         }
 
@@ -229,27 +230,75 @@ namespace VKiPT.Utilities
                 using (var t = new Transaction(doc, name + " (временно)"))
                 {
                     if(t.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать временную транзакцию.");
+                    var guard=ModelEditSafety.Attach(t);
                     change();
-                    if(t.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Не удалось применить временные настройки экспорта.");
+                    if(t.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Не удалось применить временные настройки экспорта. "+guard.Reason);
                 }
                 return export();
                 }
-                finally { if(tg.GetStatus()==TransactionStatus.Started&&tg.RollBack()!=TransactionStatus.RolledBack)throw new InvalidOperationException("Revit не подтвердил восстановление модели после экспорта."); }
+                finally
+                {
+                    var status=tg.GetStatus();
+                    if(status==TransactionStatus.Started)status=tg.RollBack();
+                    if(status!=TransactionStatus.RolledBack)throw new InvalidOperationException("Revit не подтвердил восстановление модели после экспорта.");
+                }
             }
         }
 
         /// <summary>Временно скрыть экземпляры связей на выгружаемых видах (связанные модели — основной вес PDF и DWG).</summary>
         static void HideLinks(Document doc, List<View> views)
         {
-            var links = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).ToElementIds();
+            var links = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>()
+                .Where(link=>link.GetLinkDocument()!=null).ToList();
             if (links.Count == 0) return;
-            foreach (var v in views)
-                try
+            var graphical=new Dictionary<ElementId,View>();
+            void RequireHostOnlySchedule(ViewSchedule schedule)
+            {
+                if(schedule==null||schedule.Definition.IncludeLinkedFiles)
+                    throw new InvalidOperationException("Спецификация включает или может включать данные связей. Экспорт без связей отменён; выберите другие виды или разрешите вывод связей.");
+            }
+            foreach(var input in views)
+            {
+                if(input is ViewSheet sheet)
                 {
-                    var can = links.Where(id => { try { return doc.GetElement(id).CanBeHidden(v); } catch { return false; } }).ToList();
-                    if (can.Count > 0) v.HideElements(can);
+                    // A sheet displays its viewport views; hiding only on the sheet
+                    // would not suppress linked geometry within those viewports.
+                    foreach(var id in sheet.GetAllViewports())
+                    {
+                        if(!(doc.GetElement(id) is Viewport vp)||!(doc.GetElement(vp.ViewId) is View view))
+                            throw new InvalidOperationException("Не удалось определить видовой экран листа для скрытия связей.");
+                        graphical[view.Id]=view;
+                    }
+                    // Schedules on a sheet may contain linked data, not graphics.
+                    // Do not claim that such data are removed by view visibility.
+                    foreach(var schedule in new FilteredElementCollector(doc).OwnedByView(sheet.Id).OfClass(typeof(ScheduleSheetInstance))
+                        .Cast<ScheduleSheetInstance>().Where(x=>!x.IsTitleblockRevisionSchedule))
+                        RequireHostOnlySchedule(doc.GetElement(schedule.ScheduleId) as ViewSchedule);
                 }
-                catch { }
+                else
+                {
+                    if(input is ViewSchedule schedule){RequireHostOnlySchedule(schedule);continue;}
+                    if(input.ViewType==ViewType.PanelSchedule)
+                        throw new InvalidOperationException("Не удалось гарантировать исключение связанных данных из спецификации панели.");
+                    graphical[input.Id]=input;
+                }
+            }
+            var check=new List<(View view,List<ElementId> ids)>();
+            var linkCategory=new ElementId(BuiltInCategory.OST_RvtLinks);
+            foreach(var view in graphical.Values)
+            {
+                if(!view.IsValidObject||view.IsTemplate)throw new InvalidOperationException("Вид экспорта изменился.");
+                if(view.ViewType==ViewType.Legend||view.ViewType==ViewType.DraftingView)continue;
+                if(view.GetCategoryHidden(linkCategory))continue;
+                var needed=links.Where(link=>!link.IsHidden(view)).Select(link=>link.Id).ToList();
+                if(needed.Any(id=>!doc.GetElement(id).CanBeHidden(view)))
+                    throw new InvalidOperationException("Не удалось скрыть все связи на виде «"+view.Name+"». Экспорт без связей отменён; настройки модели сохраняются.");
+                if(needed.Count>0){view.HideElements(needed);check.Add((view,needed));}
+            }
+            doc.Regenerate();
+            foreach(var entry in check)
+                if(entry.ids.Any(id=>!doc.GetElement(id).IsHidden(entry.view)))
+                    throw new InvalidOperationException("Revit не подтвердил скрытие всех связей на виде «"+entry.view.Name+"».");
         }
 
         public static string SizeText(IEnumerable<string> files)
@@ -305,39 +354,61 @@ namespace VKiPT.Utilities
                 Set(opt, "HideScopeBox", true); Set(opt, "HideReferencePlane", true); Set(opt, "HideUnreferenceViewTags", true);
             }
             var res = new List<string>();
+            var published=new List<string>();
             var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var targets = views.Where(v => v.ViewType != ViewType.Schedule && v.ViewType != ViewType.PanelSchedule).ToList();
-            WithTemp<bool>(doc, "Экспорт DWG", o.DwgLinks == 2 ? (Action)(() => HideLinks(doc, targets)) : null, () =>
+            var pending=new List<(string caption,string stage,string name)>();
+            var recovery=new List<string>();
+            try
             {
-                foreach (var v in views)
+                WithTemp<bool>(doc, "Экспорт DWG", o.DwgLinks == 2 ? (Action)(() => HideLinks(doc, targets)) : null, () =>
                 {
-                    if (v.ViewType == ViewType.Schedule || v.ViewType == ViewType.PanelSchedule) { problems.Add($"«{v.Name}»: спецификацию в DWG не выгрузить."); continue; }
-                    string name=DocumentationSafety.UniqueName(FileName(doc,v,o.Mask),n=>names.Contains(n)||
-                        File.Exists(Path.Combine(o.Folder,n+".dwg"))||Directory.Exists(Path.Combine(o.Folder,n+".dwg")));
-                    names.Add(name);
-                    string stage=ExportDirectory(o.Folder,"WFAS_DWG_временно");
-                    try
+                    foreach (var v in views)
                     {
-                        string target=Path.Combine(stage,name+".dwg");
-                        if(!doc.Export(stage,name,new List<ElementId>{v.Id},opt)||!Produced(target))
-                            throw new InvalidOperationException("Revit не выгрузил вид.");
-                        if(o.DeletePcp)
-                            foreach(var pcp in Directory.GetFiles(stage,"*.pcp"))File.Delete(pcp);
-                        DwgOutputFiles.PublishFlat(stage,o.Folder);
-                        res.Add(Path.Combine(o.Folder,name+".dwg"));
+                        if (v.ViewType == ViewType.Schedule || v.ViewType == ViewType.PanelSchedule) { problems.Add($"«{v.Name}»: спецификацию в DWG не выгрузить."); continue; }
+                        string name=DocumentationSafety.UniqueName(FileName(doc,v,o.Mask),n=>names.Contains(n)||
+                            File.Exists(Path.Combine(o.Folder,n+".dwg"))||Directory.Exists(Path.Combine(o.Folder,n+".dwg")));
+                        names.Add(name);
+                        string stage=ExportDirectory(o.Folder,"WFAS_DWG_временно");recovery.Add(stage);
+                        try
+                        {
+                            string target=Path.Combine(stage,name+".dwg");
+                            if(!doc.Export(stage,name,new List<ElementId>{v.Id},opt)||!Produced(target))
+                                throw new InvalidOperationException("Revit не выгрузил вид.");
+                            if(o.DeletePcp)
+                                foreach(var pcp in Directory.GetFiles(stage,"*.pcp"))File.Delete(pcp);
+                            pending.Add((v.Name,stage,name));
+                        }
+                        catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+                        catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
+                        catch (Exception error) { problems.Add($"«{v.Name}»: {error.Message}. Промежуточные файлы (если созданы): {stage}"); }
+                        finally
+                        {
+                            try{if(Directory.Exists(stage)&&!Directory.EnumerateFileSystemEntries(stage).Any())Directory.Delete(stage);}catch{}
+                        }
                     }
-                    catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
-                    catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
-                    catch (Exception error) { problems.Add($"«{v.Name}»: {error.Message}. Промежуточные файлы (если созданы): {stage}"); }
-                    finally
-                    {
-                        // Never delete a nonempty recovery directory.
-                        try{if(Directory.Exists(stage)&&!Directory.EnumerateFileSystemEntries(stage).Any())Directory.Delete(stage);}catch{}
-                    }
+                    return true;
+                });
+            }
+            catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
+            catch(Autodesk.Revit.Exceptions.OperationCanceledException){throw;}
+            catch(Exception ex){throw new InvalidOperationException("DWG не опубликованы. "+ex.Message+" Промежуточные папки: "+string.Join("; ",recovery),ex);}
+            // No files become visible at their final destination until temporary
+            // model changes were rolled back successfully. Preserve exact xref names.
+            foreach(var job in pending)
+            {
+                string stage=job.stage,name=job.name;
+                try
+                {
+                    var members=Directory.GetFiles(stage).Select(Path.GetFileName).ToArray();
+                    DwgOutputFiles.PublishFlat(stage,o.Folder);
+                    published.AddRange(members.Select(member=>Path.Combine(o.Folder,member)));
+                    res.Add(Path.Combine(o.Folder,name+".dwg"));
                 }
-                return true;
-            });
-            if (res.Count > 0) { o.LastDwg = SizeText(res); o.Save(); }
+                catch(Exception error){problems.Add($"«{job.caption}»: {error.Message}. Промежуточные файлы (если созданы): {stage}");}
+                finally{try{if(Directory.Exists(stage)&&!Directory.EnumerateFileSystemEntries(stage).Any())Directory.Delete(stage);}catch{}}
+            }
+            if (res.Count > 0) { o.LastDwg = SizeText(published); o.Save(); }
             return res;
         }
 

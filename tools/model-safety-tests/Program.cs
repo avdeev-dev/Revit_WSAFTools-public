@@ -76,3 +76,5 @@ static (Document doc, MEPCurve a, MEPCurve b, MEPCurve c, Connector a1, Connecto
     failures.Messages.Add(new FailureMessageAccessor { Severity = FailureSeverity.DocumentCorruption });
     Pass(guard.PreprocessFailures(failures) == FailureProcessingResult.ProceedWithRollBack, "corruption failure rolls back");
 }
+
+InsulationPolicyTests.Run();

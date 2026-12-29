@@ -19,7 +19,7 @@ namespace VKiPT.Utilities
             try
             {
                 string status = AutoInsulation.IsRegistered(app)
-                    ? $"Сейчас работает. За сеанс изолировано элементов: {AutoInsulation.Added}."
+                    ? "Сейчас работает. Действия обработчика за сеанс (до фиксации операций Revit): " + AutoInsulation.Session.Summary
                     : "Сейчас выключена.";
                 var f=new AutoInsulationForm(doc,AutoInsulation.Enabled,status,app.MainWindowHandle);
                 if(!f.ShowDialog())return Result.Cancelled;
@@ -28,9 +28,12 @@ namespace VKiPT.Utilities
                 {
                     using (var t = new Transaction(doc, "Правила автоизоляции"))
                     {
-                        t.Start();
+                        if (t.Start() != TransactionStatus.Started)
+                            throw new InvalidOperationException("Не удалось начать запись правил.");
+                        var guard = ModelEditSafety.Attach(t);
                         f.Result.Save(doc);
-                        t.Commit();
+                        if (t.Commit() != TransactionStatus.Committed)
+                            throw new InvalidOperationException("Revit не сохранил правила. " + guard.Reason);
                     }
                 }
                 catch (Exception ex)
@@ -46,8 +49,9 @@ namespace VKiPT.Utilities
                 string msg = $"Правил: {f.Result.Rules.Count}. Автоизоляция {(f.EnabledResult ? "включена" : "выключена")} на этом компьютере.";
                 if (f.ApplyExistingRequested)
                 {
-                    int n = AutoInsulation.ApplyToAll(doc, f.Result);
-                    msg += $"\nИзоляция добавлена к уже проложенным элементам: {n}.";
+                    var report = AutoInsulation.ApplyToAll(doc, f.Result);
+                    msg += "\n" + report.Summary;
+                    if (report.Details.Count > 0) msg += "\nПервые причины пропуска/ошибок:\n" + string.Join("\n", report.Details);
                 }
                 TaskDialog.Show(title, msg);
                 return Result.Succeeded;

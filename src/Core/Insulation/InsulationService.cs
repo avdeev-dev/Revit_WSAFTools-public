@@ -19,7 +19,7 @@ namespace VKiPT.Utilities
 
     public class InsRunResult
     {
-        public int Created, Replaced, Removed, Skipped, Errors;
+        public int Created, Replaced, Removed, Unchanged, Protected, Conflicts, Skipped, Errors;
         public List<string> Log = new List<string>();
     }
 
@@ -82,6 +82,54 @@ namespace VKiPT.Utilities
             return set.OrderBy(x => x, StringComparer.Ordinal).ToList();
         }
 
+        /// <summary>Actual model abbreviations for insulation rules; retain every physical system on multi-system fittings.</summary>
+        internal static List<string> RuleAbbrevs(Element element)=>RuleAbbrevs(element,out _);
+        internal static List<string> RuleAbbrevs(Element element,out bool unknownConnected)
+        {
+            var set = new HashSet<string>(InsulationPolicy.Names);
+            List<string> Direct(Element e)
+            {
+                var values=new HashSet<string>(InsulationPolicy.Names);
+                void Add(Parameter parameter)
+                {
+                    if(parameter==null||!parameter.HasValue)return;
+                    string text=parameter.StorageType==StorageType.String?parameter.AsString():parameter.AsValueString();
+                    foreach(string abbreviation in InsulationPolicy.Systems(text))values.Add(abbreviation);
+                }
+                // Prefer exact built-ins; a duplicate-named shared/custom parameter
+                // must not silently override the physical system abbreviation.
+                Add(e.get_Parameter(BuiltInParameter.RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM));
+                Add(e.get_Parameter(BuiltInParameter.RBS_SYSTEM_ABBREVIATION_PARAM));
+                if(values.Count==0)
+                {
+                    var named=e.GetParameters(ParamAbbrev);
+                    if(named.Count==1)Add(named[0]);
+                }
+                return values.ToList();
+            }
+            unknownConnected=false;
+            foreach(var value in Direct(element))set.Add(value);
+            if (element is FamilyInstance family)
+            {
+                var manager = family.MEPModel?.ConnectorManager;
+                if (manager != null)
+                    foreach (Connector connector in manager.Connectors)
+                    {
+                        if (!ConnectorTopologySnapshot.Physical(connector) || !connector.IsConnected) continue;
+                        bool known=false;
+                        var system = connector.MEPSystem;
+                        if (system != null)
+                            foreach(var value in Direct(system)){set.Add(value);known=true;}
+                        foreach (Connector peer in connector.AllRefs)
+                            if (ConnectorTopologySnapshot.Physical(peer) && peer.Owner is Autodesk.Revit.DB.Plumbing.Pipe pipe &&
+                                connector.IsConnectedTo(peer))
+                                foreach(var value in Direct(pipe)){set.Add(value);known=true;}
+                        if(!known)unknownConnected=true;
+                    }
+            }
+            return set.OrderBy(x => x, StringComparer.Ordinal).ToList();
+        }
+
         public static string Size(Element e) => ReadText(e, ParamSize, BuiltInParameter.RBS_CALCULATED_SIZE);
 
         /// <summary>Пары «система, размер» по категории (без группировки размер = null).</summary>
@@ -91,10 +139,10 @@ namespace VKiPT.Utilities
             foreach (Element e in new FilteredElementCollector(doc).OfCategory(Cats[group]).WhereElementIsNotElementType())
             {
                 string sz = bySize ? Size(e) : null;
-                foreach (string a in Abbrevs(e))
+                foreach (string a in RuleAbbrevs(e))
                 {
                     if (!map.TryGetValue(a, out var sizes)) map[a] = sizes = new HashSet<string>();
-                    if (sz != null) sizes.Add(sz);
+                    if (bySize) sizes.Add(sz);
                 }
             }
 
@@ -142,7 +190,7 @@ namespace VKiPT.Utilities
     {
         /// <param name="maps">для каждой группы: (система, размер|null) → правило</param>
         public static InsRunResult Run(UIDocument uidoc, bool remove, bool bySize,
-                                       Dictionary<(string, string), InsRule>[] maps, InsScope scope, IProgressSink pr)
+                                       Dictionary<(string, string), InsRule>[] maps, InsScope scope, IProgressSink pr, bool replace = false)
         {
             Document doc = uidoc.Document;
             pr = pr ?? NullProgress.Instance;
@@ -154,6 +202,7 @@ namespace VKiPT.Utilities
             List<Element> elements = Collect(uidoc, cats, scope);
             if (elements.Count == 0) { r.Log.Add("В выбранной области нет элементов отмеченных категорий."); return r; }
 
+            var lookup = maps.Select(map => map.ToLookup(kv => kv.Key.Item1, InsulationPolicy.Names)).ToArray();
             var expectedIds = new Dictionary<ElementId, HashSet<ElementId>>();
             var expectedReplacement = new Dictionary<ElementId, (ElementId type, double thickness)>();
             using (var group = new TransactionGroup(doc, "Изоляция систем"))
@@ -177,19 +226,37 @@ namespace VKiPT.Utilities
                             if (g < 0 || maps[g].Count == 0) { r.Skipped++; continue; }
 
                             string size = bySize ? InsulationData.Size(el) : null;
-                            var key = InsulationData.Abbrevs(el)
-                                .Select(a => (a, size))
-                                .Where(k => maps[g].ContainsKey(k))
-                                .Select(k => ((string, string)?)k)
-                                .FirstOrDefault();
-                            if (key == null) { r.Skipped++; continue; }
+                            var systems = InsulationData.RuleAbbrevs(el,out bool unknownConnected);
+                            // Preserve exact existing model choices and permit case-insensitive abbreviation equality.
+                            var matches = systems.SelectMany(a => lookup[g][a])
+                                .Where(kv => StringComparer.Ordinal.Equals(size, kv.Key.Item2)).ToList();
+                            if (matches.Count == 0) { r.Skipped++; continue; }
 
+                            InsRule rule = remove ? null : matches[0].Value;
+                            if (!remove && (rule.Type == null || !InsulationPolicy.Finite(rule.ThicknessMm) || rule.ThicknessMm <= 0))
+                            { r.Skipped++; continue; }
+                            bool disagreement = !remove && matches.Any(k => k.Value.Type == null ||
+                                k.Value.Type.Id != rule.Type.Id || !InsulationPolicy.SameThickness(k.Value.ThicknessMm, rule.ThicknessMm));
                             ICollection<ElementId> existing = InsulationLiningBase.GetInsulationIds(doc, el.Id);
                             expectedIds[el.Id] = new HashSet<ElementId>(existing);
-
-                            if (remove && existing.Count == 0) continue;
-                            InsRule rule = remove ? null : maps[g][key.Value];
-                            if (!remove && rule.Type == null) { r.Skipped++; continue; }
+                            bool same = !remove && existing.Count > 0 && existing.All(id =>
+                                doc.GetElement(id) is PipeInsulation ins && ins.GetTypeId() == rule.Type.Id &&
+                                InsulationPolicy.SameThickness(U.ToMm(ins.Thickness), rule.ThicknessMm));
+                            bool allSystemsSelected = !unknownConnected && systems.All(a => matches.Any(k => InsulationPolicy.Names.Equals(a, k.Key.Item1)));
+                            var action = InsulationPolicy.DecideManual(remove, replace, existing.Count,
+                                same, disagreement, allSystemsSelected);
+                            switch (action)
+                            {
+                                case InsulationPolicy.ManualAction.Unchanged:
+                                    r.Unchanged++; continue;
+                                case InsulationPolicy.ManualAction.Protected:
+                                    r.Protected++; continue;
+                                case InsulationPolicy.ManualAction.Conflict:
+                                    r.Conflicts++;
+                                    if (r.Conflicts <= 30)
+                                        r.Log.Add($"Элемент {el.Id.Value}: {(disagreement ? "конфликт правил" : unknownConnected ? "система соединителя не подтверждена" : "не выбраны все его системы")} ({string.Join(", ", systems)}), изоляция сохранена.");
+                                    continue;
+                            }
 
                             // Удаление прежней и создание новой изоляции — единая операция для этого элемента.
                             // Если Create/Regenerate не удалось, Dispose откатывает незавершённую под-транзакцию.
@@ -256,9 +323,11 @@ namespace VKiPT.Utilities
             }
 
             if (r.Errors > 30) r.Log.Add($"… и ещё ошибок: {r.Errors - 30}");
+            if (r.Conflicts > 30) r.Log.Add($"… и ещё конфликтов: {r.Conflicts - 30}");
             r.Log.Add(remove
-                ? $"Готово (удаление): удалено {r.Removed}, пропущено {r.Skipped}, ошибок {r.Errors}."
-                : $"Готово: создано {r.Created} (замен {r.Replaced}), пропущено {r.Skipped}, ошибок {r.Errors}.");
+                ? $"Готово (удаление): удалено {r.Removed}, без изменений {r.Unchanged}."
+                : $"Готово: создано {r.Created} (замен {r.Replaced}), совпало {r.Unchanged}, существующая изоляция сохранена {r.Protected}.");
+            r.Log.Add($"Пропущено {r.Skipped}, конфликты {r.Conflicts}, ошибок {r.Errors}.");
             return r;
         }
 

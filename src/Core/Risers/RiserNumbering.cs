@@ -25,10 +25,11 @@ namespace VKiPT.Utilities
 
     public class RiserReport
     {
-        public int Risers, Branches, Shorts, Changed, Same, NoParam;
+        public int Risers, Branches, Shorts, Changed, Same, NoParam, SkippedTrees, AmbiguousParam, ReadOnly, WrongStorage, ConflictingElements;
         public Dictionary<string, (int risers, int branches, int shorts)> BySystem =
             new Dictionary<string, (int, int, int)>();
         public List<string> Notes = new List<string>();
+        internal Dictionary<long,(long parameter,string value)> ExpectedWrites=new Dictionary<long,(long,string)>();
     }
 
     public static class RiserNumbering
@@ -96,19 +97,39 @@ namespace VKiPT.Utilities
         {
             foreach (var u in units)
             {
+                u.AmbiguousNumberIds.Clear();u.AmbiguousValues.Clear();u.ReadableNumberValues.Clear();u.PreserveAllReadNumbers=false;
                 var candidates=u.Pipes.Select(pipe=>
                 {
-                    var p=pipe.LookupParameter(param);
+                    var parameters=NumberParameters(pipe,param);
+                    if(parameters.Count>1)
+                    {
+                        u.AmbiguousNumberIds.Add(pipe.Id.Value);
+                        u.AmbiguousValues.AddRange(parameters.Where(p=>p.StorageType==StorageType.String)
+                            .Select(p=>p.AsString()?.Trim()).Where(x=>!string.IsNullOrEmpty(x)));
+                    }
+                    var p=parameters.Count==1?parameters[0]:null;
                     return new RiserNumberAnchor(pipe.Id.Value,RiserModel.BottomZ(pipe),
                         p!=null&&p.StorageType==StorageType.String?p.AsString():null);
                 }).ToList();
+                u.ReadableNumberValues.AddRange(candidates.Select(x=>x.Value).Where(x=>!string.IsNullOrWhiteSpace(x)));
                 var anchor=RiserContinuityPolicy.LowestAnchor(candidates);
                 u.Existing=anchor?.Value;
+                u.ExistingAnchorId=anchor?.Id??0;
                 u.ExistingZ=anchor?.Z??double.PositiveInfinity;
                 u.ExistingConflict=candidates.Where(x=>!string.IsNullOrWhiteSpace(x.Value))
                     .Select(x=>x.Value.Trim()).Distinct(StringComparer.Ordinal).Count()>1;
             }
         }
+
+        // A localized name may legally match several instance parameters. The
+        // previous LookupParameter picked an arbitrary one for both the anchor
+        // and write. Never guess which same-name definition owns the number.
+        static List<Parameter> NumberParameters(Element element,string name)=>
+            element.GetParameters(name).GroupBy(p=>p.Id).Select(g=>g.First()).ToList();
+
+        static IEnumerable<string> ExistingValues(RiserUnit unit)=>
+            (unit.PreserveAllReadNumbers?unit.ReadableNumberValues:Enumerable.Repeat(unit.Existing,1))
+                .Concat(unit.AmbiguousValues).Where(x=>!string.IsNullOrWhiteSpace(x));
 
         // ------------------------------------------------------------------------------
 
@@ -121,9 +142,21 @@ namespace VKiPT.Utilities
             ReadExisting(m.ShortUnits, o.NumberParam);
             bool keep = o.Mode == RiserMode.KeepExisting;
             rep.Notes.AddRange(m.Warnings);
+            bool Ambiguous(RiserUnit u)=>u.Subtree().Any(x=>x.AmbiguousNumberIds.Count>0||x.Nodes.Any(nd=>m.AmbiguousParents.Contains(nd.Col)));
+            // Every readable number on an unresolved root is still present in the
+            // model after the skip; reserve these numbers, not just its lower anchor.
+            foreach(var u in m.Units.Where(u=>u.Parent==null).Concat(m.ShortUnits))u.PreserveAllReadNumbers=Ambiguous(u);
+            foreach(var u in roots.Concat(o.NumberShort?shorts:Enumerable.Empty<RiserUnit>()).Where(Ambiguous))
+            {
+                rep.SkippedTrees++;
+                var ids=u.Subtree().SelectMany(x=>x.AmbiguousNumberIds).Distinct().OrderBy(x=>x).ToList();
+                if(ids.Count>0)rep.Notes.Add("Стояк не перенумеровывается: несколько параметров «"+o.NumberParam+"» у труб ID "+string.Join(", ",ids.Take(12))+(ids.Count>12?" …":"")+".");
+            }
+            roots=roots.Where(u=>!Ambiguous(u)).ToList();
+            shorts=shorts.Where(u=>!Ambiguous(u)).ToList();
             if(keep)
                 foreach(var u in roots.SelectMany(x=>x.Subtree()).Where(x=>x.ExistingConflict))
-                    rep.Notes.Add("Разные номера по высоте стояка "+u.System+"; принят нижний номер "+u.Existing+".");
+                    rep.Notes.Add("Разные номера по высоте стояка "+u.System+"; принят нижний номер "+u.Existing+" (труба ID "+u.ExistingAnchorId+").");
 
             // --- стояки
             foreach (var g in roots.GroupBy(r => r.System))
@@ -135,7 +168,7 @@ namespace VKiPT.Utilities
                 var selected=new HashSet<RiserUnit>(ordered);
                 // Reserve existing root numbers outside the scope in all modes.
                 var reserved=m.Units.Where(u=>u.Parent==null&&u.System==sys&&!selected.Contains(u))
-                    .Select(u=>Parse(o.Format,sys,u.Existing)).Where(value=>value.HasValue).Select(value=>value.Value).ToList();
+                    .SelectMany(ExistingValues).Select(value=>Parse(o.Format,sys,value)).Where(value=>value.HasValue).Select(value=>value.Value).ToList();
                 var requests=ordered.Select((u,index)=>new RiserNumberRequest(index,Parse(o.Format,sys,u.Existing),u.ExistingZ)).ToList();
                 var numbers=RiserContinuityPolicy.AssignNumbers(requests,reserved,start,keep);
                 for(int rootIndex=0;rootIndex<ordered.Count;rootIndex++)
@@ -167,7 +200,7 @@ namespace VKiPT.Utilities
                     {
                         var selected = new HashSet<RiserUnit>(ordered);
                         var taken = new HashSet<int>(m.ShortUnits.Where(u => u.System == sys && !selected.Contains(u))
-                            .Select(u => Parse(o.ShortFormat, sys, u.Existing)).Where(x => x.HasValue).Select(x => x.Value));
+                            .SelectMany(ExistingValues).Select(value=>Parse(o.ShortFormat,sys,value)).Where(x=>x.HasValue).Select(x=>x.Value));
                         int next = taken.Concat(ordered.Select(u => Parse(o.ShortFormat, sys, u.Existing) ?? 0)).DefaultIfEmpty(0).Max() + 1;
                         var newOnes = new List<RiserUnit>();
                         foreach (var u in ordered)
@@ -194,7 +227,9 @@ namespace VKiPT.Utilities
             var conflicts=new HashSet<ElementId>(all.SelectMany(u=>u.Elements.Select(e=>new{e.Id,u.NewValue}))
                 .GroupBy(x=>x.Id).Where(g=>g.Select(x=>x.NewValue).Distinct(StringComparer.Ordinal).Count()>1)
                 .Select(g=>g.Key));
-            if(conflicts.Count>0)rep.Notes.Add("Пропущены элементы с конфликтом номеров: "+conflicts.Count);
+            rep.ConflictingElements=conflicts.Count;
+            if(conflicts.Count>0)rep.Notes.Add("Пропущены элементы с конфликтом номеров: "+conflicts.Count+"; ID "+string.Join(", ",conflicts.OrderBy(x=>x.Value).Take(12).Select(x=>x.Value))+(conflicts.Count>12?" …":""));
+            var missing=new List<long>();var duplicates=new List<long>();var readonlyIds=new List<long>();var wrongStorage=new List<long>();
             var written=new HashSet<ElementId>();
             pr.Phase("Запись номеров стояков…", all.Count);
             int i = 0;
@@ -205,15 +240,41 @@ namespace VKiPT.Utilities
                 {
                     if (!o.IncludeFittings && !(e is MEPCurve)) continue;
                     if(conflicts.Contains(e.Id)||!written.Add(e.Id))continue;
-                    Parameter p = e.LookupParameter(o.NumberParam);
-                    if (p == null || p.IsReadOnly || p.StorageType != StorageType.String) { rep.NoParam++; continue; }
+                    if(!Equals(e.Document,doc))throw new InvalidOperationException("Элемент стояка принадлежит другому документу: ID "+e.Id.Value);
+                    var parameters=NumberParameters(e,o.NumberParam);
+                    if(parameters.Count==0){rep.NoParam++;missing.Add(e.Id.Value);continue;}
+                    if(parameters.Count>1){rep.NoParam++;rep.AmbiguousParam++;duplicates.Add(e.Id.Value);continue;}
+                    Parameter p=parameters[0];
+                    if(p.IsReadOnly){rep.NoParam++;rep.ReadOnly++;readonlyIds.Add(e.Id.Value);continue;}
+                    if(p.StorageType!=StorageType.String){rep.NoParam++;rep.WrongStorage++;wrongStorage.Add(e.Id.Value);continue;}
+                    rep.ExpectedWrites[e.Id.Value]=(p.Id.Value,u.NewValue);
                     if (p.AsString() == u.NewValue) { rep.Same++; continue; }
                     if(!p.Set(u.NewValue))
                         throw new InvalidOperationException("Revit не подтвердил запись номера элемента "+e.Id.Value+".");
                     rep.Changed++;
                 }
             }
+            void ReportIds(string reason,List<long> ids)
+            {
+                if(ids.Count>0)rep.Notes.Add(reason+": "+ids.Count+"; ID "+string.Join(", ",ids.OrderBy(x=>x).Take(12))+(ids.Count>12?" …":""));
+            }
+            ReportIds("Нет параметра номера",missing);
+            ReportIds("Несколько одноимённых параметров",duplicates);
+            ReportIds("Параметр только для чтения",readonlyIds);
+            ReportIds("Не текстовый параметр",wrongStorage);
             return rep;
+        }
+
+        internal static void VerifyWrites(Document doc,string name,RiserReport report)
+        {
+            foreach(var pair in report.ExpectedWrites)
+            {
+                var e=doc.GetElement(new ElementId(pair.Key));
+                var parameters=e==null?new List<Parameter>():NumberParameters(e,name);
+                if(parameters.Count!=1||parameters[0].Id.Value!=pair.Value.parameter||
+                    parameters[0].StorageType!=StorageType.String||parameters[0].AsString()!=pair.Value.value)
+                    throw new InvalidOperationException("Не подтверждён номер стояка после записи: ID "+pair.Key+". Изменения отменены.");
+            }
         }
 
         /// <summary>Ответвления на разных высотах — снизу вверх; на одной высоте (±500 мм) — по направлению.</summary>

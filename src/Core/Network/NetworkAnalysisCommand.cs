@@ -32,6 +32,9 @@ namespace VKiPT.Utilities
                 var choice = ask.Show();
                 if (choice != TaskDialogResult.CommandLink1 && choice != TaskDialogResult.CommandLink2) return Result.Cancelled;
                 if (choice == TaskDialogResult.CommandLink1 && selected.Count == 0) return Result.Cancelled;
+                if(!doc.IsValidObject||!Equals(app.ActiveUIDocument?.Document,doc)||
+                    (choice==TaskDialogResult.CommandLink1&&!new HashSet<ElementId>(selected).SetEquals(uidoc.Selection.GetElementIds())))
+                {TaskDialog.Show(Title,"Активная модель или выбор изменились. Повторите анализ.");return Result.Cancelled;}
                 var snapshot = RevitNetworkReader.Read(doc, choice == TaskDialogResult.CommandLink1 ? selected : null);
                 if (snapshot.Nodes.Count == 0) { TaskDialog.Show(Title, "Нет поддерживаемых элементов."); return Result.Cancelled; }
                 List<long> pick = null;

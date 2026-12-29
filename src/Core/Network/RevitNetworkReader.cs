@@ -61,15 +61,17 @@ namespace VKiPT.Utilities.Network
                                     Check(watch);
                                     if (other == null || !Physical(other)) continue;
                                     var owner = other.Owner;
-                                    if (owner == null || owner.Id.Value == n.Id || !port.IsConnectedTo(other)) continue;
+                                    if (owner == null || !port.IsConnectedTo(other)) continue;
+                                    bool sameDocument=Equals(owner.Document,doc);
+                                    if(sameDocument&&owner.Id.Value==n.Id)continue;
                                     found = true;
-                                    if (scope.Contains(owner.Id.Value)) n.Links.Add(owner.Id.Value);
+                                    if (sameDocument&&scope.Contains(owner.Id.Value)) n.Links.Add(owner.Id.Value);
                                     else boundary = true;
                                 }
                                 if (boundary)
                                 {
                                     n.Boundary++;
-                                    Note(s, n, port, "Граница области", "Физическая связь за пределами графа.");
+                                    Note(s, n, port, "Граница области", "Физическая связь за пределами графа или в другом документе.");
                                 }
                                 if (!found)
                                 {

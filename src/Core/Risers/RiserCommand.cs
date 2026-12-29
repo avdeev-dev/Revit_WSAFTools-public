@@ -37,6 +37,7 @@ namespace VKiPT.Utilities
                     systems = form.SelectedSystems;
                     levelZs = form.LevelZs;
                 }
+                if(!doc.IsValidObject||!Equals(data.Application.ActiveUIDocument?.Document,doc))return Result.Cancelled;
                 s.Save();
 
                 var scope = (RiserScope)s.Scope;
@@ -76,6 +77,18 @@ namespace VKiPT.Utilities
                     catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
                 }
 
+                if(!doc.IsValidObject||!Equals(data.Application.ActiveUIDocument?.Document,doc))return Result.Cancelled;
+                var viewId=doc.ActiveView.Id;
+                var selectedIds=new HashSet<ElementId>(selection);
+                bool modelChanged=false;
+                void CheckContext(bool verifySelection=false)
+                {
+                    var active=data.Application.ActiveUIDocument;
+                    if(modelChanged||!doc.IsValidObject||doc.IsReadOnly||active==null||!Equals(active.Document,doc)||doc.ActiveView.Id!=viewId||
+                        (verifySelection&&scope==RiserScope.Selected&&!selectedIds.SetEquals(active.Selection.GetElementIds())))
+                        throw new OperationCanceledException("Модель, вид или выбранные элементы изменились; повторите нумерацию.");
+                }
+                try{CheckContext(true);}catch(OperationCanceledException ex){TaskDialog.Show(Title,ex.Message);return Result.Cancelled;}
                 var opts = new RiserModelOptions
                 {
                     SystemParam = s.SystemParam,
@@ -101,11 +114,17 @@ namespace VKiPT.Utilities
                 RiserModel model;
                 var notes = new List<string>();
                 var progress = new ProgressForm();
+                var guardedProgress=new GuardedRiserProgress(progress,()=>CheckContext());
+                var application=data.Application.Application;
+                EventHandler<Autodesk.Revit.DB.Events.DocumentChangedEventArgs> changed=(sender,e)=>modelChanged=true;
+                application.DocumentChanged+=changed;
+                bool watching=true;
                 try
                 {
                     progress.Show(owner);
+                    CheckContext();
                     model = new RiserModel(doc, opts);
-                    model.Build(progress);
+                    model.Build(guardedProgress);
 
                     // область: какие деревья стояков нумеруем
                     List<RiserUnit> roots, shorts;
@@ -121,6 +140,11 @@ namespace VKiPT.Utilities
                         }
                         else
                         {
+                            var priorRoot=model.Units.FirstOrDefault(u=>u.Elements.Any(e=>e.Id==picked))?.Root;
+                            if(priorRoot!=null&&priorRoot.Subtree().Any(u=>u.Nodes.Any(nd=>model.AmbiguousParents.Contains(nd.Col))))
+                            {
+                                progress.Close();TaskDialog.Show(Title,"Выбранный стояк имеет неоднозначное соединение с несколькими родителями. Нумерация не выполнена.");return Result.Cancelled;
+                            }
                             var unit = mode==RiserMode.KeepExisting
                                 ? model.Units.FirstOrDefault(u=>u.Elements.Any(e=>e.Id==picked))?.Root
                                 : model.DetachAt(picked);
@@ -164,23 +188,38 @@ namespace VKiPT.Utilities
                         return Result.Cancelled;
                     }
 
-                    using (var t = new Transaction(doc, "Нумерация стояков"))
+                    CheckContext(true);
+                    application.DocumentChanged-=changed;watching=false;
+                    var ids=roots.SelectMany(u=>u.Subtree()).Concat(s.NumberShort?shorts:Enumerable.Empty<RiserUnit>())
+                        .SelectMany(u=>u.Elements).Select(e=>e.Id).Distinct().ToList();
+                    var topology=ConnectorTopologySnapshot.Capture(doc,ids);
+                    using(var group=new TransactionGroup(doc,"Безопасная нумерация стояков"))
                     {
-                        if(t.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать нумерацию.");
-                        var fo = t.GetFailureHandlingOptions();
-                        fo.SetFailuresPreprocessor(new WarningSwallower());
-                        t.SetFailureHandlingOptions(fo);
-                        rep = RiserNumbering.Apply(doc, model, roots, shorts, nopt, progress);
-                        if(t.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил запись номеров стояков.");
+                        if(group.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать группу нумерации.");
+                        using(var t=new Transaction(doc,"Нумерация стояков"))
+                        {
+                            if(t.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать нумерацию.");
+                            var guard=ModelEditSafety.Attach(t);
+                            rep=RiserNumbering.Apply(doc,model,roots,shorts,nopt,guardedProgress);
+                            CheckContext(true);
+                            doc.Regenerate();
+                            topology.Verify(doc);
+                            RiserNumbering.VerifyWrites(doc,nopt.NumberParam,rep);
+                            if(t.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил запись номеров стояков. "+guard.Reason);
+                        }
+                        topology.Verify(doc);RiserNumbering.VerifyWrites(doc,nopt.NumberParam,rep);
+                        CheckContext(true);
+                        if(group.Assimilate()!=TransactionStatus.Committed)throw new InvalidOperationException("Изменения номеров не зафиксированы.");
                     }
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException ex)
                 {
-                    TaskDialog.Show(Title, "Нумерация отменена. Изменения в модель не внесены.");
+                    TaskDialog.Show(Title, "Нумерация отменена. Изменения в модель не внесены.\n"+ex.Message);
                     return Result.Cancelled;
                 }
                 finally
                 {
+                    if(watching)application.DocumentChanged-=changed;
                     if (!progress.IsDisposed) { progress.Close(); progress.Dispose(); }
                 }
 
@@ -193,7 +232,8 @@ namespace VKiPT.Utilities
                                  (k.Value.branches > 0 ? $", ответвлений {k.Value.branches}" : "") +
                                  (k.Value.shorts > 0 ? $", подъёмов/опусков {k.Value.shorts}" : ""));
                 if (rep.NoParam > 0)
-                    notes.Add($"У {rep.NoParam} элементов нет параметра «{s.NumberParam}» (или он только для чтения).");
+                    notes.Add($"Пропущено по параметру «{s.NumberParam}»: {rep.NoParam}; из них неоднозначных: {rep.AmbiguousParam}, только чтение: {rep.ReadOnly}, не текстовых: {rep.WrongStorage}.");
+                if(rep.SkippedTrees>0)notes.Add("Пропущено целых стояков/подъёмов из-за неоднозначности: "+rep.SkippedTrees);
 
                 var td = new TaskDialog(Title)
                 {
@@ -214,6 +254,15 @@ namespace VKiPT.Utilities
                 TaskDialog.Show(Title + " — ошибка", ex.ToString());
                 return Result.Failed;
             }
+        }
+
+        private sealed class GuardedRiserProgress:IProgressSink
+        {
+            private readonly IProgressSink _view;
+            private readonly Action _check;
+            internal GuardedRiserProgress(IProgressSink view,Action check){_view=view;_check=check;}
+            public void Phase(string text,int total){_check();_view.Phase(text,total);_check();}
+            public void Report(int current){_check();_view.Report(current);_check();}
         }
 
         class VerticalPipeFilter : ISelectionFilter

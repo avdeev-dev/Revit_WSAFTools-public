@@ -164,14 +164,27 @@ namespace VKiPT.Utilities.GwsLength
         public int VisitedNodes;
         public bool EndpointTransitions;
         public double EndpointAllowanceMm;
+        public bool SearchLimited;
+        public int EndpointPairsTried, EndpointPairsLimited;
+        public bool ShortestWithinSearchProven;
+
     }
 
     /// <summary>
     /// Поиск кратчайшей ломаной по графу видимости; прежний сеточный алгоритм сохранён для сравнения.
     /// </summary>
+    public enum VerticalAxisEvidence { Clear, Unknown, Blocked }
+
     public static class GwsRoutePlanner
     {
         const double Epsilon = 1e-7;
+        public static VerticalAxisEvidence ClassifyVerticalAxis(bool geometryComplete,bool intersects,bool ownOpening,bool matchingLinkedOpening)
+        {
+            if(ownOpening)return VerticalAxisEvidence.Clear;
+            if(intersects)return matchingLinkedOpening?VerticalAxisEvidence.Unknown:VerticalAxisEvidence.Blocked;
+            return geometryComplete?VerticalAxisEvidence.Clear:VerticalAxisEvidence.Unknown;
+        }
+
         public static bool LevelMatches(double linkedElevation,double activeElevation,double tolerance)
             =>Finite(linkedElevation)&&Finite(activeElevation)&&Finite(tolerance)&&tolerance>=0&&Math.Abs(linkedElevation-activeElevation)<=tolerance+Epsilon;
         // A probe that overlaps several lot identities is not evidence of access.
@@ -381,13 +394,16 @@ namespace VKiPT.Utilities.GwsLength
         // previous deterministic ordering, pruning and endpoint allowance.
         public static RoutePlan FindBestEndpointRoute(RoutePoint start,RoutePoint end,
             IList<RoutePoint> starts,IList<RoutePoint> ends,IList<RouteObstacle> obstacles,
-            double clearanceMm,double limit,Func<bool> cancelRequested=null)
+            double clearanceMm,double limit,Func<bool> cancelRequested=null,int maxNodes=1000)
         {
             void Check(){if(cancelRequested!=null&&cancelRequested())throw new OperationCanceledException();}
             Check();
             if(starts.Count==0||ends.Count==0)return new RoutePlan{Error="Нет свободной точки в габарите "+
                 (starts.Count==0?"шахты":"прибора")+"; физические препятствия указаны в отчёте."};
             RoutePlan best=null,last=null;
+            var limitedBounds=new List<double>();
+            var failures=new HashSet<string>(StringComparer.Ordinal);
+            int tried=0;
             var pairs=(from a in starts from b in ends
                 let extra=Euclidean(start,a)+Euclidean(end,b)
                 let lowerBound=extra+Euclidean(a,b)
@@ -397,15 +413,28 @@ namespace VKiPT.Utilities.GwsLength
                 Check();
                 double cap=best==null?limit:Math.Min(limit,best.LengthMm);
                 if(pair.lowerBound>cap+1e-6)continue;
+                tried++;
                 last=FindShortestFootprints(pair.a,pair.b,obstacles,clearanceMm,
-                    Math.Max(0,cap-pair.extra),cancelRequested:cancelRequested);
-                if(!last.Success)continue;
+                    Math.Max(0,cap-pair.extra),maxNodes,cancelRequested);
+                if(!last.Success)
+                {
+                    if(last.SearchLimited)limitedBounds.Add(pair.lowerBound);
+                    if(!string.IsNullOrEmpty(last.Error))failures.Add(last.Error);
+                    continue;
+                }
                 last.EndpointAllowanceMm=pair.extra;
                 last.LengthMm+=pair.extra;
                 if(best==null||last.LengthMm<best.LengthMm-1e-6)best=last;
             }
             Check();
-            return best??last??new RoutePlan{Error="Ни одна свободная пара точек не укладывается в диапазон поиска."};
+            var result=best??last??new RoutePlan{Error="Ни одна свободная пара точек не укладывается в диапазон поиска."};
+            result.EndpointPairsTried=tried;
+            result.EndpointPairsLimited=limitedBounds.Count;
+            result.SearchLimited=limitedBounds.Count>0;
+            result.ShortestWithinSearchProven=best!=null&&!limitedBounds.Any(bound=>bound<best.LengthMm-1e-6);
+            if(best==null&&failures.Count>0)
+                result.Error=string.Join(" | ",failures.OrderBy(x=>x,StringComparer.Ordinal).Take(5));
+            return result;
         }
 
         public static RoutePlan FindShortestFootprints(RoutePoint start,RoutePoint goal,IList<RouteObstacle> source,
@@ -485,7 +514,7 @@ namespace VKiPT.Utilities.GwsLength
                     Check();
                     if(Euclidean(start,p)+Euclidean(p,goal)>maxLengthMm+Epsilon||!VisibleInterior(p)||
                         nodes.Any(n=>Euclidean(n,p)<0.001))continue;
-                    if(nodes.Count>=maxNodes){failure.Error="Слишком много углов препятствий для ограниченного поиска.";return failure;}
+                    if(nodes.Count>=maxNodes){failure.Error="Слишком много углов препятствий для ограниченного поиска.";failure.SearchLimited=true;return failure;}
                     nodes.Add(p);
                 }
             }

@@ -11,32 +11,14 @@ using Autodesk.Revit.UI;
 
 namespace VKiPT.Utilities
 {
-    /// <summary>Правило автоизоляции: система (сокращения через «;», пусто — любая) · тип трубы (пусто — любой) · диаметр от–до → изоляция и толщина.</summary>
-    public sealed class AutoInsRule
-    {
-        public string System = "", PipeType = "", Insulation = "";
-        public double DMin, DMax = 10000, ThickMm;
-        public bool None => string.IsNullOrWhiteSpace(Insulation);
-
-        public bool Matches(string sys, string ptype, double dmm)
-        {
-            if (!string.IsNullOrWhiteSpace(System))
-            {
-                var list = System.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim());
-                if (!list.Any(x => string.Equals(x, (sys ?? "").Trim(), StringComparison.CurrentCultureIgnoreCase))) return false;
-            }
-            if (!string.IsNullOrWhiteSpace(PipeType) && !string.Equals(PipeType, ptype ?? "", StringComparison.CurrentCultureIgnoreCase)) return false;
-            return dmm >= DMin - 0.01 && dmm <= DMax + 0.01;
-        }
-    }
-
     /// <summary>Правила автоизоляции — хранятся в модели (у всех, кто работает с файлом, одинаковые).</summary>
     public sealed class AutoInsRules
     {
         static readonly Guid SchemaGuid = new Guid("4D8E2B71-9C35-4A6F-B0E2-1F7C3A9D5E28");
         public List<AutoInsRule> Rules = new List<AutoInsRule>();
         public bool Fittings = true;      // также фитинги и арматура (по подключённой трубе)
-        public bool Update = true;        // пересчитывать при смене диаметра, типа, системы
+        public bool Update = true;        // пересчитывать подтверждённую собственную изоляцию при изменениях
+        public bool Valid => Rules.All(r => r.Valid);
 
         static Schema GetSchema()
         {
@@ -74,8 +56,13 @@ namespace VKiPT.Utilities
             foreach (var l in lines.Skip(1))
             {
                 var p = l.Split('\t');
-                if (p.Length < 6) continue;
-                res.Rules.Add(new AutoInsRule { System = p[0], PipeType = p[1], DMin = D(p[2], 0), DMax = D(p[3], 10000), Insulation = p[4], ThickMm = D(p[5], 0) });
+                if (p.Length < 6)
+                {
+                    if (!string.IsNullOrWhiteSpace(l))
+                        res.Rules.Add(new AutoInsRule { DMin = double.NaN, DMax = double.NaN });
+                    continue;
+                }
+                res.Rules.Add(new AutoInsRule { System = p[0], PipeType = p[1], DMin = D(p[2], double.NaN), DMax = D(p[3], double.NaN), Insulation = p[4], ThickMm = D(p[5], double.NaN) });
             }
             return res;
         }
@@ -109,7 +96,7 @@ namespace VKiPT.Utilities
             target.SetEntity(e);
         }
 
-        public AutoInsRule Match(string sys, string ptype, double dmm) => Rules.FirstOrDefault(r => r.Matches(sys, ptype, dmm));
+
     }
 
     /// <summary>
@@ -131,12 +118,29 @@ namespace VKiPT.Utilities
                 var rules = AutoInsRules.Load(doc);
                 if (rules.Rules.Count == 0) return;
                 var types = AutoInsulation.InsulationTypeIds(doc);
-                foreach (var id in data.GetAddedElementIds())
-                    try { var el = doc.GetElement(id); if (el != null) AutoInsulation.Added += AutoInsulation.Apply(doc, el, rules, types, false); } catch { }
+                var added = new HashSet<ElementId>(data.GetAddedElementIds());
+                void Process(ElementId id, bool update)
+                {
+                    var element = doc.GetElement(id);
+                    if (element == null || update && !(element is Pipe)) return;
+                    try { AutoInsulation.Session.Add(id, AutoInsulation.Apply(doc, element, rules, types, update)); }
+                    catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+                    catch (AutoInsRollbackException) { throw; }
+                    catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
+                    catch (Exception ex)
+                    {
+                        AutoInsulation.Session.Add(id, new AutoInsApplication(AutoInsStatus.Error, ex.Message));
+                        CrashLog.Write(ex, "автоизоляция: элемент " + id.Value);
+                    }
+                }
+                foreach (var id in added) Process(id, false);
                 if (rules.Update)
                     foreach (var id in data.GetModifiedElementIds())
-                        try { var el = doc.GetElement(id); if (el is Pipe) AutoInsulation.Added += AutoInsulation.Apply(doc, el, rules, types, true); } catch { }
+                        if (!added.Contains(id)) Process(id, true);
             }
+            catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+            catch (AutoInsRollbackException) { throw; }
+            catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
             catch (Exception ex) { CrashLog.Write(ex, "автоизоляция"); }
         }
 
@@ -150,7 +154,7 @@ namespace VKiPT.Utilities
     {
         static readonly Guid UpdaterGuid = new Guid("B6F3A2D9-7E41-4C58-8A0F-2D9E5C1B7A63");
         static string IniPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "autoinsulation.ini");
-        public static int Added;          // сколько элементов получили изоляцию за сеанс
+        internal static readonly AutoInsReport Session = new AutoInsReport(); // DMU results are provisional until Revit commits user operation
 
         /// <summary>Включена ли автоизоляция на этом компьютере (правила — в модели).</summary>
         public static bool Enabled
@@ -200,106 +204,201 @@ namespace VKiPT.Utilities
 
         internal static Dictionary<string, ElementId> InsulationTypeIds(Document doc)
         {
-            var d = new Dictionary<string, ElementId>(StringComparer.CurrentCultureIgnoreCase);
-            foreach (var t in InsulationData.InsulationTypes(doc)) if (!d.ContainsKey(t.Name)) d[t.Name] = t.Id;
+            var d = new Dictionary<string, ElementId>(InsulationPolicy.Names);
+            foreach (var group in InsulationData.InsulationTypes(doc).GroupBy(t => t.Name, InsulationPolicy.Names))
+                if (group.Count() == 1) d[group.Key] = group.Single().Id;
             return d;
         }
 
-        static string Abbrev(Element e) => e.get_Parameter(BuiltInParameter.RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM)?.AsString()?.Trim() ?? "";
-
         static ConnectorManager Connectors(Element e) => (e as FamilyInstance)?.MEPModel?.ConnectorManager;
 
-        /// <summary>Наибольший круглый коннектор фитинга/арматуры, мм.</summary>
+        /// <summary>Наибольший круглый коннектор фитинга/арматуры, мм (прежняя формула).</summary>
         static double PartDiameterMm(Element e)
         {
             double d = 0;
             var cm = Connectors(e);
             if (cm == null) return 0;
             foreach (Connector c in cm.Connectors)
-                try { if (c.Shape == ConnectorProfileType.Round) d = Math.Max(d, c.Radius * 2); } catch { }
+                if (ConnectorTopologySnapshot.Physical(c) && c.Shape == ConnectorProfileType.Round)
+                    d = Math.Max(d, c.Radius * 2);
             return U.ToMm(d);
         }
 
-        static Pipe ConnectedPipe(Element e)
+        static List<Pipe> ConnectedPipes(Element e)
         {
+            var result = new Dictionary<ElementId, Pipe>();
             var cm = Connectors(e);
-            if (cm == null) return null;
+            if (cm == null) return result.Values.ToList();
             foreach (Connector c in cm.Connectors)
-                try { foreach (Connector r in c.AllRefs) if (r.Owner is Pipe p) return p; } catch { }
-            return null;
+            {
+                if (!ConnectorTopologySnapshot.Physical(c) || !c.IsConnected) continue;
+                foreach (Connector peer in c.AllRefs)
+                    if (ConnectorTopologySnapshot.Physical(peer) && peer.Owner is Pipe p && c.IsConnectedTo(peer))
+                        result[p.Id] = p;
+            }
+            return result.Values.OrderBy(p => p.Id.Value).ToList();
         }
 
-        /// <summary>Применить правила к элементу: 1 — изоляция добавлена или обновлена, 0 — нет. update — элемент изменён (не новый).</summary>
-        internal static int Apply(Document doc, Element el, AutoInsRules rules, Dictionary<string, ElementId> types, bool update)
+        static string PipeTypeName(Document doc, Pipe pipe) => doc.GetElement(pipe.GetTypeId())?.Name ?? "";
+
+        /// <summary>All writes are per-host subtransactions, also when invoked by IUpdater.
+        /// Never delete insulation automatically; only positively owned and unedited insulation can be changed.</summary>
+        internal static AutoInsApplication Apply(Document doc, Element el, AutoInsRules rules, Dictionary<string, ElementId> types, bool update)
         {
-            string sys, ptype;
+            if (el == null) return new AutoInsApplication(AutoInsStatus.Error, "Элемент не найден.");
+            if (!rules.Valid) return new AutoInsApplication(AutoInsStatus.Invalid, "Неверные параметры сохранённых правил.");
             double dmm;
+            var contexts = new List<(string system, string pipeType)>();
+            var own = InsulationData.RuleAbbrevs(el,out bool unknownConnected);
             if (el is Pipe pipe)
             {
-                sys = Abbrev(pipe);
-                ptype = doc.GetElement(pipe.GetTypeId())?.Name ?? "";
+                string ptype = PipeTypeName(doc, pipe);
+                foreach (var abbreviation in own.DefaultIfEmpty("")) contexts.Add((abbreviation, ptype));
                 dmm = U.ToMm(pipe.Diameter);
             }
             else
             {
-                if (!rules.Fittings || !(el is FamilyInstance)) return 0;
+                if (!rules.Fittings || !(el is FamilyInstance)) return new AutoInsApplication(AutoInsStatus.NoRule);
                 var cat = el.Category?.Id.Value ?? 0;
-                if (cat != (long)BuiltInCategory.OST_PipeFitting && cat != (long)BuiltInCategory.OST_PipeAccessory) return 0;
-                var host = ConnectedPipe(el);
-                sys = Abbrev(el);
-                if (sys.Length == 0 && host != null) sys = Abbrev(host);
-                ptype = host != null ? doc.GetElement(host.GetTypeId())?.Name ?? "" : "";
+                if (cat != (long)BuiltInCategory.OST_PipeFitting && cat != (long)BuiltInCategory.OST_PipeAccessory)
+                    return new AutoInsApplication(AutoInsStatus.NoRule);
+                foreach (var host in ConnectedPipes(el))
+                    foreach (var abbreviation in InsulationData.RuleAbbrevs(host).DefaultIfEmpty(""))
+                        contexts.Add((abbreviation, PipeTypeName(doc, host)));
+                // Don't guess a pipe type for an additional system not represented by a connected pipe.
+                foreach (var abbreviation in own)
+                    if (!contexts.Any(c => InsulationPolicy.Names.Equals(c.system, abbreviation)))
+                        contexts.Add((abbreviation, ""));
+                if (unknownConnected) contexts.Add(("", ""));
+                if (contexts.Count == 0) contexts.Add(("", ""));
                 dmm = PartDiameterMm(el);
-                if (dmm <= 0) return 0;
             }
-            var rule = rules.Match(sys, ptype, dmm);
-            if (rule == null || rule.None || rule.ThickMm <= 0) return 0;          // правила нет / «без изоляции» — не трогаем
-            if (!types.TryGetValue(rule.Insulation.Trim(), out var typeId)) return 0;
+            var rule = InsulationPolicy.Resolve(rules.Rules, contexts, dmm, out bool conflict);
+            if (conflict) return new AutoInsApplication(AutoInsStatus.Conflict,
+                "Разные правила систем/типов подключённых труб: " + string.Join(", ", contexts.Select(c => c.system + "/" + c.pipeType).Distinct()));
+            if (rule == null || rule.None) return new AutoInsApplication(AutoInsStatus.NoRule);
+            if (!types.TryGetValue(rule.Insulation.Trim(), out var typeId))
+                return new AutoInsApplication(AutoInsStatus.Invalid, "Тип изоляции отсутствует в модели: " + rule.Insulation);
             double thick = U.Mm(rule.ThickMm);
 
-            var existing = InsulationLiningBase.GetInsulationIds(doc, el.Id);
-            if (existing == null || existing.Count == 0)
-            {
-                PipeInsulation.Create(doc, el.Id, typeId, thick);
-                return 1;
-            }
-            if (!update) return 0;                                                   // у нового элемента уже есть изоляция (Revit добавил сам)
-            int n = 0;
-            foreach (var iid in existing)
-                if (doc.GetElement(iid) is PipeInsulation ins)
-                {
-                    bool changed = false;
-                    if (ins.GetTypeId() != typeId) { ins.ChangeTypeId(typeId); changed = true; }
-                    if (Math.Abs(ins.Thickness - thick) > 1e-6) { ins.Thickness = thick; changed = true; }
-                    if (changed) n = 1;
-                }
-            return n;
-        }
+            var existing = new HashSet<ElementId>(InsulationLiningBase.GetInsulationIds(doc, el.Id));
+            PipeInsulation previous = existing.Count == 1 ? doc.GetElement(existing.Single()) as PipeInsulation : null;
+            if (existing.Count > 0 && existing.All(id => doc.GetElement(id) is PipeInsulation ins &&
+                ins.GetTypeId() == typeId && InsulationPolicy.SameThickness(U.ToMm(ins.Thickness), rule.ThickMm)))
+                return new AutoInsApplication(AutoInsStatus.Same);
+            if (existing.Count > 0 && (!update || previous == null || !AutoInsOwnership.IsOwned(doc, el, previous)))
+                return new AutoInsApplication(AutoInsStatus.Protected, "Существующая/изменённая вручную изоляция сохранена.");
 
-        /// <summary>Применить правила ко всем трубам (и фитингам/арматуре) модели без изоляции.</summary>
-        public static int ApplyToAll(Document doc, AutoInsRules rules)
-        {
-            var types = InsulationTypeIds(doc);
-            int n = 0;
-            var cats = new List<BuiltInCategory> { BuiltInCategory.OST_PipeCurves };
-            if (rules.Fittings) { cats.Add(BuiltInCategory.OST_PipeFitting); cats.Add(BuiltInCategory.OST_PipeAccessory); }
-            using (var t = new Transaction(doc, "Автоизоляция: трубы без изоляции"))
+            var priorType = previous?.GetTypeId();
+            double priorThickness = previous == null ? 0 : U.ToMm(previous.Thickness);
+            using (var item = new SubTransaction(doc))
             {
-                t.Start();
-                FailureCleaner.Attach(t);
-                foreach (Element el in new FilteredElementCollector(doc).WherePasses(new ElementMulticategoryFilter(cats)).WhereElementIsNotElementType())
+                if (item.Start() != TransactionStatus.Started)
+                    return new AutoInsApplication(AutoInsStatus.Error, "Не удалось начать изменение изоляции.");
+                try
+                {
+                    PipeInsulation result;
+                    if (previous == null)
+                    {
+                        result = PipeInsulation.Create(doc, el.Id, typeId, thick);
+                    }
+                    else
+                    {
+                        var id = previous.Id;
+                        if (previous.GetTypeId() != typeId)
+                        {
+                            var changed = previous.ChangeTypeId(typeId);
+                            if (changed != ElementId.InvalidElementId) id = changed;
+                        }
+                        result = doc.GetElement(id) as PipeInsulation;
+                        if (result != null && !InsulationPolicy.SameThickness(U.ToMm(result.Thickness), rule.ThickMm))
+                            result.Thickness = thick;
+                    }
+                    if (result == null || result.GetTypeId() != typeId ||
+                        !InsulationPolicy.SameThickness(U.ToMm(result.Thickness), rule.ThickMm))
+                        throw new InvalidOperationException("Не подтверждены тип или толщина изоляции.");
+                    AutoInsOwnership.Mark(doc, el, result);
+                    var resultId = result.Id;
+                    doc.Regenerate();
+                    if (!new HashSet<ElementId> { resultId }.SetEquals(InsulationLiningBase.GetInsulationIds(doc, el.Id)) ||
+                        !(doc.GetElement(resultId) is PipeInsulation verified) || verified.GetTypeId() != typeId ||
+                        !InsulationPolicy.SameThickness(U.ToMm(verified.Thickness), rule.ThickMm) ||
+                        !AutoInsOwnership.IsOwned(doc, el, verified))
+                        throw new InvalidOperationException("Не подтверждён результат автоизоляции.");
+                    if (item.Commit() != TransactionStatus.Committed)
+                        throw new InvalidOperationException("Revit не подтвердил автоизоляцию.");
+                    return new AutoInsApplication(previous == null ? AutoInsStatus.Created : AutoInsStatus.Updated,
+                        "", resultId, typeId, rule.ThickMm);
+                }
+                catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+                catch (Exception ex)
                 {
                     try
                     {
-                        var ex = InsulationLiningBase.GetInsulationIds(doc, el.Id);
-                        if (ex != null && ex.Count > 0) continue;
-                        n += Apply(doc, el, rules, types, false);
+                        if (item.GetStatus() == TransactionStatus.Started && item.RollBack() != TransactionStatus.RolledBack)
+                            throw new InvalidOperationException("Не удался откат автоизоляции.");
+                        if (item.GetStatus() != TransactionStatus.RolledBack ||
+                            !existing.SetEquals(InsulationLiningBase.GetInsulationIds(doc, el.Id)))
+                            throw new InvalidOperationException("Не подтверждено восстановление изоляции.");
+                        if (priorType != null && (!(doc.GetElement(existing.Single()) is PipeInsulation restored) ||
+                            restored.GetTypeId() != priorType || !InsulationPolicy.SameThickness(U.ToMm(restored.Thickness), priorThickness) ||
+                            !AutoInsOwnership.IsOwned(doc, el, restored)))
+                            throw new InvalidOperationException("Не подтверждено восстановление прежнего типа/толщины.");
                     }
-                    catch { }
+                    catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+                    catch (Exception rollback) { throw new AutoInsRollbackException("Автоизоляция: состояние модели после ошибки не подтверждено.", rollback); }
+                    if (ex is Autodesk.Revit.Exceptions.OperationCanceledException) throw;
+                    return new AutoInsApplication(AutoInsStatus.Error, ex.Message);
                 }
-                t.Commit();
             }
-            return n;
+        }
+
+        /// <summary>Apply to existing uninsulated elements only. The batch is counted only after commit.</summary>
+        internal static AutoInsReport ApplyToAll(Document doc, AutoInsRules rules)
+        {
+            var types = InsulationTypeIds(doc);
+            var report = new AutoInsReport();
+            var changed = new Dictionary<ElementId, AutoInsApplication>();
+            var cats = new List<BuiltInCategory> { BuiltInCategory.OST_PipeCurves };
+            if (rules.Fittings) { cats.Add(BuiltInCategory.OST_PipeFitting); cats.Add(BuiltInCategory.OST_PipeAccessory); }
+            var ids = new FilteredElementCollector(doc).WherePasses(new ElementMulticategoryFilter(cats)).WhereElementIsNotElementType().ToElementIds();
+            using (var group = new TransactionGroup(doc, "Автоизоляция: трубы без изоляции"))
+            {
+                if (group.Start() != TransactionStatus.Started) throw new InvalidOperationException("Не удалось начать автоизоляцию.");
+                using (var t = new Transaction(doc, "Автоизоляция: трубы без изоляции"))
+                {
+                    if (t.Start() != TransactionStatus.Started) throw new InvalidOperationException("Не удалось начать транзакцию автоизоляции.");
+                    var guard = ModelEditSafety.Attach(t);
+                    foreach (var id in ids)
+                    {
+                        AutoInsApplication outcome;
+                        try
+                        {
+                            outcome = Apply(doc, doc.GetElement(id), rules, types, false);
+                        }
+                        catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+                        catch (AutoInsRollbackException) { throw; }
+                        catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
+                        catch (Exception ex) { outcome = new AutoInsApplication(AutoInsStatus.Error, ex.Message); }
+                        if (outcome.Status == AutoInsStatus.Created) changed[id] = outcome;
+                        report.Add(id, outcome);
+                    }
+                    if (t.Commit() != TransactionStatus.Committed)
+                        throw new InvalidOperationException("Revit отменил автоизоляцию. " + guard.Reason);
+                }
+                foreach (var pair in changed)
+                {
+                    var host = doc.GetElement(pair.Key);
+                    var outcome = pair.Value;
+                    if (host == null || !new HashSet<ElementId>{ outcome.Id }.SetEquals(InsulationLiningBase.GetInsulationIds(doc, pair.Key)) ||
+                        !(doc.GetElement(outcome.Id) is PipeInsulation ins) || ins.GetTypeId() != outcome.Type ||
+                        !InsulationPolicy.SameThickness(U.ToMm(ins.Thickness), outcome.ThicknessMm) || !AutoInsOwnership.IsOwned(doc, host, ins))
+                        throw new InvalidOperationException("Итог автоизоляции не подтверждён: операция отменена.");
+                }
+                if (group.Assimilate() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Revit не подтвердил автоизоляцию.");
+            }
+            return report;
         }
 
         /// <summary>Номинальные диаметры типа трубы (по сегментам настроек трассировки), мм.</summary>

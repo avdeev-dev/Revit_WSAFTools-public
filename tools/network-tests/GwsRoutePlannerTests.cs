@@ -79,6 +79,28 @@ internal static class GwsRoutePlannerTests
             cancelRequested:()=>++polls>=30);}
         catch(OperationCanceledException){cancelled=true;}
         check(cancelled&&polls==30,"GWS dense obstacle prefilter is cooperatively cancellable");
+        check(GwsRoutePlanner.ClassifyVerticalAxis(true,true,false,false)==VerticalAxisEvidence.Blocked&&
+              GwsRoutePlanner.ClassifyVerticalAxis(false,true,false,false)==VerticalAxisEvidence.Blocked,
+            "GWS positive vertical Solid hit rejects route independently from incomplete geometry");
+        check(GwsRoutePlanner.ClassifyVerticalAxis(false,false,false,false)==VerticalAxisEvidence.Unknown&&
+              GwsRoutePlanner.ClassifyVerticalAxis(true,false,false,false)==VerticalAxisEvidence.Clear,
+            "GWS unavailable obstacle geometry is not proof of clear vertical axis");
+        check(GwsRoutePlanner.ClassifyVerticalAxis(true,true,true,false)==VerticalAxisEvidence.Clear&&
+              GwsRoutePlanner.ClassifyVerticalAxis(true,true,false,true)==VerticalAxisEvidence.Unknown,
+            "GWS own shaft exception is distinct from unproven linked enclosure");
+        var nodeLimited=GwsRoutePlanner.FindShortestFootprints(P(0,0),P(1000,0),
+            new[]{new RouteObstacle(RouteFootprint.FromRect(R(400,-100,600,100)),"wall")},0,2000,maxNodes:2);
+        check(!nodeLimited.Success&&nodeLimited.SearchLimited,"GWS exhausted graph explicitly distinguished from blocked route");
+        check(singlePair.EndpointPairsTried==1&&singlePair.ShortestWithinSearchProven&&!singlePair.SearchLimited,
+            "GWS completed endpoint pair reports bounded search evidence");
+        var cappedThenSuccess=GwsRoutePlanner.FindBestEndpointRoute(P(0,0),P(1000,0),
+            new[]{P(0,0),P(0,200)},new[]{P(1000,0)},
+            new[]{new RouteObstacle(RouteFootprint.FromRect(R(400,-30,600,30)),"wall")},0,2000,maxNodes:2);
+        check(cappedThenSuccess.Success&&cappedThenSuccess.SearchLimited&&cappedThenSuccess.EndpointPairsLimited==1&&
+            !cappedThenSuccess.ShortestWithinSearchProven,
+            "GWS later successful pair does not hide an earlier capped shorter candidate");
+
+
         var endpoint=RouteFootprint.FromRect(R(900,-30,1050,30));
         var terminalBlockers=new[]{new RouteObstacle(endpoint,"fixture obstacle")};
         var approaches=GwsRoutePlanner.EndpointOptions(P(1000,0),new[]{P(1000,80),P(1000,1000)},terminalBlockers,false,null,500);

@@ -107,6 +107,9 @@ namespace VKiPT.Utilities
         static List<BundleMember> _members=new List<BundleMember>();
         static List<BundleMember> _previousMembers=new List<BundleMember>();
         static bool _needsCheck,_tentative;
+        static int _previousBuilt;
+        static ContinuationProof _tentativeProof;
+        static bool _pendingUnconfirmedNativeCommit;
         static UpdaterId _registeredId;
         static ElementId _deferredId;
         static string _deferredUnique;
@@ -132,6 +135,7 @@ namespace VKiPT.Utilities
             public XYZ A,B;
             public bool FreeA,FreeB;
             public double Diameter;
+            public List<Tuple<ElementId,int,XYZ>> RefsA,RefsB;
         }
         static ElementId SystemType(Pipe p)=>p.get_Parameter(BuiltInParameter.RBS_PIPING_SYSTEM_TYPE_PARAM)?.AsElementId()??ElementId.InvalidElementId;
         static BundleMember Capture(Pipe p)
@@ -139,10 +143,10 @@ namespace VKiPT.Utilities
             var line=LineOf(p);
             if(line==null)throw new InvalidOperationException("Не найдена прямая ось ID "+p.Id.Value);
             var a=line.GetEndPoint(0);var b=line.GetEndPoint(1);
-            var ca=Nearest(p,a);var cb=Nearest(p,b);
-            if(ca==null||cb==null)throw new InvalidOperationException("Не найдены коннекторы ID "+p.Id.Value);
+            var ca=ConnectorAt(p,a,U.Mm(1));var cb=ConnectorAt(p,b,U.Mm(1));
+            if(ca==null||cb==null||ca.Id==cb.Id)throw new InvalidOperationException("Не подтверждены коннекторы концов ID "+p.Id.Value);
             return new BundleMember{Id=p.Id,Unique=p.UniqueId,A=a,B=b,Type=p.GetTypeId(),System=SystemType(p),
-                Diameter=p.Diameter,FreeA=!ca.IsConnected,FreeB=!cb.IsConnected};
+                Diameter=p.Diameter,FreeA=!ca.IsConnected,FreeB=!cb.IsConnected,RefsA=PhysicalRefs(ca),RefsB=PhysicalRefs(cb)};
         }
         static Pipe Resolve(Document doc,BundleMember member)
         {
@@ -150,16 +154,31 @@ namespace VKiPT.Utilities
             return p!=null&&p.IsValidObject&&p.UniqueId==member.Unique&&LineOf(p)!=null?p:null;
         }
         static bool AllPresent(Document doc,List<BundleMember> members)=>members.Count>=2&&members.All(m=>Resolve(doc,m)!=null);
+        static bool MemberMatches(Document doc,BundleMember member,double tol)
+        {
+            var pipe=Resolve(doc,member);if(pipe==null)return false;
+            var line=LineOf(pipe);
+            if(pipe.GetTypeId()!=member.Type||SystemType(pipe)!=member.System||Math.Abs(pipe.Diameter-member.Diameter)>U.Mm(0.01)||
+                !MultiBuildIntegrity.SameUnorientedSegment(Point(line.GetEndPoint(0)),Point(line.GetEndPoint(1)),Point(member.A),Point(member.B),tol))return false;
+            if(Flat(member.B-member.A).GetLength()>tol&&!MultiBuildIntegrity.MatchesIndividualSlope(Point(line.GetEndPoint(0)),Point(line.GetEndPoint(1)),Point(member.B-member.A),
+                MultiBuildIntegrity.Slope(Point(member.A),Point(member.B))))return false;
+            var a=ConnectorAt(pipe,member.A,tol);var b=ConnectorAt(pipe,member.B,tol);
+            return a!=null&&b!=null&&a.Id!=b.Id&& !a.IsConnected==member.FreeA&& !b.IsConnected==member.FreeB&&
+                SameRefs(member.RefsA,PhysicalRefs(a),tol)&&SameRefs(member.RefsB,PhysicalRefs(b),tol);
+        }
+        static bool AllMatch(Document doc,List<BundleMember> members)=>members.Count>=2&&members.All(m=>MemberMatches(doc,m,U.Mm(1)));
         static void RestorePreviousIfRolledBack(Document doc)
         {
             // Previous members are a rollback checkpoint, not a way to silently
             // substitute a different bundle after arbitrary edits/deletions.
-            if(!_tentative||AllPresent(doc,_members)||!AllPresent(doc,_previousMembers))return;
+            // Direct native extensions keep IDs, even when the host rolls back
+            // or undoes their geometry. Confirm the full earlier snapshot.
+            if(!_tentative||AllMatch(doc,_members)||!AllMatch(doc,_previousMembers))return;
             var previousIds=new HashSet<ElementId>(_previousBundle);
             if(_members.Any(m=>!previousIds.Contains(m.Id)&&Resolve(doc,m)!=null))return;
             _members=new List<BundleMember>(_previousMembers);
             _bundle=new List<ElementId>(_previousBundle);
-            _tentative=false;
+            _tentative=false;_tentativeProof=null;Built=_previousBuilt;
             L("RESTORE previous complete bundle after rollback: "+string.Join(",",_bundle.Select(x=>x.Value)));
         }
         static bool Extension(BundleMember m,Pipe p,XYZ a,XYZ b,double tol,double min,out XYZ far,out XYZ oldEnd,out XYZ newEnd)
@@ -169,6 +188,12 @@ namespace VKiPT.Utilities
             if(!MultiBuildGeometry.TryExtension(Point(m.A),Point(m.B),Point(a),Point(b),tol,min,out bool atB,out var end)||
                 !(atB?m.FreeB:m.FreeA))return false;
             far=atB?m.A:m.B;oldEnd=atB?m.B:m.A;newEnd=Xyz(end);
+            if(!MultiBuildIntegrity.MatchesIndividualSlope(Point(a),Point(b),Point(oldEnd-far),MultiBuildIntegrity.Slope(Point(far),Point(oldEnd))))return false;
+            var currentFar=ConnectorAt(p,far,tol);var currentEnd=ConnectorAt(p,newEnd,tol);
+            // A geometrically plausible replacement with different physical
+            // connections is not a continuation of this specific member.
+            if(currentFar==null||currentEnd==null||currentFar.Id==currentEnd.Id||currentEnd.IsConnected||
+                !SameRefs(atB?m.RefsA:m.RefsB,PhysicalRefs(currentFar),tol))return false;
             return true;
         }
 
@@ -235,7 +260,7 @@ namespace VKiPT.Utilities
             _bundle = new List<ElementId>();
             _previousBundle.Clear();
             _members.Clear();_previousMembers.Clear();
-            _needsCheck=_tentative=false;
+            _needsCheck=_tentative=false;_tentativeProof=null;_previousBuilt=0;_pendingUnconfirmedNativeCommit=false;
             ClearDeferred();
             _pendingFailure = null;
             UpdateButton();
@@ -253,6 +278,12 @@ namespace VKiPT.Utilities
                 if (x < d) { d = x; best = c; }
             }
             return best;
+        }
+
+        static Connector ConnectorAt(Pipe p,XYZ pt,double tolerance)
+        {
+            var matches=p.ConnectorManager.Connectors.Cast<Connector>().Where(c=>c.ConnectorType==ConnectorType.End&&c.Origin.DistanceTo(pt)<=tolerance).ToArray();
+            return matches.Length==1?matches[0]:null;
         }
 
         static string LogPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "multibuild_log.txt");
@@ -291,7 +322,9 @@ namespace VKiPT.Utilities
                         foreach (Connector r in c.AllRefs)
                         {
                             var ow = r.Owner;
-                            if (ow == null || ow is MEPSystem || r.ConnectorType != ConnectorType.End || !c.IsConnectedTo(r) || !seen.Add(ow.Id)) continue;
+                            if (ow == null || ow is MEPSystem || ow.Id==n.Id || ow.Id==c.Owner.Id || r.ConnectorType != ConnectorType.End || !c.IsConnectedTo(r) || !r.IsConnectedTo(c)) continue;
+                            // Check candidate endpoints before deduplicating owner IDs;
+                            // a second port on the same bundle pipe is ambiguous too.
                             if (ow is Pipe bp && bundle.Contains(bp.Id))
                             {
                                 if(match!=null&&(match.Id!=bp.Id||leadEnd.Id!=r.Id||newEnd.Id!=c0.Id))
@@ -299,6 +332,7 @@ namespace VKiPT.Utilities
                                 match=bp;leadEnd=r;newEnd=c0;
                                 continue;
                             }
+                            if(!seen.Add(ow.Id))continue;
                             if (ow is FamilyInstance fi && fi.Category?.Id.Value == (long)BuiltInCategory.OST_PipeFitting && fi.MEPModel?.ConnectorManager != null &&
                                 fi.MEPModel.ConnectorManager.Connectors.Cast<Connector>().Count(x => x.ConnectorType == ConnectorType.End) == 2)
                                 foreach (Connector oc in fi.MEPModel.ConnectorManager.Connectors)
@@ -330,23 +364,37 @@ namespace VKiPT.Utilities
                 if(_needsCheck||_tentative)
                 {
                     if(doc.IsModifiable)return;
-                    RestorePreviousIfRolledBack(doc);
-                    if(_needsCheck)ReplayDeferred(doc);
+                    try
+                    {
+                        RestorePreviousIfRolledBack(doc);
+                        // A native host can change geometry/connections after the
+                        // updater's subtransaction was committed. Do not silently
+                        // adopt that altered state for the next continuation.
+                        if(_tentative&&!_needsCheck&&_tentativeProof!=null)_tentativeProof.Verify(doc);
+                    }
+                    catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
+                    catch(Exception ex)
+                    {
+                        _pendingUnconfirmedNativeCommit=true;
+                        Fail("Revit изменил пучок после нативной операции: "+ex.Message+". Если операция сохранена, проверьте её и при необходимости отмените штатным Undo.");
+                    }
+                    if(Active&&_needsCheck)ReplayDeferred(doc);
                     if(Active&&!AllPresent(doc,_members))
                     {
                         var missing=_members.Where(m=>Resolve(doc,m)==null).Select(m=>m.Id.Value);
                         Fail("После завершения операции Revit недоступны трубы пучка: "+string.Join(", ",missing)+
                             ". Безопасная замена ведущей не определена.");
                     }
-                    _needsCheck=_tentative=false;
+                    _needsCheck=_tentative=false;_tentativeProof=null;
                     FlushLog();
                 }
             }
             string reason=_pendingFailure;
             if(reason==null)return;
+            bool unconfirmed=_pendingUnconfirmedNativeCommit;
             Stop(app);
             TaskDialog.Show("Мультипостроение — остановлено",
-                "Не удалось корректно достроить весь пучок. Созданные инструментом участки отменены; начерченная вручную труба остаётся. "+
+                (unconfirmed?"Нативная операция уже завершилась, её результат требует проверки. ":"Не удалось корректно достроить весь пучок. Незавершённое достраивание отменено; начерченная вручную труба остаётся. ")+
                 "Проверьте длину участка, отметки и типы фитингов. Для продолжения снова выберите полный пучок.\n\n"+reason+
                 "\n\nЖурнал: "+LogPath);
         }
@@ -378,25 +426,36 @@ namespace VKiPT.Utilities
             var beforePreviousBundle=new List<ElementId>(_previousBundle);
             int beforeBuilt=Built;
             bool beforeTentative=_tentative;
+            int beforePreviousBuilt=_previousBuilt;
+            var beforeProof=_tentativeProof;
             Replaying=true;
             bool committed=false;
             try
             {
-                using(var tx=new Transaction(doc,"Мультипостроение — достройка пучка"))
+                using(var group=new TransactionGroup(doc,"Мультипостроение — достройка пучка"))
                 {
-                    Require(tx.Start()==TransactionStatus.Started,"Не удалось открыть транзакцию восстановления.");
-                    // No distance-only association on a delayed callback.
-                    OnPipeChanged(doc,n,true,false);
-                    if(Active&&Built>beforeBuilt)
+                    Require(group.Start()==TransactionStatus.Started,"Не удалось начать восстановление пучка.");
+                    using(var tx=new Transaction(doc,"Мультипостроение — достройка пучка"))
                     {
-                        committed=tx.Commit()==TransactionStatus.Committed;
-                        Require(committed,"Revit не подтвердил восстановление пучка.");
+                        Require(tx.Start()==TransactionStatus.Started,"Не удалось открыть транзакцию восстановления.");
+                        var guard=ModelEditSafety.Attach(tx);
+                        // No distance-only association on a delayed callback.
+                        OnPipeChanged(doc,n,true,false);
+                        if(Active&&Built>beforeBuilt)
+                        {
+                            Require(tx.Commit()==TransactionStatus.Committed,"Revit не подтвердил восстановление пучка. "+guard.Reason);
+                            Require(_tentativeProof!=null,"Не сохранена проверка восстановленного пучка.");
+                            _tentativeProof.Verify(doc);
+                            committed=group.Assimilate()==TransactionStatus.Committed;
+                            Require(committed,"Revit не подтвердил завершение восстановления пучка.");
+                        }
+                        else Require(tx.RollBack()==TransactionStatus.RolledBack,"Revit не подтвердил отмену восстановления.");
                     }
-                    else tx.RollBack();
                 }
                 if(committed)L("RECOVERED committed candidate "+id.Value);
                 else if(Active)Fail("Не подтверждена связь отложенного участка с исходным пучком. Повторно выберите пучок.");
             }
+            catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
             catch(Exception ex)
             {
                 Fail("Восстановление: "+ex.Message);
@@ -408,7 +467,7 @@ namespace VKiPT.Utilities
                 {
                     _members=beforeMembers;_previousMembers=beforePrevious;
                     _bundle=beforeBundle;_previousBundle=beforePreviousBundle;
-                    Built=beforeBuilt;_tentative=beforeTentative;
+                    Built=beforeBuilt;_tentative=beforeTentative;_previousBuilt=beforePreviousBuilt;_tentativeProof=beforeProof;
                 }
                 Replaying=false;ClearDeferred();FlushLog();
             }
@@ -426,8 +485,9 @@ namespace VKiPT.Utilities
             public XYZ Far,OldEnd,Corner,Start,End;
             public bool EndFirst,DirectExtend;
             public ElementId System,Level,Type;
-            public double Diameter;
+            public double Diameter,Offset,IndividualSlope;
             public Pipe NewPipe,Vertical;
+            public List<PhysicalLink> OriginalLinks;
             public List<ElementId> JoinIds=new List<ElementId>();
             public List<Tuple<ElementId,int,XYZ>> FarRefs=new List<Tuple<ElementId,int,XYZ>>();
         }
@@ -437,9 +497,84 @@ namespace VKiPT.Utilities
             var result=new List<Tuple<ElementId,int,XYZ>>();
             if(c==null)return result;
             foreach(Connector r in c.AllRefs)
-                if(r.Owner!=null&&r.Owner.Id!=c.Owner.Id&&r.ConnectorType==ConnectorType.End&&c.IsConnectedTo(r))
+                if(r.Owner!=null&&r.Owner.Id!=c.Owner.Id&&!(r.Owner is MEPSystem)&&ConnectorTopologySnapshot.Physical(r)&&c.IsConnectedTo(r))
                     result.Add(Tuple.Create(r.Owner.Id,r.Id,r.Origin));
             return result;
+        }
+
+        static bool SameRefs(List<Tuple<ElementId,int,XYZ>> expected,List<Tuple<ElementId,int,XYZ>> actual,double tolerance)
+            =>expected.Count==actual.Count&&expected.All(x=>actual.Any(y=>x.Item1==y.Item1&&x.Item2==y.Item2&&x.Item3.DistanceTo(y.Item3)<=tolerance))&&
+                actual.All(x=>expected.Any(y=>x.Item1==y.Item1&&x.Item2==y.Item2&&x.Item3.DistanceTo(y.Item3)<=tolerance));
+
+        sealed class PhysicalLink
+        {
+            public MultiBuildIntegrity.PortLink Link;
+            public XYZ PeerOrigin;
+        }
+        static List<PhysicalLink> ReadPhysicalLinks(Document doc,IEnumerable<ElementId> ids)
+        {
+            var result=new List<PhysicalLink>();
+            foreach(var id in ids.Distinct())
+            {
+                var element=doc.GetElement(id);
+                Require(element!=null&&element.IsValidObject,"Не найден элемент проверяемого соединения ID "+id.Value);
+                var manager=ConnectorTopologySnapshot.Manager(element);
+                Require(manager!=null,"Нет соединителей ID "+id.Value);
+                foreach(Connector c in manager.Connectors)
+                {
+                    if(!ConnectorTopologySnapshot.Physical(c)||!c.IsConnected)continue;
+                    foreach(Connector peer in c.AllRefs)
+                    {
+                        if(!ConnectorTopologySnapshot.Physical(peer)||peer.Owner==null||peer.Owner.Id==id||peer.Owner is MEPSystem||!c.IsConnectedTo(peer))continue;
+                        Require(peer.IsConnectedTo(c),"Не подтверждена двусторонняя физическая связь.");
+                        result.Add(new PhysicalLink{Link=new MultiBuildIntegrity.PortLink(id.Value,c.Id,peer.Owner.Id.Value,peer.Id),PeerOrigin=peer.Origin});
+                    }
+                }
+            }
+            return result;
+        }
+        static void VerifyFollowerTopology(Document doc,Follower f,bool connect,double tolerance)
+        {
+            var pieces=new HashSet<ElementId>(f.JoinIds){f.Pipe.Id,f.NewPipe.Id};
+            if(f.Vertical!=null)pieces.Add(f.Vertical.Id);
+            var ids=new HashSet<long>(pieces.Select(x=>x.Value));
+            var actual=ReadPhysicalLinks(doc,pieces);
+            var external=actual.Where(x=>!ids.Contains(x.Link.Peer)).ToArray();
+            Require(external.Length==f.OriginalLinks.Count&&f.OriginalLinks.All(x=>external.Any(y=>x.Link.Equals(y.Link)&&x.PeerOrigin.DistanceTo(y.PeerOrigin)<=tolerance))&&
+                external.All(x=>f.OriginalLinks.Any(y=>x.Link.Equals(y.Link)&&x.PeerOrigin.DistanceTo(y.PeerOrigin)<=tolerance)),
+                "Изменены исходные физические подключения или создана посторонняя связь.");
+            var inner=actual.Where(x=>ids.Contains(x.Link.Peer)).Select(x=>x.Link).ToArray();
+            if(!connect||f.DirectExtend)Require(inner.Length==0,"Неожиданное соединение в режиме без нового стыка.");
+            else Require(MultiBuildIntegrity.IsSimplePath(ids,f.Pipe.Id.Value,f.NewPipe.Id.Value,inner),"Не подтверждена однозначная непрерывная цепочка ведомой без ответвлений.");
+            var newEnd=ConnectorAt(f.NewPipe,f.End,tolerance);
+            Require(newEnd!=null&&!newEnd.IsConnected,"Конец новой ведомой трубы неожиданно подключён либо недоступен.");
+            if(!connect)
+            {
+                var source=LineOf(f.Pipe);var start=ConnectorAt(f.NewPipe,f.Start,tolerance);
+                Require(source!=null&&MultiBuildIntegrity.SameUnorientedSegment(Point(source.GetEndPoint(0)),Point(source.GetEndPoint(1)),Point(f.Far),Point(f.OldEnd),tolerance)&&
+                    start!=null&&!start.IsConnected,"Режим без подключения изменил исходную трубу или создал связь.");
+            }
+        }
+
+        // Detached accepted-result snapshot used across regeneration/commit;
+        // the transaction-group path can roll back any late Revit changes.
+        sealed class ContinuationProof
+        {
+            readonly List<BundleMember> pipes;
+            readonly List<Tuple<ElementId,string>> identities;
+            readonly ConnectorTopologySnapshot topology;
+            public ContinuationProof(Document doc,IEnumerable<ElementId> ids)
+            {
+                identities=ids.Distinct().Select(id=>Tuple.Create(id,doc.GetElement(id).UniqueId)).ToList();
+                pipes=identities.Select(x=>doc.GetElement(x.Item1)).OfType<Pipe>().Select(Capture).ToList();
+                topology=ConnectorTopologySnapshot.Capture(doc,identities.Select(x=>x.Item1));
+            }
+            public void Verify(Document doc)
+            {
+                Require(identities.All(x=>doc.GetElement(x.Item1)?.UniqueId==x.Item2),"Заменён или удалён элемент построенного пучка.");
+                Require(pipes.All(p=>MemberMatches(doc,p,U.Mm(1))),"Изменились оси, уклоны, типы или физические концы построенного пучка.");
+                topology.Verify(doc);
+            }
         }
 
         static void CopyPipeProperties(Document doc,Pipe source,Pipe target,double diameter)
@@ -462,26 +597,6 @@ namespace VKiPT.Utilities
             Require(fit!=null,"Revit не создал отвод.");
             f.JoinIds.Add(fit.Id);
             doc.Regenerate();
-        }
-
-        static bool HasPath(Pipe first,Pipe last,IEnumerable<ElementId> allowed)
-        {
-            var permitted=new HashSet<ElementId>(allowed){first.Id,last.Id};
-            var visited=new HashSet<ElementId>();
-            var queue=new Queue<Element>();queue.Enqueue(first);
-            while(queue.Count>0)
-            {
-                var e=queue.Dequeue();if(!visited.Add(e.Id))continue;
-                if(e.Id==last.Id)return true;
-                var cm=e is Pipe p?p.ConnectorManager:(e as FamilyInstance)?.MEPModel?.ConnectorManager;
-                if(cm==null)continue;
-                foreach(Connector c in cm.Connectors)
-                    if(c.ConnectorType==ConnectorType.End&&c.IsConnected)
-                        foreach(Connector r in c.AllRefs)
-                            if(r.Owner!=null&&r.ConnectorType==ConnectorType.End&&permitted.Contains(r.Owner.Id)&&c.IsConnectedTo(r))
-                                queue.Enqueue(r.Owner);
-            }
-            return false;
         }
 
         internal static void OnPipeChanged(Document doc,Pipe n,bool added,bool allowProximity=true)
@@ -580,6 +695,7 @@ namespace VKiPT.Utilities
             XYZ d0=Flat(le-lf).Normalize();
             var plans=new List<Follower>();
             List<BundleMember> nextMembers=null;
+            ContinuationProof nextProof=null;
             _building=true;
             string stage="расчёт геометрии";
             try
@@ -590,8 +706,10 @@ namespace VKiPT.Utilities
                     var fl=LineOf(f);XYZ f0=fl.GetEndPoint(0),f1=fl.GetEndPoint(1);
                     bool first=Dot2(f0,d0)>Dot2(f1,d0);
                     XYZ fe=first?f0:f1,fo=first?f1:f0;
-                    var cf=Nearest(f,fe);var far=Nearest(f,fo);
-                    Require(cf!=null&&far!=null,$"ID {f.Id.Value}: не найдены коннекторы.");
+                    var cf=ConnectorAt(f,fe,tol);var far=ConnectorAt(f,fo,tol);
+                    Require(cf!=null&&far!=null&&cf.Id!=far.Id,$"ID {f.Id.Value}: коннекторы концов не подтверждены.");
+                    var originalMember=_members.Single(m=>m.Id==f.Id&&m.Unique==f.UniqueId);
+                    Require(MemberMatches(doc,originalMember,tol),$"ID {f.Id.Value}: ведомая изменилась вне продолжения ведущей. Повторно выберите пучок.");
                     if(o.Connect)Require(!f.Pinned&&f.GroupId==ElementId.InvalidElementId&&!cf.IsConnected,
                         $"ID {f.Id.Value}: конец занят либо труба закреплена/в группе.");
                     var g=MultiBuildGeometry.Calculate(Point(lf),Point(le),Point(ns),Point(neEnd),Point(fo),Point(fe),
@@ -599,7 +717,8 @@ namespace VKiPT.Utilities
                     var plan=new Follower{Pipe=f,Far=fo,OldEnd=fe,Corner=Xyz(g.Corner),Start=Xyz(g.Start),End=Xyz(g.End),EndFirst=first,
                         System=f.get_Parameter(BuiltInParameter.RBS_PIPING_SYSTEM_TYPE_PARAM)?.AsElementId()??ElementId.InvalidElementId,
                         Level=f.ReferenceLevel?.Id??n.ReferenceLevel?.Id??ElementId.InvalidElementId,
-                        Type=f.GetTypeId(),Diameter=f.Diameter,FarRefs=PhysicalRefs(far)};
+                        Type=f.GetTypeId(),Diameter=f.Diameter,FarRefs=PhysicalRefs(far),Offset=g.Offset,
+                        IndividualSlope=MultiBuildIntegrity.Slope(Point(fo),Point(fe)),OriginalLinks=ReadPhysicalLinks(doc,new[]{f.Id})};
                     Require(plan.System!=ElementId.InvalidElementId&&plan.Level!=ElementId.InvalidElementId,"Не определены система или уровень ведомой трубы.");
                     if(o.Connect&&Math.Abs(plan.Corner.Z-plan.Start.Z)>tol)
                         Require(Math.Abs(plan.Corner.Z-plan.Start.Z)>=min,"Перепад отметок слишком мал для вертикального участка без перекоса.");
@@ -614,7 +733,7 @@ namespace VKiPT.Utilities
                         plan.DirectExtend=true;
                     }
                     plans.Add(plan);
-                    L($"План ID {f.Id.Value}: смещение {U.ToMm(g.Offset):0}; угол {P(plan.Corner)}; новая {P(plan.Start)} → {P(plan.End)}");
+                    L($"План ID {f.Id.Value}: смещение {U.ToMm(g.Offset):0}; индивидуальный уклон {plan.IndividualSlope*1000:0.###}‰; угол {P(plan.Corner)}; новая {P(plan.Start)} → {P(plan.End)}");
                 }
 
                 // Create new cross-element dependencies outside dynamic update.
@@ -626,6 +745,11 @@ namespace VKiPT.Utilities
                     L("DEFER fitting: "+n.Id.Value+"; build after native transaction");
                     return;
                 }
+                // The manually drawn leader and its preceding pipe may not be
+                // inadvertently reconnected by Revit while building followers.
+                var leaderIds=lead==null?new[]{n.Id}:new[]{n.Id,lead.Id};
+                var leaderTopology=ConnectorTopologySnapshot.Capture(doc,leaderIds);
+                var leaderMembers=leaderIds.Distinct().Select(id=>Capture((Pipe)doc.GetElement(id))).ToList();
                 // A failed fitting rolls back all followers.
                 using(var tx=new SubTransaction(doc))
                 {
@@ -651,7 +775,7 @@ namespace VKiPT.Utilities
                             stage="ID "+f.Pipe.Id.Value+": подрезка или удлинение до поворота";
                             (f.Pipe.Location as LocationCurve).Curve=f.EndFirst?Line.CreateBound(f.Corner,f.Far):Line.CreateBound(f.Far,f.Corner);
                             doc.Regenerate();
-                            var cf=Nearest(f.Pipe,f.Corner);var cn=Nearest(f.NewPipe,f.Start);
+                            var cf=ConnectorAt(f.Pipe,f.Corner,tol);var cn=ConnectorAt(f.NewPipe,f.Start,tol);
                             Require(cf!=null&&cn!=null&&!cf.IsConnected&&!cn.IsConnected,"Конец ведомой занят после изменения геометрии.");
                             if(Math.Abs(f.Corner.Z-f.Start.Z)<=tol)
                             {
@@ -672,8 +796,8 @@ namespace VKiPT.Utilities
                                 f.Vertical=Pipe.Create(doc,f.System,f.Type,f.Level,f.Corner,f.Start);
                                 CopyPipeProperties(doc,f.Pipe,f.Vertical,f.Diameter);
                                 doc.Regenerate();
-                                AddElbow(doc,f,Nearest(f.Pipe,f.Corner),Nearest(f.Vertical,f.Corner));
-                                AddElbow(doc,f,Nearest(f.Vertical,f.Start),Nearest(f.NewPipe,f.Start));
+                                AddElbow(doc,f,ConnectorAt(f.Pipe,f.Corner,tol),ConnectorAt(f.Vertical,f.Corner,tol));
+                                AddElbow(doc,f,ConnectorAt(f.Vertical,f.Start,tol),ConnectorAt(f.NewPipe,f.Start,tol));
                             }
                         }
                         doc.Regenerate();
@@ -683,27 +807,32 @@ namespace VKiPT.Utilities
                             var line=LineOf(f.NewPipe);
                             Require(line!=null&&OnAxis(line.GetEndPoint(0),f.Start,f.End,tol)&&OnAxis(line.GetEndPoint(1),f.Start,f.End,tol),
                                 $"ID {f.Pipe.Id.Value}: фитинг исказил ось новой трубы.");
-                            Require(Nearest(f.NewPipe,f.End).Origin.DistanceTo(f.End)<=tol,"Фитинг сместил дальний конец новой трубы.");
-                            Require(Math.Abs(f.NewPipe.Diameter-f.Diameter)<=U.Mm(0.01),"Изменился диаметр ведомой.");
+                            Require(ConnectorAt(f.NewPipe,f.End,tol)!=null,"Фитинг сместил дальний конец новой трубы.");
+                            Require(MultiBuildIntegrity.MatchesIndividualSlope(Point(line.GetEndPoint(0)),Point(line.GetEndPoint(1)),Point(f.End-f.Start),f.IndividualSlope),
+                                "Фитинг изменил индивидуальный уклон новой трубы.");
+                            Require(MultiBuildIntegrity.MatchesOffset(Point(line.GetEndPoint(0)),Point(line.GetEndPoint(1)),Point(ns),Point(neEnd),f.Offset,tol),
+                                "Изменилась межосевая дистанция ведомой трубы.");
+                            Require(Math.Abs(f.NewPipe.Diameter-f.Diameter)<=U.Mm(0.01)&&f.NewPipe.GetTypeId()==f.Type&&SystemType(f.NewPipe)==f.System,"Изменились диаметр, тип или система ведомой.");
                             if(o.Connect)
                             {
                                 var oldLine=LineOf(f.Pipe);
                                 Require(oldLine!=null&&OnAxis(oldLine.GetEndPoint(0),f.Far,f.Corner,tol)&&OnAxis(oldLine.GetEndPoint(1),f.Far,f.Corner,tol),
                                     "Фитинг исказил исходную ось.");
-                                var far=Nearest(f.Pipe,f.Far);
-                                Require(far!=null&&far.Origin.DistanceTo(f.Far)<=tol,"Сместился дальний конец исходной трубы.");
-                                var refs=PhysicalRefs(far);
-                                Require(refs.Count==f.FarRefs.Count&&f.FarRefs.All(x=>refs.Any(y=>x.Item1==y.Item1&&x.Item2==y.Item2&&x.Item3.DistanceTo(y.Item3)<=tol)),
-                                    "Изменилось исходное подключение.");
-                                var allowed=f.JoinIds.Concat(f.Vertical==null?new ElementId[0]:new[]{f.Vertical.Id});
-                                Require(f.DirectExtend||HasPath(f.Pipe,f.NewPipe,allowed),"Не подтверждено подключение новой трубы.");
+                                Require(MultiBuildIntegrity.MatchesIndividualSlope(Point(oldLine.GetEndPoint(0)),Point(oldLine.GetEndPoint(1)),Point(f.OldEnd-f.Far),f.IndividualSlope),
+                                    "Изменился индивидуальный уклон исходной трубы.");
+                                var far=ConnectorAt(f.Pipe,f.Far,tol);
+                                Require(far!=null,"Сместился дальний конец исходной трубы.");
+                                Require(SameRefs(f.FarRefs,PhysicalRefs(far),tol),"Изменилось исходное подключение.");
                             }
+                            VerifyFollowerTopology(doc,f,o.Connect,tol);
                         }
-                        Require(Nearest(n,a).Origin.DistanceTo(a)<=tol&&Nearest(n,b).Origin.DistanceTo(b)<=tol,
-                            "Изменилась начерченная ведущая труба.");
+                        Require(ConnectorAt(n,a,tol)!=null&&ConnectorAt(n,b,tol)!=null,"Изменилась начерченная ведущая труба.");
+                        leaderTopology.Verify(doc);
+                        Require(leaderMembers.All(m=>MemberMatches(doc,m,tol)),"Изменено положение или свойства ведущей трубы.");
                         Require(plans.Count+1==_members.Count,"Неполный пучок.");
                         nextMembers=new List<BundleMember>{Capture(n)};
                         nextMembers.AddRange(plans.Select(f=>Capture(f.NewPipe)));
+                        nextProof=new ContinuationProof(doc,leaderIds.Concat(plans.SelectMany(f=>new[]{f.Pipe.Id,f.NewPipe.Id}.Concat(f.JoinIds).Concat(f.Vertical==null?new ElementId[0]:new[]{f.Vertical.Id}))));
                         Require(tx.Commit()==TransactionStatus.Committed,"Revit не подтвердил построение.");
                     }
                     catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
@@ -718,7 +847,7 @@ namespace VKiPT.Utilities
                 _previousMembers=new List<BundleMember>(_members);
                 _members=nextMembers;
                 _bundle=_members.Select(m=>m.Id).ToList();
-                _tentative=true;
+                _tentative=true;_tentativeProof=nextProof;_previousBuilt=Built;
                 Built+=plans.Count;
                 L($"SUCCESS: пучок {string.Join(", ",_bundle.Select(id=>id.Value))}");
             }

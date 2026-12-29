@@ -44,6 +44,11 @@ namespace VKiPT.Utilities
         public string Existing;   // номер самого нижнего пронумерованного участка
         public double ExistingZ = double.PositiveInfinity;
         public bool ExistingConflict;
+        public long ExistingAnchorId;
+        public List<long> AmbiguousNumberIds=new List<long>();
+        public List<string> AmbiguousValues=new List<string>();
+        public List<string> ReadableNumberValues=new List<string>();
+        internal bool PreserveAllReadNumbers;
         public string NewValue;
         public IEnumerable<Element> Elements => Nodes.SelectMany(n => n.Elements);
         public IEnumerable<Pipe> Pipes => Elements.OfType<Pipe>();
@@ -71,6 +76,7 @@ namespace VKiPT.Utilities
         public Dictionary<ElementId, RiserColumn> ColumnOf = new Dictionary<ElementId, RiserColumn>();
         public List<RiserNode> Nodes = new List<RiserNode>();
         public List<string> Warnings = new List<string>();
+        public HashSet<RiserColumn> AmbiguousParents = new HashSet<RiserColumn>();
 
         readonly Document _doc;
         readonly RiserModelOptions _o;
@@ -135,14 +141,21 @@ namespace VKiPT.Utilities
                 {
                     if (c.ConnectorType == ConnectorType.Logical || c.Domain != Domain.DomainPiping || !c.IsConnected) continue;
                     XYZ pt;
-                    try { pt = c.Origin; } catch { continue; }
-                    foreach (Connector r in c.AllRefs)
+                    try { pt=c.Origin; }
+                    catch(Exception ex){throw new InvalidOperationException("Не удалось определить координаты подключённого коннектора элемента ID "+e.Id.Value+". Топология не подтверждена.",ex);}
+                    bool confirmed=false;
+                    foreach(Connector r in c.AllRefs)
                     {
-                        if (r.ConnectorType == ConnectorType.Logical || r.Domain != Domain.DomainPiping || !c.IsConnectedTo(r)) continue;
-                        Element o = r.Owner;
-                        if (o == null || o.Id == e.Id || !_all.ContainsKey(o.Id)) continue;
-                        list.Add((o.Id, pt));
+                        if(r==null||r.ConnectorType==ConnectorType.Logical||r.Domain!=Domain.DomainPiping||!c.IsConnectedTo(r))continue;
+                        Element o=r.Owner;
+                        if(o==null)continue;
+                        bool sameDocument=Equals(o.Document,_doc);
+                        if(sameDocument&&o.Id==e.Id)continue;
+                        confirmed=true; // fixture or foreign document is a boundary, not a local graph edge
+                        if(!sameDocument||!_all.ContainsKey(o.Id))continue;
+                        list.Add((o.Id,pt));
                     }
+                    if(!confirmed)throw new InvalidOperationException("У подключённого коннектора элемента ID "+e.Id.Value+" не подтверждена физическая ссылка. Нумерация не начата.");
                 }
                 _adj[e.Id] = list;
             }
@@ -250,6 +263,7 @@ namespace VKiPT.Utilities
             // topology analysis so a short upper continuation is not lost.
             var risers = Columns.OrderBy(c=>c.ZMin).ThenBy(c=>c.Pipes.Min(p=>p.Id.Value)).ToList();
             var parentOf = new Dictionary<RiserColumn, (RiserColumn par, double z, double dist)>();
+            var possibleParents = new Dictionary<RiserColumn, Dictionary<RiserColumn,RiserParentPolicy.Candidate<RiserColumn>>>();
             var terminalCandidates=new HashSet<Tuple<RiserColumn,RiserColumn>>();
             double maxOff = U.Mm(_o.MaxOffsetMm);
 
@@ -276,9 +290,10 @@ namespace VKiPT.Utilities
                                 if (B.System == A.System && B.ZMin > A.ZMin+U.Mm(50) && B.ZMin >= pt.Z - zTol)
                                 {
                                     if(pt.Z>=A.ZMax-endTol)terminalCandidates.Add(Tuple.Create(A,B));
-                                    if(!parentOf.TryGetValue(B, out var old) || d < old.dist ||
-                                        (Math.Abs(d - old.dist) < 1e-6 && pt.Z < old.z))
-                                        parentOf[B] = (A, pt.Z, d);
+                                    if(!possibleParents.TryGetValue(B,out var parents))
+                                        possibleParents[B]=parents=new Dictionary<RiserColumn,RiserParentPolicy.Candidate<RiserColumn>>();
+                                    if(!parents.TryGetValue(A,out var old)||RiserParentPolicy.Better(d,pt.Z,old.Distance,old.Z))
+                                        parents[A]=new RiserParentPolicy.Candidate<RiserColumn>(A,pt.Z,d);
                                 }
                                 continue; // через другие стояки не проходим
                             }
@@ -290,6 +305,24 @@ namespace VKiPT.Utilities
                                 if (!best.TryGetValue(nb, out double bd) || nd < bd) { best[nb] = nd; queue.Enqueue(nb); }
                         }
                     }
+            }
+
+            // The old first-wins tie assigned B to whichever parent happened
+            // to be enumerated earlier. Keep the existing ranking for a unique
+            // parent, but exclude an unresolved merge from numbering rather
+            // than renumbering it as a new independent riser.
+            foreach(var pair in possibleParents)
+            {
+                var best=RiserParentPolicy.Best(pair.Value.Values);
+                if(best.Count==1)
+                    parentOf[pair.Key]=(best[0].Parent,best[0].Z,best[0].Distance);
+                else
+                {
+                    AmbiguousParents.Add(pair.Key);
+                    long child=pair.Key.Pipes.Min(p=>p.Id.Value);
+                    string parents=string.Join(", ",best.Select(x=>x.Parent.Pipes.Min(p=>p.Id.Value)).OrderBy(x=>x).Take(12));
+                    Warnings.Add("Неоднозначный родитель стояка: труба ID "+child+"; возможные родители ID "+parents+". Этот стояк и его ветви не перенумеровываются.");
+                }
             }
 
             // Promote short terminal continuations across physical offsets.
@@ -464,8 +497,12 @@ namespace VKiPT.Utilities
                 if (e is MEPCurve mc) set = mc.ConnectorManager?.Connectors;
                 else if (e is FamilyInstance fi) set = fi.MEPModel?.ConnectorManager?.Connectors;
             }
-            catch { }
-            if (set == null) yield break;
+            catch(Exception ex){throw new InvalidOperationException("Не удалось прочитать коннекторы элемента ID "+e.Id.Value+". Нумерация не начата.",ex);}
+            if(set==null)
+            {
+                if(e is MEPCurve)throw new InvalidOperationException("Нет диспетчера коннекторов трубы ID "+e.Id.Value+". Нумерация не начата.");
+                yield break;
+            }
             foreach (Connector c in set) yield return c;
         }
     }

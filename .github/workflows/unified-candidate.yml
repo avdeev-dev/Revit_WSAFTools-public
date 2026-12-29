@@ -28,10 +28,15 @@ jobs:
       - run: dotnet run --project tools/network-tests/NetworkTests.csproj -c Release
       - run: dotnet run --project tools/model-safety-tests/ModelSafetyTests.csproj -c Release
       - run: python3 tools/model-safety-tests/source_audit.py
+      - run: dotnet run --project tools/multibuild-safety-tests/MultiBuildSafetyTests.csproj -c Release
+      - run: python3 tools/multibuild-safety-tests/source_audit.py
+      - run: dotnet run --project tools/riser-safety-tests/RiserSafetyTests.csproj -c Release
+      - run: python3 tools/riser-safety-tests/source_audit.py
       - run: python3 tools/update2/gws-progress-audit.py
       - run: python3 tools/update2/legend-placement-audit.py
       - run: python3 tools/update2/opening-placement-audit.py
       - run: python3 tools/update2/vf-scope-audit.py
+      - run: python3 tools/update2/export-safety-audit.py
       - run: dotnet run --project tools/section-return-tests/SectionReturnTests.csproj -c Release
       - run: python3 tools/section-return-tests/source_audit.py
       - run: dotnet run --project tools/parameter-preview-tests/ParameterPreviewTests.csproj -c Release

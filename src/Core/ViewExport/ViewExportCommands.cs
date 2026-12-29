@@ -26,7 +26,7 @@ namespace VKiPT.Utilities
             {
                 var o = ViewExportOptions.Load();
                 var views = ViewExportService.TargetViews(uidoc);
-                if (views.Count == 0) { TaskDialog.Show(title, "Активный вид нельзя напечатать. Откройте план, разрез, фасад, 3D-вид или чертёжный вид."); return Result.Cancelled; }
+                if (views.Count == 0) { TaskDialog.Show(title, "Выбранные виды или активный вид нельзя напечатать. Откройте план, разрез, фасад, 3D-вид или чертёжный вид."); return Result.Cancelled; }
                 // окно проводника: куда выгружать (можно отключить в настройках экспорта)
                 if (!ViewExportFolderPicker.Ask(data.Application, o, title, views,true)) return Result.Cancelled;
                 var paths = ViewExportService.ExportPdfFiles(uidoc.Document, views, o);
@@ -51,14 +51,14 @@ namespace VKiPT.Utilities
             {
                 var o = ViewExportOptions.Load();
                 var views = ViewExportService.TargetViews(uidoc);
-                if (views.Count == 0) { TaskDialog.Show(title, "Активный вид нельзя выгрузить. Откройте план, разрез, фасад, 3D-вид или чертёжный вид."); return Result.Cancelled; }
+                if (views.Count == 0) { TaskDialog.Show(title, "Выбранные виды или активный вид нельзя выгрузить. Откройте план, разрез, фасад, 3D-вид или чертёжный вид."); return Result.Cancelled; }
                 // окно проводника: куда выгружать (можно отключить в настройках экспорта)
                 if (!ViewExportFolderPicker.Ask(data.Application, o, title, views)) return Result.Cancelled;
                 var problems = new List<string>();
                 var files = ViewExportService.ExportDwg(uidoc.Document, views, o, problems);
                 if (files.Count > 0 && o.OpenFolder) ViewExportService.OpenFolder(files[0]);
                 if (problems.Count > 0 || files.Count == 0 || !o.OpenFolder)
-                    TaskDialog.Show(title, $"Выгружено файлов: {files.Count}" + (files.Count > 0 ? $" — {System.IO.Path.GetDirectoryName(files[0])}" : "") +
+                    TaskDialog.Show(title, $"Выгружено основных DWG: {files.Count}" + (files.Count > 0 ? $" — {System.IO.Path.GetDirectoryName(files[0])}" : "") +
                                            (problems.Count > 0 ? "\n\n" + string.Join("\n", problems) : ""));
                 return files.Count > 0 ? Result.Succeeded : Result.Failed;
             }
@@ -119,7 +119,7 @@ namespace VKiPT.Utilities
             var cmbDwgLinks=Combo(dwg,"Связанные модели",new[]{"в одном файле","внешними ссылками (отдельные DWG)","не выводить"},Math.Max(0,Math.Min(2,o.DwgLinks)));
             var cbPcp=Check(dwg,"Удалять созданные файлы .pcp",o.DeletePcp);
             var cbCompact=Check(dwg,"Компактный DWG: свойства по слою, сетки вместо ACIS-тел, без фона штриховок",o.DwgCompact);
-            if(!string.IsNullOrEmpty(o.LastDwg))Label(dwg,"Последний DWG: "+o.LastDwg);
+            if(!string.IsNullOrEmpty(o.LastDwg))Label(dwg,"Последний комплект DWG (включая зависимости): "+o.LastDwg);
             Label(dwg,"Слои, цвета и шрифты — из настройки проекта. Каждый вид — отдельный файл.");
             var pages=new UIElement[]{d.Scroll(d.Panel(common)),d.Scroll(d.Panel(pdf)),d.Scroll(d.Panel(dwg))};
             nav.Changed+=i=>host.Content=pages[i];host.Content=pages[0];d.SetBody(root);d.SetActions("Сохранить",()=>true);

@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/Core/Common/ModelEditSafety.cs" Link="ModelEditSafety.cs" />
+  <Compile Include="../../src/Core/Insulation/AutoInsPolicy.cs" Link="AutoInsPolicy.cs" />
   </ItemGroup>
 </Project>

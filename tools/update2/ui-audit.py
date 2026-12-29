@@ -14,7 +14,8 @@ if 'CreateRibbonPanel(TabName, "Условные обозначения")' not i
 test_panels = re.search(r'TestPanels\s*=\s*new HashSet<string>[^;]*;', app_source, re.S)
 if not test_panels or '"Условные обозначения"' in test_panels.group(0):
     raise SystemExit("System legend panel must remain visible outside Test mode")
-if "RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM" not in insulation_source:
+insulation_read = (root / "src/Core/Insulation/InsulationService.cs").read_text(encoding="utf-8-sig")
+if "SelectMany(InsulationData.RuleAbbrevs)" not in insulation_source or "RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM" not in insulation_read:
     raise SystemExit("Auto-insulation systems must use Revit's system abbreviation parameter")
 registry_source = (root / "src/Shared/ToolsRegistryCatalog.cs").read_text(encoding="utf-8-sig")
 experimental = re.search(r'Experimental\s*=\s*new HashSet<string>[^;]*;', registry_source, re.S)

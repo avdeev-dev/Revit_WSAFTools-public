@@ -91,7 +91,7 @@ namespace VKiPT.Utilities.GwsLength
                 lineOverrides.SetCutLineWeight(route.LowerBoundOnly?1:4);
                 // A lower bound is not a route: only annotate the fixture,
                 // never draw a fictitious line through shafts/obstacles.
-                bool drawGeometry=compliant||settings.DrawAllRoutes;
+                bool drawGeometry=(compliant||settings.DrawAllRoutes)&&route.VerticalEvidence!=VerticalAxisEvidence.Blocked;
                 var points = (drawGeometry?route.Plan?.Points:null)??new List<RoutePoint>{
                     new RoutePoint(ToMm(route.Fixture.Point.X),ToMm(route.Fixture.Point.Y))};
                 for (int i = 1; i < points.Count; i++)
@@ -109,8 +109,10 @@ namespace VKiPT.Utilities.GwsLength
                 // The leader end is on the drawn route, not on the displaced text.
                 XYZ leaderEnd=RouteAnchor(points,z);
                 XYZ labelPoint=leaderEnd+right*Mm(7*Math.Max(1,view.Scale))+up*Mm(4*Math.Max(1,view.Scale));
-                string statusText=compliant?"Допустимо":route.LowerBoundOnly?"Мин. "+Format(route.TotalMm)+" м; НЕ трасса":
-                    route.Unverified?"КР не подтверждён":excess?"Превышение":"Длинный маршрут; минимум не доказан";
+                string statusText=compliant?"Допустимо по оценке":route.LowerBoundOnly?"Мин. "+Format(route.TotalMm)+" м; НЕ трасса"+
+                    (route.VerticalEvidence==VerticalAxisEvidence.Blocked?"; коллизия вертикали":""):
+                    route.VerticalEvidence==VerticalAxisEvidence.Unknown?"Вертикаль не подтверждена":
+                    route.SlabUnverified?"КР не подтверждён":excess?"Превышение":"Длинный маршрут; минимум не доказан";
                 string text=(route.LowerBoundOnly?statusText:Format(route.TotalMm)+" м — "+statusText)+
                     (compliant?"\nШ ":"\nНе назначен; Ш ")+route.Shaft.Element.Id.Value+" · лот "+route.Shaft.LotNumber+
                     (compliant?"":"; прибор "+route.Fixture.ElementId)+

@@ -21,7 +21,7 @@ namespace VKiPT.Utilities
         TextBlock _count;
         bool closed;
         internal List<long> Picked{get;private set;}=new List<long>();
-        static readonly string[] Headers={"Группа","ID элемента","Категория","Имя","Порты","Открытые","Границы","Не определено"};
+        static readonly string[] Headers={"Группа","ID элемента","Категория","Имя","Порты","Открытые","Границы","Не определено","Односторонние"};
         internal NetworkReportForm(NetworkSnapshot s){_snapshot=s;}
         internal Forms.DialogResult ShowDialog(Forms.IWin32Window owner)
         {
@@ -40,11 +40,12 @@ namespace VKiPT.Utilities
             var heading=_window.Text("Сводка анализа",17);heading.FontWeight=FontWeights.SemiBold;top.Children.Add(heading);
             top.Children.Add(_window.Text(s.Scope,12,_window.Muted));
             top.Children.Add(_window.Text("Элементов: "+s.Nodes.Count+" · Групп: "+s.Groups+" · Связей: "+s.Edges+" · Открытых концов: "+s.Nodes.Sum(n=>n.Open)+" · Границ: "+s.Nodes.Sum(n=>n.Boundary)));
-            top.Children.Add(_window.Text((s.Incomplete?"Неполные данные: группы предварительные. ":"")+"Граф соседства, не расчёт потоков. Открытый конец может быть допустимым.",12,_window.Muted));
+            top.Children.Add(_window.Text((s.Provisional?"Неполные или односторонние данные: группы предварительные. ":"")+"Граф соседства, не расчёт потоков. Открытый конец может быть допустимым.",12,_window.Muted));
+            if(s.OneSidedPairs.Count>0)top.Children.Add(_window.Text("Односторонне прочитанных связей: "+s.OneSidedPairs.Count+". Взаимность не подтверждена; это не доказанный разрыв.",12,_window.Muted));
             var filters=new DockPanel();
             _count=_window.Text("",12,_window.Muted);DockPanel.SetDock(_count,Dock.Right);filters.Children.Add(_count);
             _filter=_window.Check("Только наблюдения",false);filters.Children.Add(_filter);top.Children.Add(filters);
-            var summary=_window.Panel(top);DockPanel.SetDock(summary,Dock.Top);root.Children.Add(summary);
+            var summary=_window.ScrollSection(_window.Panel(top),root,0.40);DockPanel.SetDock(summary,Dock.Top);root.Children.Add(summary);
             var actions=new WrapPanel();
             actions.Children.Add(MakeButton("Выделить элемент",()=>Choose(false),true));
             actions.Children.Add(MakeButton("Выделить группу",()=>Choose(true)));
@@ -53,8 +54,8 @@ namespace VKiPT.Utilities
             var close=MakeButton("Закрыть",()=>_window.Close());close.IsCancel=true;actions.Children.Add(close);
             DockPanel.SetDock(actions,Dock.Bottom);root.Children.Add(actions);
             _grid=FluentTable.Create(_window);_grid.IsReadOnly=true;_grid.CanUserSortColumns=false;_grid.SelectionMode=DataGridSelectionMode.Single;
-            string[] props={nameof(Row.Group),nameof(Row.Id),nameof(Row.Category),nameof(Row.Name),nameof(Row.Ports),nameof(Row.Open),nameof(Row.Boundary),nameof(Row.Unknown)};
-            double[] widths={70,116,150,240,76,90,84,120};
+            string[] props={nameof(Row.Group),nameof(Row.Id),nameof(Row.Category),nameof(Row.Name),nameof(Row.Ports),nameof(Row.Open),nameof(Row.Boundary),nameof(Row.Unknown),nameof(Row.OneSided)};
+            double[] widths={70,116,150,240,76,90,84,120,112};
             for(int i=0;i<Headers.Length;i++)
             {
                 var col=FluentTable.TextColumn(_window,Headers[i],props[i],1,true,widths[i]);col.Width=new DataGridLength(widths[i]);
@@ -76,6 +77,7 @@ namespace VKiPT.Utilities
             public int Open=>Node.Open;
             public int Boundary=>Node.Boundary;
             public int Unknown=>Node.Unknown;
+            public int OneSided=>Node.OneSided;
         }
         Button MakeButton(string title,Action action,bool primary=false)
         {
@@ -83,7 +85,7 @@ namespace VKiPT.Utilities
             b.Click+=(o,e)=>{try{action();}catch(Exception ex){CrashLog.Write(ex,"анализ сетей: окно");MessageBox.Show(_window,ex.Message,_window.Title);}};
             return b;
         }
-        static object[] Cells(NetworkNode n)=>new object[]{n.Group,n.Id.ToString(CultureInfo.InvariantCulture),n.Category,n.Name,n.Ports,n.Open,n.Boundary,n.Unknown};
+        static object[] Cells(NetworkNode n)=>new object[]{n.Group,n.Id.ToString(CultureInfo.InvariantCulture),n.Category,n.Name,n.Ports,n.Open,n.Boundary,n.Unknown,n.OneSided};
         void RefreshRows()
         {
             var rows=_snapshot.Nodes.Where(n=>_filter.IsChecked!=true||n.Observation).OrderBy(n=>n.Group).ThenBy(n=>n.Id).Select(n=>new Row{Node=n}).ToList();
@@ -119,8 +121,10 @@ namespace VKiPT.Utilities
                 summary.Add("Открытых концов", _snapshot.Nodes.Sum(n => n.Open));
                 summary.Add("Границ области", _snapshot.Nodes.Sum(n => n.Boundary));
                 summary.Add("Неполные данные", _snapshot.Incomplete ? "Да" : "Нет");
+                summary.Add("Односторонне прочитанные пары",_snapshot.OneSidedPairs.Count);
+                summary.Add("Группы предварительные",_snapshot.Provisional?"Да":"Нет");
                 summary.Add("Ограничение", "Граф соседства, не гидравлическая связность. Открытые концы — наблюдения.");
-                var nodes = new XSheet { Name = "Элементы", Widths = new[] { 10.0, 24, 25, 45, 12, 12, 12, 16 } };
+                var nodes = new XSheet { Name = "Элементы", Widths = new[] { 10.0, 24, 25, 45, 12, 12, 12, 16, 16 } };
                 nodes.Add(Headers.Cast<object>().ToArray());
                 foreach (var n in _snapshot.Nodes.OrderBy(n => n.Group).ThenBy(n => n.Id))
                 {
@@ -132,15 +136,20 @@ namespace VKiPT.Utilities
                 notes.Add("ID элемента", "Статус", "Описание", "X, мм (внутр.)", "Y, мм (внутр.)", "Z, мм (внутр.)");
                 foreach (var n in _snapshot.Notes)
                     notes.Add(new XCell(n.Id.ToString(CultureInfo.InvariantCulture), XlsxWriter.Text), n.State, n.Detail, n.X, n.Y, n.Z);
-                var edges = new XSheet { Name = "Связи", Widths = new[] { 24.0, 24.0 } };
-                edges.Add("ID A", "ID B");
+                var edges = new XSheet { Name = "Связи", Widths = new[] { 24.0, 24.0, 64.0 } };
+                edges.Add("ID A", "ID B", "Подтверждение");
+                var oneSided=new HashSet<Tuple<long,long>>(_snapshot.OneSidedPairs);
                 var ids = new HashSet<long>(_snapshot.Nodes.Select(n => n.Id));
                 var pairs = new HashSet<Tuple<long, long>>();
                 foreach (var n in _snapshot.Nodes)
                     foreach (long other in n.Links)
                         if (other != n.Id && ids.Contains(other)) pairs.Add(Tuple.Create(Math.Min(n.Id, other), Math.Max(n.Id, other)));
                 foreach (var pair in pairs.OrderBy(p => p.Item1).ThenBy(p => p.Item2))
-                    edges.Add(new XCell(pair.Item1.ToString(CultureInfo.InvariantCulture), XlsxWriter.Text), new XCell(pair.Item2.ToString(CultureInfo.InvariantCulture), XlsxWriter.Text));
+                {
+                    string state=oneSided.Contains(pair)?"Односторонне прочитана A → B":
+                        oneSided.Contains(Tuple.Create(pair.Item2,pair.Item1))?"Односторонне прочитана B → A":"Взаимная";
+                    edges.Add(new XCell(pair.Item1.ToString(CultureInfo.InvariantCulture), XlsxWriter.Text),new XCell(pair.Item2.ToString(CultureInfo.InvariantCulture), XlsxWriter.Text),state);
+                }
                 var gaps = new XSheet { Name = "Возможные разрывы", Widths = new[] {24.0,12,24,12,16,16,16,16,16} };
                 gaps.Add("ID A","Порт A","ID B","Порт B","Зазор, мм","Смещение, мм","Угол, °","Варианты A","Варианты B");
                 var result = _snapshot.Gaps;

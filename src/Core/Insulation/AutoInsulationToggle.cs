@@ -44,14 +44,19 @@ namespace VKiPT.Utilities
                               (rules.Rules.Count > 10 ? $"\n… и ещё {rules.Rules.Count - 10}" : "") +
                               $"\n\nФитинги и арматура: {(rules.Fittings ? "да" : "нет")}; пересчёт при смене диаметра, типа, системы: {(rules.Update ? "да" : "нет")}.";
                 }
+                var overlaps = InsulationPolicy.Overlaps(rules.Rules);
+                if (overlaps.Count > 0)
+                    summary += "\nПересечения разных правил (первая строка имеет приоритет): " +
+                        string.Join(", ", overlaps.Select(p => p.first + " → " + p.later)) + (overlaps.Count == 20 ? " (до 20)" : "");
+                if (!rules.Valid) summary += "\nОбнаружены неверные сохранённые правила. Сначала исправьте настройки.";
                 var td = new TaskDialog(title)
                 {
                     MainIcon = TaskDialogIcon.TaskDialogIconWarning,
                     MainInstruction = "Проверьте правильность настройки автоизоляции",
-                    MainContent = summary + "\n\nПосле включения каждая новая труба будет получать изоляцию по этим правилам, пока вы не выключите кнопку.",
+                    MainContent = summary + "\n\nИзоляция создаётся по согласованному правилу; ручная или изменённая изоляция и неоднозначные элементы сохраняются.",
                     CommonButtons = TaskDialogCommonButtons.Cancel
                 };
-                if (rules.Rules.Count > 0)
+                if (rules.Rules.Count > 0 && rules.Valid)
                     td.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Включить автоизоляцию", "Правила проверены — работать по ним.");
                 td.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Открыть настройки…", "Посмотреть и поправить правила.");
                 var res = td.Show();

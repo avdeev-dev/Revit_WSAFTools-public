@@ -284,18 +284,28 @@ namespace VKiPT.Utilities.GwsLength
                     "Назначено приборов уникальным шахтам: "+analysis.Assignments.Count+"\n" +
                     "Показано расчётных/диагностических пар: "+rendered.DisplayedRoutes+"; отметок непроверенных шахт: "+rendered.UnknownShaftNotes+"; приборов без расчётной пары: "+rendered.UnpairedFixtureNotes+"\n" +
                     "Диагностических результатов (включая нижние границы): "+analysis.Shafts.Sum(x=>x.DiagnosticRoutes.Count)+"\n" +
-                    "Зелёным: допустимые маршруты (если включено отображение).\n" +
+                    "Зелёным: допустимо по расчётной оценке (без полной 3D проверки диаметра, зазора и подвода).\n" +
                     "Приборов без допустимого маршрута: " + analysis.Unserved.Count + "\n" +
                     "Красным: подтверждённое превышение — " + rendered.FailedShafts + "\n" +
-                    "Оранжевым: результат не определён — " + analysis.UnknownShaftIds.Count + "\n" +
+                    "Оранжевым: результат или вертикальная ось не подтверждены — " + analysis.UnknownShaftIds.Count + "\n" +
                     "Построено сегментов трасс: " + rendered.Lines + "; прямые диагностические линии не строятся"+"; подписей: " + rendered.Notes + "\n" +
                     "Фильтр: " + rendered.FilterName +
                     shaftDetails + assignments + unserved + issues + warnings + (report==null?"":"\n\nПодробный расчёт: "+report)
             };
-            if(report!=null)dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,"Открыть подробный отчёт");
-            if(dialog.Show()==TaskDialogResult.CommandLink1)
+            if(report!=null)
             {
-                try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo{FileName=report,UseShellExecute=true});}
+                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,"Открыть подробный отчёт");
+                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2,"Открыть папку с отчётом");
+            }
+            var action=dialog.Show();
+            if(report!=null&&(action==TaskDialogResult.CommandLink1||action==TaskDialogResult.CommandLink2))
+            {
+                try
+                {
+                    string path=action==TaskDialogResult.CommandLink2?System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(report)):report;
+                    if(action==TaskDialogResult.CommandLink2&&!System.IO.Directory.Exists(path))throw new System.IO.DirectoryNotFoundException(path);
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo{FileName=path,UseShellExecute=true});
+                }
                 catch(Exception ex){TaskDialog.Show(Title,"Отчёт сохранён: "+report+"\n"+ex.Message);}
             }
         }
