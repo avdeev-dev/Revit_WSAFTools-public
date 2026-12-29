@@ -93,8 +93,14 @@ namespace VKiPT.Utilities.Network
                 }
             }
             Check(watch);
-            NetworkGraph.Assign(s);
-            s.Gaps = NetworkGapSearch.Find(s.GapEnds);
+            s.ReadMilliseconds=watch.ElapsedMilliseconds;
+            NetworkGraph.Assign(s,()=>Check(watch));
+            Check(watch);
+            long graphEnd=watch.ElapsedMilliseconds;
+            s.GraphMilliseconds=graphEnd-s.ReadMilliseconds;
+            s.Gaps = NetworkGapSearch.Find(s.GapEnds,()=>Check(watch));
+            Check(watch);
+            s.GapMilliseconds=watch.ElapsedMilliseconds-graphEnd;
             s.GapEnds.Clear();
             return s;
         }

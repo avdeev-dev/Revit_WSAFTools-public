@@ -48,11 +48,11 @@ namespace VKiPT.Utilities
 
         // The global FilterNames.Find helper may rename a legacy filter. This lookup
         // is deliberately read-only so a refused preview cannot change any definition.
-        static ParameterFilterElement FindExisting(IEnumerable<ParameterFilterElement> all,string name,string oldName)
+        static ParameterFilterElement FindExisting(ILookup<string,ParameterFilterElement> all,string name,string oldName)
         {
             foreach(var candidate in new[]{name,oldName,"VF_"+FilterNames.Essence(name)}.Where(n=>!string.IsNullOrWhiteSpace(n)).Distinct())
             {
-                var f=all.FirstOrDefault(x=>x.Name==candidate);
+                var f=all[candidate].FirstOrDefault();
                 if(f!=null)return f;
             }
             return null;
@@ -64,7 +64,8 @@ namespace VKiPT.Utilities
             // filters, because either can have external consumers, including templates.
             var p=new ScopePreview();
             VfScopeGuard.ValidateTargets(doc,views);
-            var all=new FilteredElementCollector(doc).OfClass(typeof(ParameterFilterElement)).Cast<ParameterFilterElement>().ToList();
+            var all=new FilteredElementCollector(doc).OfClass(typeof(ParameterFilterElement)).Cast<ParameterFilterElement>()
+                .ToLookup(f=>f.Name,StringComparer.Ordinal);
             string name=sp.Name();
             bool inverse=sp.OnlyFiltered&&(sp.ByWorkset||sp.Family.Length>0||sp.Type.Length>0||sp.ParamRule!=null);
             p.Main=FindExisting(all,name,sp.RawName());

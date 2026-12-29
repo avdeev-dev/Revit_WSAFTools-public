@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <DefineConstants Condition="'$(BaselineSource)' != ''">$(DefineConstants);BASELINE_COMPARE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Shared/GwsRoutePlanner.cs" Link="GwsRoutePlanner.cs" />
+    <Compile Include="$(BaselineSource)" Condition="'$(BaselineSource)' != ''" Link="BaselinePlanner.cs" />
+  </ItemGroup>
+</Project>

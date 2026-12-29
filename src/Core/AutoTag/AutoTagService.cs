@@ -922,6 +922,8 @@ namespace VKiPT.Utilities
                 internal Reference Reference;
             }
             readonly List<FaceEntry> _faces=new List<FaceEntry>();
+            AnnotationBoundsIndex _faceBounds;
+            readonly AnnotationIndexGate _faceGate=new AnnotationIndexGate();
             readonly List<(XYZ a,double gx,double gy,double len,Reference r)> _grids=new List<(XYZ,double,double,double,Reference)>();
             AtOptions _o;
             public int Count => _faces.Count + _grids.Count;
@@ -1026,13 +1028,25 @@ namespace VKiPT.Utilities
                 return best;
             }
 
+            IEnumerable<FaceEntry> FaceCandidates(AnnotationBounds query)
+            {
+                // For short runs retain the original direct list scan, with no index
+                // allocation. Long runs build one immutable numeric index at most once.
+                if(!_faceGate.UseIndex(_faces.Count))return _faces;
+                if(_faceBounds==null)_faceBounds=new AnnotationBoundsIndex(_faces.Select(entry=>
+                    new AnnotationBounds(entry.X0,entry.Y0,entry.X1,entry.Y1)));
+                return _faceBounds.TryQuery(query,out var candidates,out _)
+                    ? candidates.Select(index=>_faces[index]) : _faces;
+            }
+
             (double t, Reference r, XYZ hit)? HitFace(XYZ p, XYZ d, double max)
             {
                 (double t, Reference r, XYZ hit)? best = null;
                 double sx0 = Math.Min(p.X, p.X + d.X * max), sx1 = Math.Max(p.X, p.X + d.X * max);
                 double sy0 = Math.Min(p.Y, p.Y + d.Y * max), sy1 = Math.Max(p.Y, p.Y + d.Y * max);
-                foreach(var entry in _faces)
+                foreach(var entry in FaceCandidates(new AnnotationBounds(sx0,sy0,sx1,sy1)))
                 {
+                    // Both direct and indexed paths keep the identical inclusive guard and original order.
                     if(entry.X1<sx0||entry.X0>sx1||entry.Y1<sy0||entry.Y0>sy1)continue;
                     XYZ n=entry.Normal;
                     double dn = n.DotProduct(d);

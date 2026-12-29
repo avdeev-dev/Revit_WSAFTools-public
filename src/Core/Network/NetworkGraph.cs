@@ -19,6 +19,8 @@ namespace VKiPT.Utilities.Network
         public readonly List<NetworkNode> Nodes = new List<NetworkNode>();
         public readonly List<NetworkNote> Notes = new List<NetworkNote>();
         public int Groups, Edges;
+        // Detached runtime measurement, -1 for an unmeasured test snapshot.
+        internal long ReadMilliseconds=-1, GraphMilliseconds=-1, GapMilliseconds=-1;
         public readonly List<Tuple<long,long>> OneSidedPairs=new List<Tuple<long,long>>();
         internal readonly List<GapEnd> GapEnds = new List<GapEnd>();
         internal int GapExcluded;
@@ -39,44 +41,78 @@ namespace VKiPT.Utilities.Network
     // Undirected element adjacency, not a hydraulic graph. No Revit API.
     internal static class NetworkGraph
     {
-        internal static void Assign(NetworkSnapshot s)
+        internal static void Assign(NetworkSnapshot s, Action checkBudget = null)
         {
-            var nodes = s.Nodes.ToDictionary(n => n.Id);
-            var adjacency = nodes.Keys.ToDictionary(id => id, id => new HashSet<long>());
-            s.OneSidedPairs.Clear();
-            foreach(var n in s.Nodes)n.OneSided=0;
-            foreach (var n in s.Nodes)
+            // Each input node already owns a deduplicated directed set. Union
+            // the observed undirected edges without building duplicate adjacency
+            // HashSets for every node. Reciprocal observations count once.
+            int count=s.Nodes.Count;
+            var index=new Dictionary<long,int>(count);
+            var parent=new int[count];
+            var rank=new byte[count];
+            var component=new int[count];
+            for(int i=0;i<count;i++)
             {
-                n.Group = 0;
-                foreach (long id in n.Links)
+                if((i&255)==0)checkBudget?.Invoke();
+                index.Add(s.Nodes[i].Id,i);
+                parent[i]=i;
+            }
+            int Find(int i)
+            {
+                while(parent[i]!=i){parent[i]=parent[parent[i]];i=parent[i];}
+                return i;
+            }
+            void Union(int first,int second)
+            {
+                int a=Find(first),b=Find(second);
+                if(a==b)return;
+                if(rank[a]<rank[b])parent[a]=b;
+                else
                 {
-                    if (id == n.Id || !nodes.ContainsKey(id)) continue;
-                    adjacency[n.Id].Add(id);
-                    adjacency[id].Add(n.Id);
-                    if(!nodes[id].Links.Contains(n.Id))
+                    parent[b]=a;
+                    if(rank[a]==rank[b])rank[a]++;
+                }
+            }
+
+            s.OneSidedPairs.Clear();
+            s.Groups=0;s.Edges=0;
+            foreach(var n in s.Nodes){n.OneSided=0;n.Group=0;}
+            int checks=0;
+            for(int i=0;i<count;i++)
+            {
+                if((i&255)==0)checkBudget?.Invoke();
+                var n=s.Nodes[i];
+                foreach(long id in n.Links)
+                {
+                    if((++checks&4095)==0)checkBudget?.Invoke();
+                    if(id==n.Id||!index.TryGetValue(id,out int peer))continue;
+                    var other=s.Nodes[peer];
+                    bool reciprocal=other.Links.Contains(n.Id);
+                    if(reciprocal)
+                    {
+                        if(n.Id>id)continue; // reciprocal pair already counted from its lower ID
+                    }
+                    else
                     {
                         s.OneSidedPairs.Add(Tuple.Create(n.Id,id));
-                        n.OneSided++;nodes[id].OneSided++;
+                        n.OneSided++;other.OneSided++;
                     }
+                    checked{s.Edges++;}
+                    Union(i,peer);
                 }
             }
             s.OneSidedPairs.Sort((a,b)=>a.Item1!=b.Item1?a.Item1.CompareTo(b.Item1):a.Item2.CompareTo(b.Item2));
-            s.Groups = 0;
-            s.Edges = adjacency.Values.Sum(a => a.Count) / 2;
-            var q = new Queue<long>();
-            foreach (var root in s.Nodes.OrderBy(n => n.Id))
+            // Preserve historic deterministic group numbers: first (smallest
+            // element ID) encountered in each undirected component defines it.
+            int ordered=0;
+            foreach(var n in s.Nodes.OrderBy(n=>n.Id))
             {
-                if (root.Group != 0) continue;
-                root.Group = ++s.Groups;
-                q.Enqueue(root.Id);
-                while (q.Count > 0)
-                    foreach (long next in adjacency[q.Dequeue()])
-                    {
-                        if (nodes[next].Group != 0) continue;
-                        nodes[next].Group = root.Group;
-                        q.Enqueue(next);
-                    }
+                if((ordered++&255)==0)checkBudget?.Invoke();
+                int root=Find(index[n.Id]);
+                if(component[root]==0)component[root]=++s.Groups;
+                n.Group=component[root];
             }
+            checkBudget?.Invoke();
         }
     }
 }

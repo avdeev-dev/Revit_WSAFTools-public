@@ -6,6 +6,11 @@ namespace VKiPT.Utilities
 {
     internal static class TagAlignOwnershipPolicy
     {
+        // A lookup preserves encounter order of groups and of members within each group.
+        // Build only within a read phase; never reuse an index across model writes.
+        internal static ILookup<string,T> IndexGroups<T>(IEnumerable<T> rows, Func<T,string> group)
+            => rows.ToLookup(group, StringComparer.Ordinal);
+
         internal static bool Exact(IEnumerable<string> expected, IEnumerable<string> actual, int minimum)
         {
             if (expected == null || actual == null) return false;
@@ -25,7 +30,8 @@ namespace VKiPT.Utilities
 
         internal static bool FullSelection(IEnumerable<string> members, IEnumerable<string> selected)
         {
-            var set = new HashSet<string>(selected, StringComparer.Ordinal);
+            var set = selected as HashSet<string>;
+            if(set==null || !Equals(set.Comparer,StringComparer.Ordinal)) set=new HashSet<string>(selected,StringComparer.Ordinal);
             return set.Count == 0 || members.All(set.Contains);
         }
 

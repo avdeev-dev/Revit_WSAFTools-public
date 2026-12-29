@@ -61,10 +61,16 @@ namespace VKiPT.Utilities
             expected.Valid && actual.Valid && expected.UniqueId == actual.UniqueId && expected.TypeId == actual.TypeId &&
             expected.Fingerprint == actual.Fingerprint && expected.Coverage == actual.Coverage;
 
-        internal static bool GroupMatches(Group expected, Group actual) => expected != null && actual != null &&
-            expected.Valid && actual.Valid && expected.ViewId == actual.ViewId && expected.Dimension == actual.Dimension &&
-            expected.Entries.Count == actual.Entries.Count &&
-            expected.Entries.All(e => actual.Entries.Any(a => Matches(e, a)));
+        internal static bool GroupMatches(Group expected, Group actual)
+        {
+            if (expected == null || actual == null || !expected.Valid || !actual.Valid ||
+                expected.ViewId != actual.ViewId || expected.Dimension != actual.Dimension ||
+                expected.Entries.Count != actual.Entries.Count) return false;
+            // Group.Valid already excludes duplicate identities. Exact entry comparison
+            // remains unchanged, with one indexed lookup per expected entry.
+            var entries = actual.Entries.ToDictionary(e => e.UniqueId, StringComparer.Ordinal);
+            return expected.Entries.All(e => entries.TryGetValue(e.UniqueId, out var a) && Matches(e, a));
+        }
 
         // Coverage multiset, not a count: a new mark on a different pipe or a dimension
         // in a different direction cannot replace an old one.

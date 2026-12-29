@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>disable</ImplicitUsings></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Core/Network/NetworkGraph.cs" Link="NetworkGraph.cs"/>
+    <Compile Include="../../src/Core/Network/NetworkGapSearch.cs" Link="NetworkGapSearch.cs"/>
+    <Compile Include="../../src/Core/Network/NetworkReportRows.cs" Link="NetworkReportRows.cs"/>
+  </ItemGroup>
+</Project>

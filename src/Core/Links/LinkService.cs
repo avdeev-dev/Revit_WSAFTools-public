@@ -29,13 +29,14 @@ namespace VKiPT.Utilities
 
         public static List<LinkInfo> ReadLinks(Document doc, LinkSettings s)
         {
-            var instances = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToList();
+            // Resolve each instance type once, not once for every link type.
+            var instances = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToLookup(i=>i.GetTypeId());
             var list = new List<LinkInfo>();
             foreach (RevitLinkType t in new FilteredElementCollector(doc).OfClass(typeof(RevitLinkType)))
             {
                 if (t.IsNestedLink) continue;
                 var li = new LinkInfo { Type = t, TypeName = t.Name };
-                li.Instances = instances.Where(i => i.GetTypeId() == t.Id).ToList();
+                li.Instances = instances[t.Id].ToList();
                 var ld = li.Instances.Select(i => i.GetLinkDocument()).FirstOrDefault(d => d != null);
                 li.Loaded = ld != null;
                 li.Title = ld?.Title ?? System.IO.Path.GetFileNameWithoutExtension(t.Name);
@@ -133,6 +134,8 @@ namespace VKiPT.Utilities
             {
                 if(t.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать настройку связей.");
                 var guard=ModelEditSafety.Attach(t);
+                // One operation-local lookup. No linked-document/view API objects survive this call.
+                var linkedViews=new LinkedViewSearch(linkedViewPattern);
 
                 foreach (var v in views)
                 {
@@ -159,18 +162,22 @@ namespace VKiPT.Utilities
                                         SetByHost(v, inst, li);
                                         break;
                                     case LinkOp.ByLinkView:
-                                        var lv = FindLinkedView(inst.GetLinkDocument(), v, linkedViewPattern);
+                                        var linkDoc=inst.GetLinkDocument();
+                                        var lv=linkedViews.Find(linkDoc,v);
                                         if (lv == null)
                                         {
                                             log.Add($"«{v.Name}»: в связи «{li.TypeName}» нет вида типа {v.ViewType} с «{linkedViewPattern}» в имени" +
-                                                    (inst.GetLinkDocument() == null ? " (связь выгружена)." : "."));
+                                                    (linkDoc == null ? " (связь выгружена)." : "."));
                                             fail++;
                                             continue;
                                         }
+                                        var live=linkDoc.GetElement(new ElementId(lv.Id)) as View;
+                                        if(live==null||live.UniqueId!=lv.UniqueId||live.Name!=lv.Name||live.ViewType!=v.ViewType||live.IsTemplate)
+                                            throw new InvalidOperationException("Вид связанной модели изменился; повторите операцию.");
                                         v.SetLinkOverrides(inst.Id, new RevitLinkGraphicsSettings
                                         {
                                             LinkVisibilityType = LinkVisibility.ByLinkView,
-                                            LinkedViewId = lv.Id
+                                            LinkedViewId = live.Id
                                         });
                                         log.Add($"«{v.Name}»: «{li.TypeName}» → вид связи «{lv.Name}».");
                                         break;
@@ -205,23 +212,40 @@ namespace VKiPT.Utilities
                 v.SetLinkOverrides(inst.Id, new RevitLinkGraphicsSettings { LinkVisibilityType = LinkVisibility.ByHostView });
         }
 
-        /// <summary>Вид в связанной модели того же типа с шаблоном в имени; для планов — того же уровня.</summary>
-        static View FindLinkedView(Document linkDoc, View host, string pattern)
+        /// <summary>Вид того же типа и шаблона имени; для планов — прежний выбор уровня.
+        /// Каталог связан с точным Document, а не с именем файла, и существует только внутри Apply.</summary>
+        sealed class LinkedViewSearch
         {
-            if (linkDoc == null) return null;
-            var cands = new FilteredElementCollector(linkDoc).OfClass(typeof(View)).Cast<View>()
-                .Where(v => !v.IsTemplate && v.ViewType == host.ViewType &&
-                            (string.IsNullOrEmpty(pattern) || v.Name.IndexOf(pattern, StringComparison.CurrentCultureIgnoreCase) >= 0))
-                .ToList();
-            if (cands.Count == 0) return null;
-            if (host is ViewPlan hp && hp.GenLevel != null)
+            internal sealed class Fact { internal long Id;internal string Name,UniqueId; }
+            readonly string pattern;
+            readonly VisibilityOperationMemo<Document,ILookup<ViewType,long>> byDocument=new VisibilityOperationMemo<Document,ILookup<ViewType,long>>();
+            readonly VisibilityOperationMemo<(Document doc,ViewType type),List<Fact>> byType=new VisibilityOperationMemo<(Document,ViewType),List<Fact>>();
+            readonly VisibilityOperationMemo<(Document doc,long id),VisibilityLinkedLevel> levels=new VisibilityOperationMemo<(Document,long),VisibilityLinkedLevel>();
+            readonly VisibilityOperationMemo<(Document doc,long host),Fact> choices=new VisibilityOperationMemo<(Document,long),Fact>();
+            internal LinkedViewSearch(string pattern){this.pattern=pattern;}
+            internal Fact Find(Document linkDoc,View host)
             {
-                var byName = cands.OfType<ViewPlan>().FirstOrDefault(v => v.GenLevel != null && v.GenLevel.Name == hp.GenLevel.Name);
-                if (byName != null) return byName;
-                return cands.OfType<ViewPlan>().Where(v => v.GenLevel != null)
-                    .OrderBy(v => Math.Abs(v.GenLevel.ProjectElevation - hp.GenLevel.ProjectElevation)).FirstOrDefault() ?? cands[0];
+                if(linkDoc==null)return null;
+                return choices.Get((linkDoc,host.Id.Value),()=>Choose(linkDoc,host));
             }
-            return cands[0];
+            Fact Choose(Document linkDoc,View host)
+            {
+                // The linked documents are read-only here. Keep scalar IDs/facts, not live
+                // View/Level objects, while host view overrides are written in this call.
+                var cands=byType.Get((linkDoc,host.ViewType),()=>byDocument.Get(linkDoc,()=>
+                    new FilteredElementCollector(linkDoc).OfClass(typeof(View)).Cast<View>()
+                        .Where(v=>!v.IsTemplate).ToLookup(v=>v.ViewType,v=>v.Id.Value))[host.ViewType]
+                    .Select(id=>linkDoc.GetElement(new ElementId(id)) as View)
+                    .Where(v=>v!=null&&(string.IsNullOrEmpty(pattern)||v.Name.IndexOf(pattern,StringComparison.CurrentCultureIgnoreCase)>=0))
+                    .Select(v=>new Fact{Id=v.Id.Value,Name=v.Name,UniqueId=v.UniqueId}).ToList());
+                if(cands.Count==0)return null;
+                var hostLevel=(host as ViewPlan)?.GenLevel;
+                return VisibilityOperationIndex.ChooseLinkedView(cands,hostLevel?.Name,hostLevel?.ProjectElevation,f=>
+                    levels.Get((linkDoc,f.Id),()=>{
+                        var lv=(linkDoc.GetElement(new ElementId(f.Id)) as ViewPlan)?.GenLevel;
+                        return lv==null?null:new VisibilityLinkedLevel{Name=lv.Name,Elevation=lv.ProjectElevation};
+                    }));
+            }
         }
 
         // ------------------------------------------------------------ рабочие наборы (во всём проекте)

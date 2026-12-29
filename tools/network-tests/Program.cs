@@ -232,5 +232,6 @@ static class Program
         OpeningBoxBoundsTests.Run(Check);
         VfScopePolicyTests.Run(Check);
         RetiredFishTests.Run(Check);
+        VisibilityOperationIndexTests.Run(Check);
     }
 }

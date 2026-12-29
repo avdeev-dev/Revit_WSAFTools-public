@@ -309,20 +309,28 @@ namespace VKiPT.Utilities
             var v = ActiveView(app);
             if (doc == null || !Supported(v)) return "Откройте план, разрез, фасад или 3D-вид.";
             if (doc.IsReadOnly) return "Модель доступна только для чтения.";
+            string viewName=v.Name;
             using (var t = new Transaction(doc, name))
             {
                 try
                 {
-                    if(t.Start()!=TransactionStatus.Started)return "Не удалось начать транзакцию на виде «"+v.Name+"».";
+                    if(t.Start()!=TransactionStatus.Started)return "Не удалось начать транзакцию на виде «"+viewName+"».";
+                    var guard=ModelEditSafety.Attach(t);
                     change(doc,v);
                     var status=t.Commit();
-                    return status==TransactionStatus.Committed?null:"Изменение не подтверждено: "+status;
+                    return status==TransactionStatus.Committed?null:"Изменение не подтверждено: "+status+" "+guard.Reason;
                 }
                 catch (Exception ex)
                 {
-                    if(t.GetStatus()==TransactionStatus.Started)t.RollBack();
+                    string rollback="";
+                    try
+                    {
+                        if(t.GetStatus()==TransactionStatus.Started&&t.RollBack()!=TransactionStatus.RolledBack)
+                            rollback=" Revit не подтвердил откат.";
+                    }
+                    catch(Exception recovery){rollback=" Revit не подтвердил откат.";CrashLog.Write(recovery,"видимость: откат");}
                     CrashLog.Write(ex,"видимость: транзакция");
-                    return "Вид «"+v.Name+"»: "+ex.Message;
+                    return "Вид «"+viewName+"»: "+ex.Message+rollback;
                 }
             }
         }
@@ -480,23 +488,42 @@ namespace VKiPT.Utilities
             return v.GetFilters().Select(doc.GetElement).OfType<SelectionFilterElement>()
                 .Where(x=>x.GetEntity(schema).IsValid()).ToList();
         }
-        static bool FilterUsedElsewhere(Document doc,View view,ElementId id)
-        {
-            foreach(var other in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>())
-            {
-                if(other.Id==view.Id||!other.AreGraphicsOverridesAllowed())continue;
-                try{if(other.GetFilters().Contains(id))return true;}catch{return true;}
-            }
-            return false;
-        }
         static void RemoveOwnSystemFilters(Document doc,View v)
         {
-            foreach(var filter in OwnSystemFilters(doc,v))
-            {
-                bool shared=FilterUsedElsewhere(doc,v,filter.Id);
-                v.RemoveFilter(filter.Id);
-                if(!shared&&!v.IsTemporaryViewPropertiesModeEnabled())doc.Delete(filter.Id);
-            }
+            var owned=OwnSystemFilters(doc,v);
+            if(owned.Count==0)return;
+            var ids=owned.Select(f=>f.Id).ToList();
+            bool temporary=v.IsTemporaryViewPropertiesModeEnabled();
+            foreach(var id in ids)v.RemoveFilter(id);
+            doc.Regenerate();
+            if(ids.Any(new HashSet<ElementId>(v.GetFilters()).Contains))
+                throw new InvalidOperationException("Revit не снял прежний фильтр систем.");
+            if(temporary||v.IsTemporaryViewPropertiesModeEnabled())return;
+
+            // Re-read after the view writes. A copied or legacy filter may have the
+            // schema without this view as its owner: detach it, keep its definition.
+            var schema=Schema.Lookup(QuickSystemsSchemaId);
+            var candidates=ids.Where(id=>{
+                var filter=doc.GetElement(id) as SelectionFilterElement;
+                if(filter==null||schema==null)return false;
+                try
+                {
+                    var entity=filter.GetEntity(schema);
+                    return entity.IsValid()&&entity.Get<string>("OwnerView")==v.UniqueId;
+                }
+                catch{return false;}
+            }).ToList();
+            if(candidates.Count==0)return;
+            var shared=VisibilityOperationIndex.SharedReferences(candidates,
+                new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>()
+                    .Where(other=>other.Id!=v.Id&&other.AreGraphicsOverridesAllowed())
+                    .Select(other=>(Func<IEnumerable<ElementId>>)(()=>other.GetFilters())));
+            var deletable=candidates.Where(id=>!shared.Contains(id)).ToList();
+            if(deletable.Count==0)return;
+            // Delete once, not as sequential writes over a stale reference index.
+            // Any cascade or missing ID aborts the enclosing InView transaction.
+            if(!VisibilityOperationIndex.ExactDeletion(deletable,doc.Delete(deletable)))
+                throw new InvalidOperationException("Удаление фильтров систем затронуло другие элементы. Изменения отменены.");
         }
         static void RequireEditableSystemFilters(Document doc,View v)
         {
@@ -517,27 +544,56 @@ namespace VKiPT.Utilities
         };
         static IEnumerable<string> SystemTokens(string value)=>(value??"").Split(new[]{',',';', '/', '\n','\r'},StringSplitOptions.RemoveEmptyEntries)
             .Select(x=>x.Trim()).Where(x=>x.Length>0);
-        static HashSet<string> SystemHints(Document doc,Element e)
+        // A single, read-only membership scan over one document and view. Cache only
+        // completed strings (no Connector, MEPSystem, Document/event state) and create
+        // a new reader after regeneration/reset and for every later API callback.
+        sealed class SystemHintScan
         {
-            var result=new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
-            var source=e is InsulationLiningBase insulation?doc.GetElement(insulation.HostElementId):e;
-            if(source==null)return result;
-            void Add(Element x)
+            readonly Document doc;
+            readonly VisibilityOperationMemo<ElementId,HashSet<string>> sourceNames=new VisibilityOperationMemo<ElementId,HashSet<string>>();
+            readonly VisibilityOperationMemo<ElementId,HashSet<string>> systemNames=new VisibilityOperationMemo<ElementId,HashSet<string>>();
+            readonly VisibilityOperationMemo<ElementId,string[]> typeNames=new VisibilityOperationMemo<ElementId,string[]>();
+            internal SystemHintScan(Document doc){this.doc=doc;}
+            internal HashSet<string> SystemHints(Element e)
             {
-                if(x!=null)result.UnionWith(SystemTokens(x.get_Parameter(BuiltInParameter.RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM)?.AsString()));
-            }
-            Add(source);
-            var manager=source is MEPCurve curve?curve.ConnectorManager:(source as FamilyInstance)?.MEPModel?.ConnectorManager;
-            if(manager!=null)
-                foreach(Connector connector in manager.Connectors)
+                if(e is InsulationLiningBase insulation)
                 {
-                    if(connector.Domain!=Domain.DomainPiping||connector.ConnectorType==ConnectorType.Logical)continue;
-                    var system=connector.MEPSystem;
-                    if(system==null)continue;
-                    Add(system);Add(doc.GetElement(system.GetTypeId()));
-                    result.UnionWith(SystemTokens(doc.GetElement(system.GetTypeId())?.get_Parameter(BuiltInParameter.RBS_SYSTEM_ABBREVIATION_PARAM)?.AsString()));
+                    var host=insulation.HostElementId;
+                    return sourceNames.Get(host,()=>ReadSource(doc.GetElement(host)));
                 }
-            return result;
+                return sourceNames.Get(e.Id,()=>ReadSource(e));
+            }
+            static IEnumerable<string> Abbreviation(Element x)=>SystemTokens(x?.get_Parameter(BuiltInParameter.RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM)?.AsString());
+            HashSet<string> ReadSource(Element source)
+            {
+                var result=new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
+                if(source==null)return result;
+                result.UnionWith(Abbreviation(source));
+                var manager=source is MEPCurve curve?curve.ConnectorManager:(source as FamilyInstance)?.MEPModel?.ConnectorManager;
+                if(manager!=null)
+                    foreach(Connector connector in manager.Connectors)
+                    {
+                        if(connector.Domain!=Domain.DomainPiping||connector.ConnectorType==ConnectorType.Logical)continue;
+                        var system=connector.MEPSystem;
+                        if(system==null)continue;
+                        var id=system.Id;
+                        // Invalid/transient IDs are not safe memo keys for distinct systems.
+                        result.UnionWith(id==ElementId.InvalidElementId?ReadSystem(system):systemNames.Get(id,()=>ReadSystem(system)));
+                    }
+                return result;
+            }
+            HashSet<string> ReadSystem(MEPSystem system)
+            {
+                var names=new HashSet<string>(Abbreviation(system),StringComparer.CurrentCultureIgnoreCase);
+                var id=system.GetTypeId();
+                names.UnionWith(id==ElementId.InvalidElementId?ReadType(id):typeNames.Get(id,()=>ReadType(id)));
+                return names;
+            }
+            string[] ReadType(ElementId id)
+            {
+                var type=doc.GetElement(id);
+                return Abbreviation(type).Concat(SystemTokens(type?.get_Parameter(BuiltInParameter.RBS_SYSTEM_ABBREVIATION_PARAM)?.AsString())).ToArray();
+            }
         }
         static List<Element> QuickSystemElements(Document doc,View v,bool includeOwnHidden)
         {
@@ -553,8 +609,9 @@ namespace VKiPT.Utilities
         static Dictionary<string,List<ElementId>> CollectQuickSystems(Document doc, View v)
         {
             var result=new Dictionary<string,List<ElementId>>(StringComparer.CurrentCultureIgnoreCase);
+            var scan=new SystemHintScan(doc);
             foreach(var e in QuickSystemElements(doc,v,true))
-                foreach(var name in SystemHints(doc,e))
+                foreach(var name in scan.SystemHints(e))
                 {
                     if(!result.TryGetValue(name,out var ids))result[name]=ids=new List<ElementId>();
                     ids.Add(e.Id);
@@ -622,8 +679,10 @@ namespace VKiPT.Utilities
                     if(names.Count==0)throw new InvalidOperationException("Выберите хотя бы одну систему.");
                     doc.Regenerate();
                     var elements=QuickSystemElements(doc,v,false);
-                    var membership=elements.Select(e=>new{Element=e,Names=SystemHints(doc,e)}).ToList();
-                    if(names.Any(name=>!membership.Any(x=>x.Names.Contains(name))))
+                    var scan=new SystemHintScan(doc);
+                    var membership=elements.Select(e=>new{Element=e,Names=scan.SystemHints(e)}).ToList();
+                    var available=new HashSet<string>(membership.SelectMany(x=>x.Names),StringComparer.CurrentCultureIgnoreCase);
+                    if(!names.IsSubsetOf(available))
                         throw new InvalidOperationException("Состав систем изменился. Обновите список.");
                     var ids=membership.Where(x=>isolate?!x.Names.Overlaps(names):x.Names.Overlaps(names))
                         .Select(x=>x.Element.Id).Distinct().ToList();

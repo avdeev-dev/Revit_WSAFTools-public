@@ -49,6 +49,13 @@ jobs:
       - run: python3 tools/sheets-safety-tests/source_audit.py
       - run: dotnet run --project tools/local-settings-tests/LocalSettingsTests.csproj -c Release
       - run: python3 tools/local-settings-tests/source_audit.py
+      - run: dotnet run --project tools/network-performance-tests/NetworkPerformanceTests.csproj -c Release
+      - run: python3 tools/network-performance-tests/source_audit.py
+      - run: dotnet run --project tools/annotation-performance-tests/AnnotationPerformanceTests.csproj -c Release
+      - run: python3 tools/annotation-performance-tests/source_audit.py
+      - run: dotnet run --project tools/gws-routing-bench/GwsRoutingBench.csproj -c Release
+      - run: python3 tools/update2/gws-routing-cache-audit.py
+      - run: python3 tools/update2/visibility-performance-audit.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: UI-source-inventory

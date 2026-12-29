@@ -15,6 +15,7 @@ namespace VKiPT.Utilities
     internal sealed class NetworkReportForm : IDisposable
     {
         readonly NetworkSnapshot _snapshot;
+        readonly NetworkReportRows<Row> _rows;
         FluentDialog _window;
         DataGrid _grid;
         CheckBox _filter;
@@ -22,7 +23,7 @@ namespace VKiPT.Utilities
         bool closed;
         internal List<long> Picked{get;private set;}=new List<long>();
         static readonly string[] Headers={"Группа","ID элемента","Категория","Имя","Порты","Открытые","Границы","Не определено","Односторонние"};
-        internal NetworkReportForm(NetworkSnapshot s){_snapshot=s;}
+        internal NetworkReportForm(NetworkSnapshot s){_snapshot=s;_rows=new NetworkReportRows<Row>(s.Nodes,n=>new Row{Node=n});}
         internal Forms.DialogResult ShowDialog(Forms.IWin32Window owner)
         {
             if(_window!=null)throw new InvalidOperationException("Окно уже было открыто.");
@@ -40,6 +41,8 @@ namespace VKiPT.Utilities
             var heading=_window.Text("Сводка анализа",17);heading.FontWeight=FontWeights.SemiBold;top.Children.Add(heading);
             top.Children.Add(_window.Text(s.Scope,12,_window.Muted));
             top.Children.Add(_window.Text("Элементов: "+s.Nodes.Count+" · Групп: "+s.Groups+" · Связей: "+s.Edges+" · Открытых концов: "+s.Nodes.Sum(n=>n.Open)+" · Границ: "+s.Nodes.Sum(n=>n.Boundary)));
+            if(s.ReadMilliseconds>=0&&s.GraphMilliseconds>=0&&s.GapMilliseconds>=0)
+                top.Children.Add(_window.Text($"Время: сбор из Revit {s.ReadMilliseconds} мс · граф {s.GraphMilliseconds} мс · разрывы {s.GapMilliseconds} мс.",12,_window.Muted));
             top.Children.Add(_window.Text((s.Provisional?"Неполные или односторонние данные: группы предварительные. ":"")+"Граф соседства, не расчёт потоков. Открытый конец может быть допустимым.",12,_window.Muted));
             if(s.OneSidedPairs.Count>0)top.Children.Add(_window.Text("Односторонне прочитанных связей: "+s.OneSidedPairs.Count+". Взаимность не подтверждена; это не доказанный разрыв.",12,_window.Muted));
             var filters=new DockPanel();
@@ -88,8 +91,8 @@ namespace VKiPT.Utilities
         static object[] Cells(NetworkNode n)=>new object[]{n.Group,n.Id.ToString(CultureInfo.InvariantCulture),n.Category,n.Name,n.Ports,n.Open,n.Boundary,n.Unknown,n.OneSided};
         void RefreshRows()
         {
-            var rows=_snapshot.Nodes.Where(n=>_filter.IsChecked!=true||n.Observation).OrderBy(n=>n.Group).ThenBy(n=>n.Id).Select(n=>new Row{Node=n}).ToList();
-            _grid.ItemsSource=rows;_grid.SelectedIndex=-1;_count.Text="Показано: "+rows.Count+" / "+_snapshot.Nodes.Count;
+            var rows=_rows.Visible(_filter.IsChecked==true);
+            _grid.ItemsSource=rows;_grid.SelectedIndex=-1;_count.Text="Показано: "+rows.Length+" / "+_snapshot.Nodes.Count;
         }
         void Choose(bool group)
         {
@@ -123,10 +126,16 @@ namespace VKiPT.Utilities
                 summary.Add("Неполные данные", _snapshot.Incomplete ? "Да" : "Нет");
                 summary.Add("Односторонне прочитанные пары",_snapshot.OneSidedPairs.Count);
                 summary.Add("Группы предварительные",_snapshot.Provisional?"Да":"Нет");
+                if(_snapshot.ReadMilliseconds>=0&&_snapshot.GraphMilliseconds>=0&&_snapshot.GapMilliseconds>=0)
+                {
+                    summary.Add("Сбор данных Revit, мс",_snapshot.ReadMilliseconds);
+                    summary.Add("Группировка графа, мс",_snapshot.GraphMilliseconds);
+                    summary.Add("Поиск разрывов, мс",_snapshot.GapMilliseconds);
+                }
                 summary.Add("Ограничение", "Граф соседства, не гидравлическая связность. Открытые концы — наблюдения.");
                 var nodes = new XSheet { Name = "Элементы", Widths = new[] { 10.0, 24, 25, 45, 12, 12, 12, 16, 16 } };
                 nodes.Add(Headers.Cast<object>().ToArray());
-                foreach (var n in _snapshot.Nodes.OrderBy(n => n.Group).ThenBy(n => n.Id))
+                foreach (var n in _rows.All.Select(row=>row.Node))
                 {
                     var cells = Cells(n);
                     cells[1] = new XCell(cells[1], XlsxWriter.Text);

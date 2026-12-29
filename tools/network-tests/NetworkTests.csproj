@@ -11,4 +11,5 @@
     <Compile Include="../../src/Shared/ToolsRegistryCatalog.cs" Link="ToolsRegistryCatalog.cs" />
     <Compile Include="../../src/Shared/FeatureKeys.cs" Link="FeatureKeys.cs" />
   </ItemGroup>
+  <ItemGroup><Compile Include="../../src/Core/Visibility/VisibilityOperationIndex.cs" Link="VisibilityOperationIndex.cs" /></ItemGroup>
 </Project>

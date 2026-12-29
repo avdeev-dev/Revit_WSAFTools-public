@@ -65,7 +65,7 @@ assert 'RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM' in app and 'InsulationLiningBas
 assert 'RequireQuickVisibility();' in app and 'Bridge.TryRun(app=>' in app
 assert 'v.IsolateElementsTemporary(ids)' not in app and 'v.HideElementsTemporary(ids)' not in app
 assert 'SelectionFilterElement.Create(doc,name)' in app and 'RemoveOwnSystemFilters(doc,v)' in app
-assert 'RequireEditableSystemFilters(doc,v)' in app and 'SystemHints(doc,e)' in app
+assert 'RequireEditableSystemFilters(doc,v)' in app and 'scan.SystemHints(e)' in app and 'var scan=new SystemHintScan(doc)' in app
 assert 'Do(expected?.Context' in app and 'v.UnhideElements(ids)' in app
 assert 'CollectQuickSystems(doc,v)' in app and 'doc.GetElement(id).GroupId!=ElementId.InvalidElementId' in app
 print("PASS: experimental quick system and link visibility source guards")

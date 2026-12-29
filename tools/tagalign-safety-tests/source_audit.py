@@ -10,8 +10,8 @@ checks={
     "manual edits guarded": 'dc.GetDependentElements(null)' in s and 'dc.IsHidden(view)' in s and 'GetElementOverrides(dc.Id)' in s,
     "rollback guard and postcommit verify": 'ModelEditSafety.Attach(tr)' in s and s.count('verify();')>=4 and s.count('tg.Assimilate()')>=3,
     "actual head and line plan verification": 'TagHeadPosition.DistanceTo(x.Head)' in s and 'VerifyLines();' in s and 'expectedLeaders[x.Tag.Id].Verify(x.Tag)' in s,
-    "direct partial selection refused; update expands to full roster": 'FullSelection(actual,selected.Select' in s and 'sel.Contains(x.Key.Id)' in s and 'ValidateTags(doc,view,order,true)' in s and 'skipped.Add(ex.Message);continue' in s and 'FullSelection(order.Select' not in s,
-    "individual alignment protects group lines and sample": "if(sample||!changesRequested)continue" in s and "CanAlignIndividually" in s and "CheckedGroups(doc,view,roster)" in s,
+    "direct partial selection refused; update expands to full roster": 'FullSelection(actual,selectedUids)' in s and 'sel.Contains(x.Key.Id)' in s and 'ValidateTags(doc,view,order,true)' in s and 'skipped.Add(ex.Message);continue' in s and 'FullSelection(order.Select' not in s,
+    "individual alignment protects group lines and sample": "if(sample||!changesRequested)continue" in s and "CanAlignIndividually" in s and "CheckedGroups(doc,view,roster,readIndex)" in s,
     "fresh group exact identifiers": 'memberUids=infos.Select(x=>x.Tag.UniqueId)' in s and 'lineUids=created.Select(id=>doc.GetElement(id).UniqueId)' in s,
 }
 for name,ok in checks.items():

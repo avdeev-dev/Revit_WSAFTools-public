@@ -35,11 +35,20 @@ namespace VKiPT.Utilities
                 if(selected.Count>0) ask.AddCommandLink(TaskDialogCommandLinkId.CommandLink2,"Только выделенные аннотации");
                 var choice=ask.Show();
                 if(choice!=TaskDialogResult.CommandLink1 && choice!=TaskDialogResult.CommandLink2) return Result.Cancelled;
+                var current=app.ActiveUIDocument;
+                if(current==null||!Equals(current.Document,doc)||!view.IsValidObject||current.ActiveView?.Id!=view.Id||
+                    (choice==TaskDialogResult.CommandLink2&&(selected.Count==0||!selected.SetEquals(current.Selection.GetElementIds()))))
+                {TaskDialog.Show(Title,"Документ, план или выделение изменились. Повторите проверку.");return Result.Cancelled;}
                 watch.Restart();
                 var filter=new LogicalOrFilter(new ElementClassFilter(typeof(IndependentTag)),new ElementClassFilter(typeof(TextNote)));
+                var right=view.RightDirection;
+                var up=view.UpDirection;
                 using(var collector=new FilteredElementCollector(doc,view.Id))
                 {
-                    foreach(var e in collector.WhereElementIsNotElementType().WherePasses(filter))
+                    collector.WhereElementIsNotElementType().WherePasses(filter);
+                    if(choice==TaskDialogResult.CommandLink2)
+                        collector.WherePasses(new ElementIdSetFilter(selected.ToList()));
+                    foreach(var e in collector)
                     {
                         if(watch.Elapsed.TotalSeconds>25) throw new TimeoutException("Лимит времени. Выберите меньшую область.");
                         if(e.OwnerViewId!=view.Id || (choice==TaskDialogResult.CommandLink2 && !selected.Contains(e.Id))) continue;
@@ -56,7 +65,7 @@ namespace VKiPT.Utilities
                             }
                             catch { /* A failed reference read is not evidence of a duplicate. */ }
                         }
-                        try { Project(e,view,a); }
+                        try { Project(e,view,right,up,a); }
                         catch { a.HasBounds=false; }
                         items.Add(a);
                     }
@@ -83,13 +92,11 @@ namespace VKiPT.Utilities
             }
         }
 
-        static void Project(Element e,View view,AnnotationItem a)
+        static void Project(Element e,View view,XYZ right,XYZ up,AnnotationItem a)
         {
             var box=e.get_BoundingBox(view);
             if(box==null)return;
             var tr=box.Transform;
-            var right=view.RightDirection;
-            var up=view.UpDirection;
             a.X0=a.Y0=double.PositiveInfinity;
             a.X1=a.Y1=double.NegativeInfinity;
             foreach(double x in new[]{box.Min.X,box.Max.X})

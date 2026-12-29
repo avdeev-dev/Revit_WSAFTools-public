@@ -719,6 +719,7 @@ namespace VKiPT.Utilities.GwsLength
             var architecturalKeys=new HashSet<string>(arSources.Select(x=>x.Key),StringComparer.Ordinal);
             var obstacleSources = arSources.Concat(krSources).GroupBy(x => x.Key, StringComparer.Ordinal).Select(g => g.First()).ToList();
             var obstacles = new List<GwsObstacle>();
+            var verticalCacheBudget=new VerticalAxisCacheBudget();
             double highestRoute=result.Shafts.SelectMany(x=>x.LotShafts).Select(x=>x.RouteZ).DefaultIfEmpty(scope.Upper).Max();
             progress.Phase("Чтение препятствий и шахт всех связей…",obstacleSources.Count+shaftSources.Count);
             progressCount = 0;
@@ -892,9 +893,9 @@ namespace VKiPT.Utilities.GwsLength
                     // the observed obstacle solids. This is not a full 3D pipe
                     // clearance or connection proof; no route is fabricated.
                     var startAxis=CheckVerticalAxis(plan.Points.First(),shaft.FloorZ+Mm(settings.ShaftRiseStartMm),routeZ,
-                        obstacles,shaft,routeObstacles.Item3,true,out string startAxisDetails);
+                        obstacles,shaft,routeObstacles.Item3,true,verticalCacheBudget,out string startAxisDetails);
                     var endAxis=CheckVerticalAxis(plan.Points.Last(),fixture.FloorZ+Mm(fixture.DropMm),routeZ,
-                        obstacles,shaft,routeObstacles.Item3,false,out string endAxisDetails);
+                        obstacles,shaft,routeObstacles.Item3,false,verticalCacheBudget,out string endAxisDetails);
                     var vertical=(VerticalAxisEvidence)Math.Max((int)startAxis,(int)endAxis);
                     values+="; ось подъёма: "+startAxisDetails+"; ось опуска: "+endAxisDetails;
                     if(plan.EndpointAllowanceMm>1e-6)values+="; подвод к смещённым точкам не проверен в 3D";
@@ -987,7 +988,7 @@ namespace VKiPT.Utilities.GwsLength
                 (plan.Success&&!plan.ShortestWithinSearchProven?"; минимум в проверенных вариантах не доказан":"");
 
         VerticalAxisEvidence CheckVerticalAxis(RoutePoint point,double lower,double upper,List<GwsObstacle> obstacles,
-            GwsShaft shaft,HashSet<GwsObstacle> linkedOpenings,bool atShaft,out string details)
+            GwsShaft shaft,HashSet<GwsObstacle> linkedOpenings,bool atShaft,VerticalAxisCacheBudget cacheBudget,out string details)
         {
             double x=Mm(point.X),y=Mm(point.Y);
             if(upper-lower<=GeometryTolerance){details="нет вертикального участка";return VerticalAxisEvidence.Clear;}
@@ -1001,38 +1002,13 @@ namespace VKiPT.Utilities.GwsLength
                 bool own=atShaft&&obstacle.IsShaft&&obstacle.Source.Instance==null&&obstacle.Element.Id==shaft.Element.Id;
                 if(own)continue;
                 bool matched=atShaft&&linkedOpenings.Contains(obstacle);
-                EnsureObstacleSolids(obstacle);
-                bool complete=obstacle.SolidsComplete&&obstacle.Solids.Count>0;
-                bool hit=false;
-                try
-                {
-                    var inverse=obstacle.Source.ToHost.Inverse;
-                    var a=inverse.OfPoint(new XYZ(x,y,lower));var b=inverse.OfPoint(new XYZ(x,y,upper));
-                    using var line=Line.CreateBound(a,b);
-                    using var opts=new SolidCurveIntersectionOptions{ResultType=SolidCurveIntersectionMode.CurveSegmentsInside};
-                    foreach(var solid in obstacle.Solids)
-                    {
-                        checkpoint();
-                        try
-                        {
-                            using var intersection=solid.IntersectWithCurve(line,opts);
-                            if(intersection==null){complete=false;continue;}
-                            for(int i=0;i<intersection.SegmentCount;i++)
-                            {
-                                using var segment=intersection.GetCurveSegment(i);
-                                if(segment.Length>GeometryTolerance){hit=true;break;}
-                            }
-                        }
-                        catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
-                        catch(OperationCanceledException){throw;}
-                        catch{complete=false;}
-                        if(hit)break;
-                    }
-                }
-                catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
-                catch(OperationCanceledException){throw;}
-                catch{complete=false;}
-                var evidence=GwsRoutePlanner.ClassifyVerticalAxis(complete,hit,false,matched);
+                // Own/linked-opening classification depends on the current
+                // shaft, so cache only raw exact Solid intersection evidence.
+                // This obstacle and its cache live solely in this guarded run.
+                if(obstacle.AxisEvidence==null)obstacle.AxisEvidence=new VerticalAxisProbeCache(cacheBudget);
+                var rawEvidence=obstacle.AxisEvidence.Get(x,y,lower,upper,
+                    ()=>ProbeVerticalObstacle(obstacle,x,y,lower,upper));
+                var evidence=GwsRoutePlanner.ClassifyVerticalAxis(rawEvidence.Complete,rawEvidence.Intersects,false,matched);
                 string identity=obstacle.Source.DisplayName+" / "+obstacle.Name+" ID "+obstacle.Element.Id.Value;
                 if(evidence==VerticalAxisEvidence.Blocked)blocked.Add(identity);
                 else if(evidence==VerticalAxisEvidence.Unknown)unknown.Add(identity+(matched?" (совпадающая оболочка)":" (нет надёжной геометрии)"));
@@ -1049,6 +1025,44 @@ namespace VKiPT.Utilities.GwsLength
             }
             details="нет выявленного пересечения в выбранных препятствиях (ось, без диаметра/зазора)";
             return VerticalAxisEvidence.Clear;
+        }
+
+        // Revit API stays inside the original command thread. No Solid or
+        // live Revit identity is transferred into the detached route worker.
+        VerticalAxisProbe ProbeVerticalObstacle(GwsObstacle obstacle,double x,double y,double lower,double upper)
+        {
+            EnsureObstacleSolids(obstacle);
+            bool complete=obstacle.SolidsComplete&&obstacle.Solids.Count>0;
+            bool hit=false;
+            try
+            {
+                var inverse=obstacle.Source.ToHost.Inverse;
+                var a=inverse.OfPoint(new XYZ(x,y,lower));var b=inverse.OfPoint(new XYZ(x,y,upper));
+                using var line=Line.CreateBound(a,b);
+                using var opts=new SolidCurveIntersectionOptions{ResultType=SolidCurveIntersectionMode.CurveSegmentsInside};
+                foreach(var solid in obstacle.Solids)
+                {
+                    checkpoint();
+                    try
+                    {
+                        using var intersection=solid.IntersectWithCurve(line,opts);
+                        if(intersection==null){complete=false;continue;}
+                        for(int i=0;i<intersection.SegmentCount;i++)
+                        {
+                            using var segment=intersection.GetCurveSegment(i);
+                            if(segment.Length>GeometryTolerance){hit=true;break;}
+                        }
+                    }
+                    catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
+                    catch(OperationCanceledException){throw;}
+                    catch{complete=false;}
+                    if(hit)break;
+                }
+            }
+            catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
+            catch(OperationCanceledException){throw;}
+            catch{complete=false;}
+            return new VerticalAxisProbe(complete,hit);
         }
 
         // Worker is constructed in a static method whose inputs are detached
@@ -1524,6 +1538,7 @@ namespace VKiPT.Utilities.GwsLength
             public GwsModelSource Source;
             public List<Solid> Solids;
             public bool SolidsComplete;
+            public VerticalAxisProbeCache AxisEvidence;
             public Dictionary<double,List<RouteFootprint>> Sections=new Dictionary<double,List<RouteFootprint>>();
             public string Category, Name;
             public bool IsShaft;

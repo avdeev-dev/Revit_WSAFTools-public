@@ -173,26 +173,42 @@ namespace VKiPT.Utilities
             return project+"/"+view.UniqueId;
         }
 
-        static List<IndependentTag> ViewTags(Document doc,View view) =>
-            new FilteredElementCollector(doc).OfClass(typeof(IndependentTag))
-                .WherePasses(new ElementOwnerViewFilter(view.Id)).Cast<IndependentTag>().ToList();
+        // Revit 2024 ExtensibleStorageFilter is a native quick filter: no managed
+        // wrapper expansion/GetEntity for tags which cannot contain this group schema.
+        // Malformed records with the same schema still reach GroupData.Read unchanged.
+        static List<IndependentTag> ViewTags(Document doc,View view)
+        {
+            if(Schema.Lookup(GroupData.SchemaGuid)==null)return new List<IndependentTag>();
+            using(var collector=new FilteredElementCollector(doc))
+                return collector.OfClass(typeof(IndependentTag)).WherePasses(new ElementOwnerViewFilter(view.Id))
+                    .WherePasses(new ExtensibleStorageFilter(GroupData.SchemaGuid)).Cast<IndependentTag>().ToList();
+        }
 
-        static List<GroupData> CheckedGroups(Document doc,View view,List<IndependentTag> selected)
+        static ILookup<string,(IndependentTag Tag,GroupData Data)> ViewGroupIndex(Document doc,View view) =>
+            TagAlignOwnershipPolicy.IndexGroups(ViewTags(doc,view).Select(t=>(Tag:t,Data:GroupData.Read(t)))
+                .Where(x=>x.Data!=null),x=>x.Data.Group);
+
+        static List<GroupData> CheckedGroups(Document doc,View view,List<IndependentTag> selected,
+            ILookup<string,(IndependentTag Tag,GroupData Data)> readIndex=null)
         {
             var picked=selected.Select(t=>GroupData.Read(t)).Where(g=>g!=null).ToList();
             var groups=new List<GroupData>();
             if(picked.Count==0)return groups;
-            var all=ViewTags(doc,view).Select(t=>(Tag:t,Data:GroupData.Read(t))).Where(x=>x.Data!=null).ToList();
-            foreach(var g in picked.Select(x=>x.Group).Distinct())
+            // Re-read the view for every independent validation, especially across a
+            // transaction boundary. Only callers in an uninterrupted read phase pass a snapshot.
+            var all=readIndex??ViewGroupIndex(doc,view);
+            var context=Context(doc,view);
+            var selectedUids=new HashSet<string>(selected.Select(t=>t.UniqueId),StringComparer.Ordinal);
+            foreach(var byGroup in TagAlignOwnershipPolicy.IndexGroups(picked,x=>x.Group))
             {
-                var expected=picked.First(x=>x.Group==g);
+                var g=byGroup.Key;
+                var expected=byGroup.First();
                 if(!expected.Proven)
                     throw new InvalidOperationException("Группа сохранена старой версией. Нельзя подтвердить состав и принадлежность линий; марки и линии оставлены без изменений. Эти марки нельзя автоматически перестроить. Для нового выравнивания нужны заново созданные марки; прежние марки и линии проверяйте вручную.");
-                var members=all.Where(x=>x.Data.Group==g).OrderBy(x=>x.Data.Index).ToList();
+                var members=all[g].OrderBy(x=>x.Data.Index).ToList();
                 var actual=members.Select(x=>x.Tag.UniqueId).ToArray();
-                var context=Context(doc,view);
                 if(!TagAlignOwnershipPolicy.ExactOrder(expected.Members,actual)||
-                    !TagAlignOwnershipPolicy.FullSelection(actual,selected.Select(t=>t.UniqueId))||
+                    !TagAlignOwnershipPolicy.FullSelection(actual,selectedUids)||
                     members.Select((x,i)=>x.Data.Proven && x.Data.Index==i && x.Data.Context==context &&
                         x.Data.Self==x.Tag.UniqueId && x.Data.Reference==TagReference(x.Tag) &&
                         x.Data.SettingsMatch(expected) && TagAlignOwnershipPolicy.ExactOrder(expected.Members,x.Data.Members) &&
@@ -507,6 +523,7 @@ namespace VKiPT.Utilities
             if (reference != null && all.All(t => t.Id != reference.Id)) all.Add(reference);
             ValidateTags(doc,view,all,false);
             var verifiedGroups=new HashSet<string>();
+            ILookup<string,(IndependentTag Tag,GroupData Data)> readIndex=null;
             foreach(var tag in tags)
             {
                 bool sample=reference!=null&&tag.Id==reference.Id;
@@ -523,11 +540,13 @@ namespace VKiPT.Utilities
                     var roster=group.Members.Select(uid=>doc.GetElement(uid) as IndependentTag).ToList();
                     if(roster.Any(t=>t==null))
                         throw new InvalidOperationException("Не найден полный состав группы марок. Отдельное выравнивание отменено.");
-                    var checkedGroups=CheckedGroups(doc,view,roster);
+                    if(readIndex==null)readIndex=ViewGroupIndex(doc,view);
+                    var checkedGroups=CheckedGroups(doc,view,roster,readIndex);
                     if(checkedGroups.Count!=1||checkedGroups[0].Group!=group.Group||checkedGroups[0].LineUids.Length!=0)
                         throw new InvalidOperationException("Принадлежность марки группе без общих линий не подтверждена.");
                 }
             }
+            readIndex=null; // no read-phase ownership snapshot survives a write
             if(tagMode==0&&leaderMode==0)return "Изменения не выбраны; марки оставлены без изменений.";
             int moved = 0, leaders = 0, leaderFail = 0, noShelf = 0;
 
@@ -870,7 +889,7 @@ namespace VKiPT.Utilities
         /// Older records are recognized, never silently promoted to ownership evidence.</summary>
         sealed class GroupData
         {
-            static readonly Guid SchemaGuid=new Guid("8B1E4D2C-6A37-4F0E-9C51-2D7A3E6F9B14");
+            internal static readonly Guid SchemaGuid=new Guid("8B1E4D2C-6A37-4F0E-9C51-2D7A3E6F9B14");
             public string Group="",Context="",Self="",Reference="";
             public bool Stacked,Uniform,Proven;
             public int Index,LeaderMode;
@@ -953,6 +972,7 @@ namespace VKiPT.Utilities
                 .Select(t => new KeyValuePair<IndependentTag, GroupData>(t, GroupData.Read(t))).Where(x => x.Value != null).ToList();
             if (all.Count == 0) return "На виде нет марок, выровненных плагином. Сначала выровняйте их кнопкой «Друг под другом» или «Друг за другом».";
             var sel = new HashSet<ElementId>(uidoc.Selection.GetElementIds());
+            var byGroup = TagAlignOwnershipPolicy.IndexGroups(all,x=>x.Value.Group);
             var groups = all.Where(x => sel.Count == 0 || sel.Contains(x.Key.Id)).Select(x => x.Value.Group).Distinct().ToList();
             if (groups.Count == 0) return "Среди выделенных нет марок, выровненных плагином.";
             var current = TagAlignOptions.Load();
@@ -965,7 +985,7 @@ namespace VKiPT.Utilities
                 if(tg.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать обновление марок.");
                 foreach (var g in groups)
                 {
-                    var members = all.Where(x => x.Value.Group == g).OrderBy(x => x.Value.Index).ToList();
+                    var members = byGroup[g].OrderBy(x => x.Value.Index).ToList();
                     var order=members.Select(x=>x.Key).ToList();
                     try
                     {

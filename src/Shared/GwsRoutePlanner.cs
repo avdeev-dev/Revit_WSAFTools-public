@@ -145,6 +145,81 @@ namespace VKiPT.Utilities.GwsLength
         }
     }
 
+    // A single endpoint-pair search uses one clearance and one detached
+    // obstacle snapshot. Reuse its exact expanded polygons, never share
+    // model geometry/cache across searches or workers.
+    internal sealed class RouteExpansionMetrics
+    {
+        internal int Created,Reused;
+    }
+
+    internal sealed class RouteExpansionCache
+    {
+        const int Capacity=4096;
+        readonly double clearance;
+        readonly RouteExpansionMetrics metrics;
+        readonly Dictionary<RouteFootprint,RouteFootprint> expanded=new Dictionary<RouteFootprint,RouteFootprint>();
+        internal RouteExpansionCache(double clearance,RouteExpansionMetrics metrics)
+        {this.clearance=clearance;this.metrics=metrics;}
+        internal RouteFootprint Get(RouteFootprint footprint)
+        {
+            if(expanded.TryGetValue(footprint,out var existing))
+            {
+                if(metrics!=null)metrics.Reused++;
+                return existing;
+            }
+            var value=footprint.Expand(clearance);
+            if(expanded.Count<Capacity)expanded.Add(footprint,value);
+            if(metrics!=null)metrics.Created++;
+            return value;
+        }
+    }
+
+    internal struct VerticalAxisProbe
+    {
+        internal readonly bool Complete,Intersects;
+        internal VerticalAxisProbe(bool complete,bool intersects)
+        {Complete=complete;Intersects=intersects;}
+    }
+
+    // Shared only by the obstacle caches of one guarded API-thread analysis.
+    // Once exhausted, further exact probes run uncached without changing
+    // geometry evidence or evicting already known results.
+    internal sealed class VerticalAxisCacheBudget
+    {
+        const int Capacity=16384;
+        int remaining;
+        internal VerticalAxisCacheBudget(int capacity=Capacity)
+        {remaining=Math.Max(0,capacity);}
+        internal bool TryReserve()
+        {
+            if(remaining<=0)return false;
+            remaining--;
+            return true;
+        }
+    }
+
+    // Owned by one obstacle during one guarded analysis. Coordinates are
+    // exact (no tolerance buckets), and an incomplete/failed geometry read
+    // is never cached as proof or prevented from being retried.
+    internal sealed class VerticalAxisProbeCache
+    {
+        const int Capacity=256;
+        readonly VerticalAxisCacheBudget budget;
+        readonly Dictionary<Tuple<double,double,double,double>,VerticalAxisProbe> known=
+            new Dictionary<Tuple<double,double,double,double>,VerticalAxisProbe>();
+        internal VerticalAxisProbeCache(VerticalAxisCacheBudget budget=null)
+        {this.budget=budget??new VerticalAxisCacheBudget();}
+        internal VerticalAxisProbe Get(double x,double y,double lower,double upper,Func<VerticalAxisProbe> probe)
+        {
+            var key=Tuple.Create(x,y,lower,upper);
+            if(known.TryGetValue(key,out var existing))return existing;
+            var evidence=probe();
+            if(evidence.Complete&&known.Count<Capacity&&budget.TryReserve())known.Add(key,evidence);
+            return evidence;
+        }
+    }
+
     public sealed class RouteObstacle
     {
         public readonly RouteFootprint Footprint;
@@ -395,6 +470,11 @@ namespace VKiPT.Utilities.GwsLength
         public static RoutePlan FindBestEndpointRoute(RoutePoint start,RoutePoint end,
             IList<RoutePoint> starts,IList<RoutePoint> ends,IList<RouteObstacle> obstacles,
             double clearanceMm,double limit,Func<bool> cancelRequested=null,int maxNodes=1000)
+            =>FindBestEndpointRoute(start,end,starts,ends,obstacles,clearanceMm,limit,cancelRequested,maxNodes,null);
+
+        internal static RoutePlan FindBestEndpointRoute(RoutePoint start,RoutePoint end,
+            IList<RoutePoint> starts,IList<RoutePoint> ends,IList<RouteObstacle> obstacles,
+            double clearanceMm,double limit,Func<bool> cancelRequested,int maxNodes,RouteExpansionMetrics metrics)
         {
             void Check(){if(cancelRequested!=null&&cancelRequested())throw new OperationCanceledException();}
             Check();
@@ -408,6 +488,7 @@ namespace VKiPT.Utilities.GwsLength
                 let extra=Euclidean(start,a)+Euclidean(end,b)
                 let lowerBound=extra+Euclidean(a,b)
                 orderby lowerBound select new{a,b,extra,lowerBound}).ToList();
+            var expansionCache=pairs.Count>1&&clearanceMm>Epsilon?new RouteExpansionCache(clearanceMm,metrics):null;
             foreach(var pair in pairs)
             {
                 Check();
@@ -415,7 +496,7 @@ namespace VKiPT.Utilities.GwsLength
                 if(pair.lowerBound>cap+1e-6)continue;
                 tried++;
                 last=FindShortestFootprints(pair.a,pair.b,obstacles,clearanceMm,
-                    Math.Max(0,cap-pair.extra),maxNodes,cancelRequested);
+                    Math.Max(0,cap-pair.extra),maxNodes,cancelRequested,expansionCache);
                 if(!last.Success)
                 {
                     if(last.SearchLimited)limitedBounds.Add(pair.lowerBound);
@@ -439,6 +520,10 @@ namespace VKiPT.Utilities.GwsLength
 
         public static RoutePlan FindShortestFootprints(RoutePoint start,RoutePoint goal,IList<RouteObstacle> source,
             double clearanceMm,double maxLengthMm,int maxNodes=1000,Func<bool> cancelRequested=null)
+            =>FindShortestFootprints(start,goal,source,clearanceMm,maxLengthMm,maxNodes,cancelRequested,null);
+
+        static RoutePlan FindShortestFootprints(RoutePoint start,RoutePoint goal,IList<RouteObstacle> source,
+            double clearanceMm,double maxLengthMm,int maxNodes,Func<bool> cancelRequested,RouteExpansionCache expansionCache)
         {
             void Check(){if(cancelRequested!=null&&cancelRequested())throw new OperationCanceledException();}
             Check();
@@ -463,7 +548,7 @@ namespace VKiPT.Utilities.GwsLength
             var active=new List<RouteObstacle>();var expanded=new List<RouteFootprint>();
             foreach(var o in CheckedObstacles())
             {
-                var p=o.Footprint.Expand(clearanceMm);var b=p.Bounds;
+                var p=expansionCache!=null?expansionCache.Get(o.Footprint):o.Footprint.Expand(clearanceMm);var b=p.Bounds;
                 if(b.MaxX<bounds.MinX||b.MinX>bounds.MaxX||b.MaxY<bounds.MinY||b.MinY>bounds.MaxY)continue;
                 active.Add(o);expanded.Add(p);
             }

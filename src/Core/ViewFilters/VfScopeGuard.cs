@@ -20,7 +20,7 @@ namespace VKiPT.Utilities
         {
             ValidateTargets(doc,selected);
             var ids=new HashSet<long>(selected.Select(v=>v.Id.Value));
-            var filters=(changedFilters??Enumerable.Empty<ElementId>()).Select(id=>id.Value).Distinct().ToArray();
+            var filters=new HashSet<long>((changedFilters??Enumerable.Empty<ElementId>()).Select(id=>id.Value));
             var facts=new List<VfViewScopeFact>();
             // Collect all views including templates, not only the view picker list. Never
             // swallow an unreadable graphical view's filter list: scope is then unknown.
@@ -31,7 +31,7 @@ namespace VKiPT.Utilities
                     var graphics=v.AreGraphicsOverridesAllowed();
                     facts.Add(new VfViewScopeFact{Id=v.Id.Value,Name=v.Name,IsTemplate=v.IsTemplate,
                         TemplateId=v.ViewTemplateId.Value,PrimaryId=graphics&&!v.IsTemplate?v.GetPrimaryViewId().Value:-1,
-                        FilterIds=graphics&&filters.Length>0?v.GetFilters().Select(id=>id.Value).ToArray():Array.Empty<long>()});
+                        FilterIds=graphics&&filters.Count>0?v.GetFilters().Select(id=>id.Value).Where(filters.Contains).ToArray():Array.Empty<long>()});
                 }
                 catch(Exception ex)
                 {
@@ -41,6 +41,7 @@ namespace VKiPT.Utilities
             var conflicts=VfScopePolicy.ExternalEffects(facts,ids,filters);
             var names=facts.ToDictionary(v=>v.Id,v=>(v.IsTemplate?"шаблон ":"вид ")+"«"+v.Name+"» (ID "+v.Id+")");
             var result=new List<string>();
+            var filterNames=new VisibilityOperationMemo<long,string>();
             foreach(var c in conflicts)
             {
                 string outside=names[c.ViewId];
@@ -51,8 +52,8 @@ namespace VKiPT.Utilities
                     case VfScopeConflictKind.DependentView:
                         result.Add($"{outside}: связан с выбранным основным/зависимым видом; выберите всю группу видов.");break;
                     case VfScopeConflictKind.SharedFilter:
-                        var filter=doc.GetElement(new ElementId(c.RelatedId));
-                        result.Add($"{outside}: используется общий фильтр «{filter?.Name??c.RelatedId.ToString()}»; его правила и имя сохранены.");break;
+                        var name=filterNames.Get(c.RelatedId,()=>doc.GetElement(new ElementId(c.RelatedId))?.Name??c.RelatedId.ToString());
+                        result.Add($"{outside}: используется общий фильтр «{name}»; его правила и имя сохранены.");break;
                 }
             }
             return result;

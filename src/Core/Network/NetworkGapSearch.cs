@@ -47,34 +47,38 @@ namespace VKiPT.Utilities.Network
         internal const double Radius = 100, Lateral = 3, DiameterTolerance = 1, AngleTolerance = 5;
         internal const int MaxChecks = 250000, MaxPairs = 2000;
         static readonly double MinCos = Math.Cos(AngleTolerance * Math.PI / 180);
-        static Tuple<long,long,long> Cell(Vec3 p) => Tuple.Create(
+        static (long X,long Y,long Z) Cell(Vec3 p) => (
             (long)Math.Floor(p.X / Radius), (long)Math.Floor(p.Y / Radius), (long)Math.Floor(p.Z / Radius));
 
-        internal static GapResult Find(IEnumerable<GapEnd> ends)
+        internal static GapResult Find(IEnumerable<GapEnd> ends, Action checkBudget = null)
         {
             var r = new GapResult();
-            var buckets = new Dictionary<Tuple<long,long,long>, List<GapEnd>>();
+            var buckets = new Dictionary<(long X,long Y,long Z), List<GapEnd>>();
             var valid = new List<GapEnd>();
-            var seen = new HashSet<Tuple<long,int>>();
+            var seen = new HashSet<(long Id,int Port)>();
+            int examined=0;
             foreach (var e in ends)
             {
-                if (e == null || !e.Valid || !seen.Add(Tuple.Create(e.Id,e.Port))) { r.Skipped++; continue; }
+                if((examined++&255)==0)checkBudget?.Invoke();
+                if (e == null || !e.Valid || !seen.Add((e.Id,e.Port))) { r.Skipped++; continue; }
                 valid.Add(e);
             }
             r.Eligible = valid.Count;
-            int checks = 0;
+            int checks = 0, processed=0;
             foreach (var a in valid.OrderBy(x => x.Id).ThenBy(x => x.Port))
             {
+                if((processed++&255)==0)checkBudget?.Invoke();
                 var key = Cell(a.Position);
                 for (int dx=-1; dx<=1; dx++)
                 for (int dy=-1; dy<=1; dy++)
                 for (int dz=-1; dz<=1; dz++)
                 {
-                    var k = Tuple.Create(key.Item1+dx,key.Item2+dy,key.Item3+dz);
+                    var k = (key.X+dx,key.Y+dy,key.Z+dz);
                     if (!buckets.TryGetValue(k,out var others)) continue;
                     foreach (var b in others)
                     {
                         if (++checks > MaxChecks) return Limited(r);
+                        if((checks&4095)==0)checkBudget?.Invoke();
                         var pair = Match(b,a);
                         if (pair == null) continue;
                         r.Pairs.Add(pair);
@@ -97,6 +101,7 @@ namespace VKiPT.Utilities.Network
                 c=a.A.Port.CompareTo(b.A.Port); if(c!=0)return c;
                 c=a.B.Id.CompareTo(b.B.Id); return c!=0?c:a.B.Port.CompareTo(b.B.Port);
             });
+            checkBudget?.Invoke();
             return r;
         }
 
