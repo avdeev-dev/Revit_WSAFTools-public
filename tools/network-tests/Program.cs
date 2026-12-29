@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using VKiPT.Utilities.Network;
 using VKiPT.Utilities.Documentation;
 
@@ -63,6 +64,30 @@ static class Program
         for(int i=1;i<=120;i++)dense.Add(Rect(i,0,0,2,2));
         var limit=AnnotationAudit.Run(dense);
         Check(limit.Limited&&limit.Findings.Count==0,"annotation limits discard partial list");
+        var vertical=Enumerable.Range(1,5000).Select(i=>Rect(i,0,i*2,2,i*2+2)).ToList();
+        var verticalReport=AnnotationAudit.Run(vertical);
+        Check(!verticalReport.Limited&&verticalReport.Items==5000&&verticalReport.Findings.Count==0,
+            "annotation spatial index 5000 vertically touching disjoint bounds");
+        var horizontal=Enumerable.Range(1,5000).Select(i=>Rect(i,i*2,0,i*2+2,2)).ToList();
+        var horizontalReport=AnnotationAudit.Run(horizontal);
+        Check(!horizontalReport.Limited&&horizontalReport.Items==5000&&horizontalReport.Findings.Count==0,
+            "annotation spatial index 5000 horizontally touching disjoint bounds");
+        var random=new Random(214);
+        var scattered=Enumerable.Range(1,300).Select(i=>
+        {
+            double x=random.Next(-100,101),y=random.Next(-100,101);
+            return Rect(i,x,y,x+random.Next(1,20),y+random.Next(1,20));
+        }).ToList();
+        scattered.Add(Rect(400,-1e100,-1e100,1e100,1e100));
+        var expected=(from x in scattered from y in scattered
+            where x.Id<y.Id&&x.X0<y.X1&&x.X1>y.X0&&x.Y0<y.Y1&&x.Y1>y.Y0
+            orderby x.Id,y.Id select (x.Id,y.Id)).ToList();
+        var actual=AnnotationAudit.Run(scattered.AsEnumerable().Reverse());
+        Check(!actual.Limited&&actual.Findings.Select(f=>(f.A,f.B)).SequenceEqual(expected),
+            "annotation spatial index exact brute-force overlaps and stable order with extreme bounds");
+        Check(AnnotationAudit.MaxChecks==250000&&AnnotationAudit.MaxFindings==5000,
+            "annotation spatial safety cutoffs retained");
+
     }
 
     static void PlacementTests()
@@ -201,5 +226,7 @@ static class Program
         GwsRoutePlannerTests.Run(Check);
         RiserContinuityTests.Run(Check);
         MultiBuildGeometryTests.Run(Check);
+        FindSelectedBoundsTests.Run(Check);
+        ToastStackLayoutTests.Run(Check);
     }
 }

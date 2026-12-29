@@ -275,7 +275,14 @@ namespace VKiPT.Utilities
             }
         }
 
-        public static void MarkShown(string key) { lock (Lock) { var d = Read(); d[key] = DateTime.MinValue; Write(d); } }
+        public static void MarkShown(string key) => MarkShown(new[]{key});
+        public static void MarkShown(IEnumerable<string> keys)
+        {
+            lock (Lock)
+            {
+                var d=Read();foreach(string key in keys)d[key]=DateTime.MinValue;Write(d);
+            }
+        }
         public static void Snooze(string key, DateTime until) { lock (Lock) { var d = Read(); d[key] = until; Write(d); } }
     }
 

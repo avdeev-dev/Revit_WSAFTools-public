@@ -57,6 +57,36 @@ for f in sorted((root / "src/Loader").rglob("*.cs")):
         raise SystemExit("Unthemed legacy settings window: " + str(f))
 print("PASS shared editable, noneditable, grid and standalone input theme source audit")
 
+# Responsive-layout guards complement the Windows WPF measurement smoke.
+layout_markers = {
+    "src/Core/Common/FluentDialog.cs": ("typeof(DockPanel)", "DockPanel.LastChildFillProperty", "ScrollSection", "footer=new WrapPanel"),
+    "src/Core/Common/FluentTable.cs": ("SystemParameters.HighContrast?d.OnAccent:d.Ink", "WrapHeaders", "FrameworkElement.ToolTipProperty,new Binding(path)"),
+    "src/Core/GwsLength/GwsLengthSettingsDialog.cs": ("StretchDirection.DownOnly", "Child = responsiveScheme", "page.Children.Add(schemeDropText)", "GridUnitType.Star"),
+    "src/Core/Legend/SystemLegendForm.cs": ("FluentTable.WrapHeaders(_grid)", "nameof(Row.Name),3,false,130,true", "ScrollSection(top,systems"),
+    "src/Core/Tasks/TkMainForm.cs": ("ScrollSection(window.Panel(controls)",),
+    "src/Core/FamilyParams/FamilyParamForm.cs": ("ScrollSection(topSection,root",),
+    "src/Core/Sheets/ViewNamingWindow.cs": ("ScrollSection(window.Panel(bottom)",),
+    "src/Core/Tasks/TkApp.cs": ("Screen.FromHandle(Owner.Handle).WorkingArea", "layout.TryReserve", "ReminderLog.MarkShown(p.Keys", "_pendingToasts"),
+    "src/Core/Tasks/TkToast.cs": ("SWP_NOACTIVATE", "actions.DesiredSize.Height", "GetDpiForWindow", "EnsureHandle()", "SetWaitingCount"),
+    "src/Core/Tasks/ToastStackLayout.cs": ("TryReserve", "candidateRight-width<left", "candidateY-height<top"),
+}
+for path, markers in layout_markers.items():
+    source = (root / path).read_text(encoding="utf-8-sig")
+    for marker in markers:
+        if marker not in source:
+            raise SystemExit("Responsive layout regression in " + path + ": " + marker)
+for path in ("src/Core/Documentation/DocumentationAuditForm.cs", "src/Core/Network/NetworkReportForm.cs", "src/Core/Network/NetworkGapForm.cs"):
+    if " — Alpha" in (root / path).read_text(encoding="utf-8-sig"):
+        raise SystemExit("Legacy release terminology in current dialog: " + path)
+toast_app = (root / "src/Core/Tasks/TkApp.cs").read_text(encoding="utf-8-sig")
+due_scan = toast_app.split("static List<Pending> FindDue", 1)[1].split("void CheckReminders", 1)[0]
+if "ReminderLog.MarkShown" in due_scan:
+    raise SystemExit("Due detection must not consume undisplayed reminders")
+if toast_app.index("if(!placed)") > toast_app.index("ReminderLog.MarkShown(p.Keys"):
+    raise SystemExit("Reminder must be marked only after successful on-screen placement")
+print("PASS responsive layout, full-value tooltips, scrollable panels and monitor placement source audit")
+print("PASS reminder queue defers persistence until successful visible placement")
+
 rows = []
 panes = []
 counts = {"WPF FluentDialog": 0, "WPF custom window": 0, "WinForms with FluentTheme": 0, "WinForms pending redesign": 0}

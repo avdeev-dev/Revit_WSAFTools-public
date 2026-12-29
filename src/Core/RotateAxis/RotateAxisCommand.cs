@@ -123,7 +123,7 @@ namespace VKiPT.Utilities
                     foreach (var c in Conns(axisEl))
                         if (c.IsConnected)
                             foreach (Connector rc in c.AllRefs)
-                                if (rc.Owner != null && selIds.Contains(rc.Owner.Id)) near = c.Origin;
+                                if (IsPhysical(rc) && selIds.Contains(rc.Owner.Id) && c.IsConnectedTo(rc)) near = c.Origin;
                     if (near == null && selIds.Contains(axisEl.Id))
                     {
                         // ось — сама выбранная труба: от её конца, присоединённого к другим выбранным, иначе от начала
@@ -147,17 +147,21 @@ namespace VKiPT.Utilities
                 bool AllOnAxis(Element e) { var cs = Conns(e).ToList(); return cs.Count > 0 && cs.All(c => OnAxis(c.Origin)); }
                 var rot = new HashSet<ElementId>();
                 foreach (var e in sel) if (e.Id != axisEl.Id && !(e is MEPCurve && AllOnAxis(e))) rot.Add(e.Id);
+                if (rot.Count > 20000)
+                    throw new InvalidOperationException("Слишком много элементов для безопасной проверки. Поворот отменён.");
                 if (branch)
                 {
                     var q = new Queue<Element>(sel.Where(e => rot.Contains(e.Id)));
                     var seen = new HashSet<ElementId>(rot) { axisEl.Id };
-                    while (q.Count > 0 && rot.Count < 20000)
+                    while (q.Count > 0)
                     {
                         var e = q.Dequeue();
                         foreach (var nb in Neighbors(e))
                         {
                             if (!seen.Add(nb.Id)) continue;
                             if (AllOnAxis(nb)) continue;       // магистраль и её фитинги на оси — остаются
+                            if (rot.Count >= 20000)
+                                throw new InvalidOperationException("Ответвление превышает 20000 элементов. Поворот отменён до изменения модели.");
                             rot.Add(nb.Id);
                             q.Enqueue(nb);
                         }
@@ -167,29 +171,29 @@ namespace VKiPT.Utilities
                 foreach (var id in pinned) rot.Remove(id);
                 if (rot.Count == 0) { TaskDialog.Show(Title, "Нечего поворачивать: выбранные элементы лежат на оси или закреплены."); return Result.Cancelled; }
 
-                // соединения повёрнутых элементов с остальными — проверить после поворота
-                var outer = new List<(ElementId a, int ca, ElementId b, int cb)>();
-                foreach (var id in rot)
-                    foreach (var c in Conns(doc.GetElement(id)))
-                        if (c.IsConnected)
-                            foreach (Connector rc in c.AllRefs)
-                                if (IsPhysical(rc) && rc.Owner.Id != id && !rot.Contains(rc.Owner.Id)) outer.Add((id, c.Id, rc.Owner.Id, rc.Id));
-
-                int broken = 0;
-                var brokenIds = new HashSet<ElementId>();
-                using (var tr = new Transaction(doc, Title))
+                // Проверяем все реальные связи (внутренние и внешние), а не только совпадение координат.
+                // Объединение транзакций позволяет откатить также изменения, возникающие при Commit.
+                var topology = ConnectorTopologySnapshot.Capture(doc, rot);
+                using (var group = new TransactionGroup(doc, Title))
                 {
-                    tr.Start();
-                    ElementTransformUtils.RotateElements(doc, rot, axis, ang);
-                    doc.Regenerate();
-                    foreach (var o in outer)
+                    if (group.Start() != TransactionStatus.Started)
+                        throw new InvalidOperationException("Не удалось начать поворот.");
+                    using (var tr = new Transaction(doc, Title))
                     {
-                        var ca = Find(doc.GetElement(o.a), o.ca); var cb = Find(doc.GetElement(o.b), o.cb);
-                        if (ca == null || cb == null || ca.Origin.DistanceTo(cb.Origin) > tol) { broken++; brokenIds.Add(o.a); brokenIds.Add(o.b); }
+                        if (tr.Start() != TransactionStatus.Started)
+                            throw new InvalidOperationException("Не удалось начать транзакцию поворота.");
+                        var guard = ModelEditSafety.Attach(tr);
+                        ElementTransformUtils.RotateElements(doc, rot, axis, ang);
+                        doc.Regenerate();
+                        topology.Verify(doc);
+                        if (tr.Commit() != TransactionStatus.Committed)
+                            throw new InvalidOperationException("Revit отменил поворот. " + guard.Reason);
                     }
-                    tr.Commit();
+                    topology.Verify(doc);
+                    if (group.Assimilate() != TransactionStatus.Committed)
+                        throw new InvalidOperationException("Revit не подтвердил поворот.");
                 }
-                try { uidoc.Selection.SetElementIds(brokenIds.Count > 0 ? brokenIds.ToList() : rot.ToList()); } catch { }
+                try { uidoc.Selection.SetElementIds(rot.ToList()); } catch { }
 
                 var td = new TaskDialog(Title)
                 {
@@ -197,10 +201,7 @@ namespace VKiPT.Utilities
                     MainContent = $"Ось — {axisEl.Name} (ID {axisEl.Id.Value}), направление — {how}." +
                                   (Math.Abs(d.Z) > 1e-6 && Math.Abs(d.Z) < 0.999 ? $" Уклон оси учтён ({Math.Abs(d.Z) / Math.Sqrt(Math.Max(1e-12, 1 - d.Z * d.Z)) * 1000:0.#} ‰)." : "") +
                                   (pinned.Count > 0 ? $"\nЗакреплённые элементы не повёрнуты: {pinned.Count}." : "") +
-                                  (broken > 0
-                                      ? $"\n\nСоединения с неповёрнутыми элементами разошлись: {broken} — элементы выделены. Возможно, ответвление снова присоединено к магистрали " +
-                                        "в другом месте или не отмечено «всё ответвление». Отмените (Ctrl+Z) или поправьте вручную."
-                                      : "\nСоединения не нарушены."),
+                                  "\nСоединения не нарушены.",
                     CommonButtons = TaskDialogCommonButtons.Close
                 };
                 td.Show();
@@ -216,15 +217,14 @@ namespace VKiPT.Utilities
 
         internal static IEnumerable<Connector> Conns(Element e)
         {
-            ConnectorManager cm = null;
-            try { cm = (e as MEPCurve)?.ConnectorManager ?? (e as FamilyInstance)?.MEPModel?.ConnectorManager; } catch { }
+            var cm = ConnectorTopologySnapshot.Manager(e);
             if (cm == null) yield break;
             foreach (Connector c in cm.Connectors)
                 if (c.ConnectorType == ConnectorType.End || c.ConnectorType == ConnectorType.Curve || c.ConnectorType == ConnectorType.Physical) yield return c;
         }
 
         static bool IsPhysical(Connector r) =>
-            r != null && r.Owner != null && !(r.Owner is MEPSystem) && r.ConnectorType != ConnectorType.Logical;
+            ConnectorTopologySnapshot.Physical(r) && r.Owner != null && !(r.Owner is MEPSystem);
 
         static IEnumerable<Element> Neighbors(Element e)
         {
@@ -232,15 +232,8 @@ namespace VKiPT.Utilities
             {
                 if (!c.IsConnected) continue;
                 foreach (Connector r in c.AllRefs)
-                    if (IsPhysical(r) && r.Owner.Id != e.Id) yield return r.Owner;
+                    if (IsPhysical(r) && r.Owner.Id != e.Id && c.IsConnectedTo(r)) yield return r.Owner;
             }
-        }
-
-        static Connector Find(Element e, int id)
-        {
-            if (e == null) return null;
-            foreach (var c in Conns(e)) if (c.Id == id) return c;
-            return null;
         }
 
         static XYZ Centroid(List<Element> els)

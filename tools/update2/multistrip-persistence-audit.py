@@ -142,7 +142,9 @@ assert "edge.nb==previous" in riser_model and "gap <= U.Mm(1000)" not in riser_m
 assert "if(!p.Set(u.NewValue))" in riser_numbering and "t.Commit()!=TransactionStatus.Committed" in riser_command
 print("PASS: riser global continuity, lower anchor, floor-safe numbering and checked writes")
 
-assert "GwsRoutePlanner.FindShortestFootprints(pair.a,pair.b" in gws and "GwsRoutePlanner.PreferredShaftLot" in gws
+planner=read("src/Shared/GwsRoutePlanner.cs")
+assert "SearchDetached(start,end,starts,ends,raw" in gws and "GwsRoutePlanner.FindBestEndpointRoute(start,end,starts,ends" in gws
+assert "FindShortestFootprints(pair.a,pair.b" in planner and "GwsRoutePlanner.PreferredShaftLot" in gws
 assert "CollectShaftSources(hostDoc)" in gws and "IsShaftObstacle(element)" in gws and "RouteFootprint.FromPoints(shaftPoints)" in gws
 assert "clearanceUnverified" not in gws and "GwsRoutePlanner.FindShortest(start,end" not in gws
 assert 'viewNaming.AddItem(Button(ViewNamingButton' in loader and '_viewNamingFallback = managementMenu.AddPushButton' in loader and 'if(p.Name==ViewNamingPanel)' in loader and 'button.Visible=true;button.Enabled=true' in loader and 'new PulldownButtonData("VKiPT_SheetsMenu"' not in loader
@@ -326,7 +328,7 @@ assert 'WaitForContext("native host transition")' in adaptive and "native docume
 assert "PresentationSource.FromVisual(current)" in pane and "if(!IsIntact())return false;" in pane
 assert "StillOwnsDocument" in floating and "else f.SetActive(false)" in adaptive
 assert "OldHostQuarantine(File.ReadLines(log))" in session
-assert "Suspend(" not in adaptive[adaptive.index("private bool WaitForContext"):adaptive.index("private static string LayoutStamp")]
+assert 'WaitForContext("native host transition")' in adaptive and 'private bool RecoverContext' in adaptive
 assert "PauseAdaptiveForContext()" in strip
 family=read("src/Core/FamilyParams/FamilyParamForm.cs")
 command=read("src/Core/FamilyParams/FamilyParamCommand.cs")
@@ -365,3 +367,25 @@ assert 'IsPresented' in floating and 'new FloatingStripHost(target,CreateAdaptiv
 assert 'button.Visible=true;button.Enabled=true' in loader and 'p.Visible=!TestMode;' in loader
 assert '[Владелец]' in read("src/Core/Sheets/ViewNamingRules.cs") and 'InsertToken' in read("src/Core/Sheets/ViewNamingWindow.cs")
 print("PASS: incomplete scan, persistent presentation fallback, Russian formula and Work ribbon")
+
+# Bounded recovery after an unvalidated active context and no duplicate strip.
+recover=adaptive[adaptive.index("private bool RecoverContext"):adaptive.index("private static string LayoutStamp")]
+assert 'message.StartsWith("waiting for active view",StringComparison.Ordinal)' in adaptive
+assert "contextRecovery.GraceElapsed(clock.ElapsedMilliseconds)" in recover
+assert recover.index("AdaptiveNativeGuard.Safe(")<recover.index("contextRecovery.Recover(safe)")<recover.index('Suspend("context recovery: "')
+assert 'case AdaptiveContextAction.Retry' in recover and 'Fail("persistent unvalidated context: "' in recover
+assert 'contextRecovery.Reset();' in adaptive and 'contextRecovery.Pause();' in adaptive
+assert "owner==mainOwner?attached.Count>0" in adaptive and "validatedDocument!=null&&validatedSurface>=0" in adaptive
+assert "retireFallback(owner)" in adaptive and "retireFallback(owner)" in floating
+assert 'if(overlay.HasVisibleWindow)return false;' in session and "if(!OwnedFallbackAllowed" in session
+assert "MarkAdaptiveRollbackIncomplete()" in adaptive and "RollbackIncompleteKey" in session
+assert "IsReady=>active&&placed&&IsPresented" in floating and 'f.SetActive(placed&&d.Handle==active&&validatedDocument!=null&&validatedSurface>=0&&activeFloating==active)' in adaptive
+assert 'overlay.SetActive(overlay.Place(target))' in session
+assert 'persistent invalid context permits one recovery then session fallback' in read("tools/network-tests/AdaptiveLayoutPolicyTests.cs")
+assert "attached[activeIndex].IsReady" in adaptive and "views.All(v=>v.IsDispatchReady)" in pane
+assert "IsDispatchReady=>AdaptiveLayoutPolicy.CanDispatch(closed,adaptiveActive,IsEnabled,IsVisible)" in strip
+assert "bool Alive()=>loaded&&IsDispatchReady&&CommandStripSession.Enabled" in strip
+assert "bool Alive()=>IsDispatchReady && CommandStripSession.Enabled && stack.IsLoaded" in strip
+assert "PostQuickCommand(expected,row,()=>Alive()&&ticket==request" in strip
+assert "visible inactive strip cannot dispatch; only recovered active visible enabled copy can" in read("tools/network-tests/AdaptiveLayoutPolicyTests.cs")
+print("PASS: bounded context recovery, actual presentation readiness, guarded native rollback and exclusive fallback")

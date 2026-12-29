@@ -377,16 +377,53 @@ namespace VKiPT.Utilities.GwsLength
             Func<T,double> length,Func<T,int> rank,Func<T,long> shaft)
             =>candidates.GroupBy(fixture).Select(g=>g.OrderBy(length).ThenBy(rank).ThenBy(shaft).First()).ToList();
 
+        // Entire endpoint-pair search uses detached, planar data only. Keep the
+        // previous deterministic ordering, pruning and endpoint allowance.
+        public static RoutePlan FindBestEndpointRoute(RoutePoint start,RoutePoint end,
+            IList<RoutePoint> starts,IList<RoutePoint> ends,IList<RouteObstacle> obstacles,
+            double clearanceMm,double limit,Func<bool> cancelRequested=null)
+        {
+            void Check(){if(cancelRequested!=null&&cancelRequested())throw new OperationCanceledException();}
+            Check();
+            if(starts.Count==0||ends.Count==0)return new RoutePlan{Error="Нет свободной точки в габарите "+
+                (starts.Count==0?"шахты":"прибора")+"; физические препятствия указаны в отчёте."};
+            RoutePlan best=null,last=null;
+            var pairs=(from a in starts from b in ends
+                let extra=Euclidean(start,a)+Euclidean(end,b)
+                let lowerBound=extra+Euclidean(a,b)
+                orderby lowerBound select new{a,b,extra,lowerBound}).ToList();
+            foreach(var pair in pairs)
+            {
+                Check();
+                double cap=best==null?limit:Math.Min(limit,best.LengthMm);
+                if(pair.lowerBound>cap+1e-6)continue;
+                last=FindShortestFootprints(pair.a,pair.b,obstacles,clearanceMm,
+                    Math.Max(0,cap-pair.extra),cancelRequested:cancelRequested);
+                if(!last.Success)continue;
+                last.EndpointAllowanceMm=pair.extra;
+                last.LengthMm+=pair.extra;
+                if(best==null||last.LengthMm<best.LengthMm-1e-6)best=last;
+            }
+            Check();
+            return best??last??new RoutePlan{Error="Ни одна свободная пара точек не укладывается в диапазон поиска."};
+        }
+
         public static RoutePlan FindShortestFootprints(RoutePoint start,RoutePoint goal,IList<RouteObstacle> source,
             double clearanceMm,double maxLengthMm,int maxNodes=1000,Func<bool> cancelRequested=null)
         {
+            void Check(){if(cancelRequested!=null&&cancelRequested())throw new OperationCanceledException();}
+            Check();
+            IEnumerable<RouteObstacle> CheckedObstacles()
+            {
+                foreach(var obstacle in source){Check();yield return obstacle;}
+            }
             var failure=new RoutePlan{Error="Свободный маршрут в заданном диапазоне не подтверждён."};
             if(!Finite(start.X)||!Finite(start.Y)||!Finite(goal.X)||!Finite(goal.Y)||!Finite(clearanceMm)||
                 clearanceMm<0||!Finite(maxLengthMm)||maxLengthMm<0||maxNodes<2)
             {failure.Error="Некорректные параметры поиска маршрута.";return failure;}
-            if(!PointFree(start,source,true)||!PointFree(goal,source,false))
+            if(!PointFree(start,CheckedObstacles(),true)||!PointFree(goal,CheckedObstacles(),false))
             {
-                failure.Error="Физическая коллизия начала: "+BlockingAt(start,source,true)+"; конца: "+BlockingAt(goal,source,false);
+                failure.Error="Физическая коллизия начала: "+BlockingAt(start,CheckedObstacles(),true)+"; конца: "+BlockingAt(goal,CheckedObstacles(),false);
                 return failure;
             }
             double direct=Euclidean(start,goal);
@@ -395,19 +432,20 @@ namespace VKiPT.Utilities.GwsLength
             var bounds=new RouteRect(Math.Min(start.X,goal.X)-pad,Math.Min(start.Y,goal.Y)-pad,
                 Math.Max(start.X,goal.X)+pad,Math.Max(start.Y,goal.Y)+pad);
             var active=new List<RouteObstacle>();var expanded=new List<RouteFootprint>();
-            foreach(var o in source)
+            foreach(var o in CheckedObstacles())
             {
                 var p=o.Footprint.Expand(clearanceMm);var b=p.Bounds;
                 if(b.MaxX<bounds.MinX||b.MinX>bounds.MaxX||b.MaxY<bounds.MinY||b.MinY>bounds.MaxY)continue;
                 active.Add(o);expanded.Add(p);
             }
-            bool adjusted=expanded.Any(p=>p.Contains(start)||p.Contains(goal));
-            bool VisibleInterior(RoutePoint p)=>!expanded.Any(o=>o.Contains(p));
+            bool adjusted=expanded.Any(p=>{Check();return p.Contains(start)||p.Contains(goal);});
+            bool VisibleInterior(RoutePoint p)=>!expanded.Any(o=>{Check();return o.Contains(p);});
             bool CanSee(RoutePoint a,RoutePoint b,bool fromStart,bool toGoal)
             {
                 double length=Euclidean(a,b);
                 for(int i=0;i<active.Count;i++)
                 {
+                    if((i&31)==0)Check();
                     var raw=active[i].Footprint;var halo=expanded[i];
                     if(!halo.Clip(a,b,out double lo,out double hi))continue;
                     // Every own opening must actually contain the initial
@@ -426,7 +464,7 @@ namespace VKiPT.Utilities.GwsLength
             var nodes=new List<RoutePoint>{start,goal};
             foreach(var polygon in expanded)
             {
-                if(cancelRequested!=null&&cancelRequested())throw new OperationCanceledException();
+                Check();
                 var outer=polygon.Expand(1);
                 var candidates=outer.Points.ToList();
                 foreach(var endpoint in new[]{start,goal})
@@ -434,6 +472,7 @@ namespace VKiPT.Utilities.GwsLength
                     if(!polygon.Contains(endpoint))continue;
                     for(int i=0;i<outer.Points.Count;i++)
                     {
+                        if((i&31)==0)Check();
                         var a=outer.Points[i];var b=outer.Points[(i+1)%outer.Points.Count];
                         double dx=b.X-a.X,dy=b.Y-a.Y,den=dx*dx+dy*dy;
                         if(den<=Epsilon)continue;
@@ -443,6 +482,7 @@ namespace VKiPT.Utilities.GwsLength
                 }
                 foreach(var p in candidates)
                 {
+                    Check();
                     if(Euclidean(start,p)+Euclidean(p,goal)>maxLengthMm+Epsilon||!VisibleInterior(p)||
                         nodes.Any(n=>Euclidean(n,p)<0.001))continue;
                     if(nodes.Count>=maxNodes){failure.Error="Слишком много углов препятствий для ограниченного поиска.";return failure;}
@@ -454,7 +494,7 @@ namespace VKiPT.Utilities.GwsLength
             distance[0]=0;var open=new MinHeap();open.Push(0,direct);int visited=0;
             while(open.Count>0)
             {
-                if(cancelRequested!=null&&cancelRequested())throw new OperationCanceledException();
+                Check();
                 int current=open.Pop().Id;
                 if(closed[current])continue;
                 closed[current]=true;visited++;
@@ -467,6 +507,7 @@ namespace VKiPT.Utilities.GwsLength
                 }
                 for(int j=1;j<nodes.Count;j++)
                 {
+                    if((j&31)==0)Check();
                     if(closed[j]||j==current)continue;
                     double next=distance[current]+Euclidean(nodes[current],nodes[j]);
                     if(next>=distance[j]-Epsilon||next+Euclidean(nodes[j],goal)>maxLengthMm+Epsilon||

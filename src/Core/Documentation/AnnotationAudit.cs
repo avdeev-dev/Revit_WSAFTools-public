@@ -50,23 +50,113 @@ namespace VKiPT.Utilities.Documentation
                         if(r.Findings.Count>MaxFindings) return Limited(r);
                     }
             }
-            var active=new List<AnnotationItem>();
-            foreach(var a in all.Where(Bounds).OrderBy(x=>x.X0).ThenBy(x=>x.Id))
+            // Sweep X, expiring rectangles by right edge; a balanced
+            // interval index on Y reports only strictly overlapping active
+            // rectangles. Sparse vertical stacks no longer exhaust the cap
+            // on millions of impossible pairs sharing the same X range.
+            var ordered=all.Where(Bounds).OrderBy(x=>x.X0).ThenBy(x=>x.Id)
+                .Select((item,ordinal)=>new Entry(item,ordinal)).ToList();
+            var expires=ordered.OrderBy(x=>x.Item.X1).ThenBy(x=>x.Ordinal).ToList();
+            var yStarts=ordered.Select(x=>x.Item.Y0).Distinct().OrderBy(y=>y).ToArray();
+            var active=YIndex.Build(yStarts,0,yStarts.Length);
+            int nextExpiry=0;
+            foreach(var entry in ordered)
             {
-                for(int i=active.Count-1;i>=0;i--)
+                var a=entry.Item;
+                // X1 > X0 for every valid bound, so an expired rectangle
+                // has necessarily been inserted already.
+                while(nextExpiry<expires.Count&&expires[nextExpiry].Item.X1<=a.X0)
+                    active.Remove(expires[nextExpiry++]);
+                foreach(var other in active.Overlaps(a))
                 {
                     if(++checks>MaxChecks) return Limited(r);
-                    var b=active[i];
-                    if(b.X1<=a.X0) { active.RemoveAt(i); continue; }
-                    if(a.Y1<=b.Y0 || b.Y1<=a.Y0) continue;
-                    Add(r,a,b,"Возможное наложение","Пересечение габаритов в плоскости вида; выноски также могут входить в габарит.");
+                    Add(r,a,other.Item,"Возможное наложение","Пересечение габаритов в плоскости вида; выноски также могут входить в габарит.");
                     if(r.Findings.Count>MaxFindings) return Limited(r);
                 }
-                active.Add(a);
+                active.Insert(entry);
             }
             r.Findings.Sort((a,b)=> { int c=a.A.CompareTo(b.A); if(c!=0)return c;
                 c=a.B.CompareTo(b.B); return c!=0?c:string.CompareOrdinal(a.Kind,b.Kind); });
             return r;
+        }
+
+        sealed class Entry
+        {
+            internal readonly AnnotationItem Item;
+            internal readonly int Ordinal;
+            internal Entry(AnnotationItem item,int ordinal){Item=item;Ordinal=ordinal;}
+        }
+
+        // Fixed balanced pivots from all lower endpoints. An interval is
+        // assigned to exactly one node where Y0 <= pivot < Y1. Maintaining
+        // both endpoint orders makes disjoint queries stop at the first miss.
+        sealed class YIndex
+        {
+            readonly double pivot;
+            readonly YIndex left,right;
+            int count;
+            readonly SortedSet<Entry> byStart=new SortedSet<Entry>(Comparer<Entry>.Create((a,b)=>
+            {
+                int c=a.Item.Y0.CompareTo(b.Item.Y0);
+                return c!=0?c:a.Ordinal.CompareTo(b.Ordinal);
+            }));
+            readonly SortedSet<Entry> byEnd=new SortedSet<Entry>(Comparer<Entry>.Create((a,b)=>
+            {
+                int c=b.Item.Y1.CompareTo(a.Item.Y1);
+                return c!=0?c:a.Ordinal.CompareTo(b.Ordinal);
+            }));
+
+            YIndex(double pivot,YIndex left,YIndex right){this.pivot=pivot;this.left=left;this.right=right;}
+            internal static YIndex Build(double[] starts,int lo,int hi)
+            {
+                if(lo>=hi)return null;
+                int mid=lo+(hi-lo)/2;
+                return new YIndex(starts[mid],Build(starts,lo,mid),Build(starts,mid+1,hi));
+            }
+
+            internal void Insert(Entry e)
+            {
+                count++;
+                if(e.Item.Y1<=pivot)left.Insert(e);
+                else if(e.Item.Y0>pivot)right.Insert(e);
+                else{byStart.Add(e);byEnd.Add(e);}
+            }
+            internal void Remove(Entry e)
+            {
+                count--;
+                if(e.Item.Y1<=pivot)left.Remove(e);
+                else if(e.Item.Y0>pivot)right.Remove(e);
+                else{byStart.Remove(e);byEnd.Remove(e);}
+            }
+
+            internal IEnumerable<Entry> Overlaps(AnnotationItem query)
+            {
+                if(count==0)yield break;
+                if(query.Y1<=pivot)
+                {
+                    foreach(var e in byStart)
+                    {
+                        if(e.Item.Y0>=query.Y1)break;
+                        yield return e;
+                    }
+                    if(left!=null)foreach(var e in left.Overlaps(query))yield return e;
+                }
+                else if(query.Y0>=pivot)
+                {
+                    foreach(var e in byEnd)
+                    {
+                        if(e.Item.Y1<=query.Y0)break;
+                        yield return e;
+                    }
+                    if(right!=null)foreach(var e in right.Overlaps(query))yield return e;
+                }
+                else
+                {
+                    foreach(var e in byStart)yield return e;
+                    if(left!=null)foreach(var e in left.Overlaps(query))yield return e;
+                    if(right!=null)foreach(var e in right.Overlaps(query))yield return e;
+                }
+            }
         }
 
         static void Add(AnnotationReport r,AnnotationItem a,AnnotationItem b,string kind,string detail)

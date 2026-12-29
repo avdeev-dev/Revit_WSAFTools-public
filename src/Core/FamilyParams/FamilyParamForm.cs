@@ -200,14 +200,14 @@ namespace VKiPT.Utilities
             var param=new DockPanel();var reload=Btn("Обновить список",()=>{SaveRows();Reload();});DockPanel.SetDock(reload,Dock.Right);param.Children.Add(reload);
             _cmbSysParam=Editable(SysParams,_s.SystemParam);_cmbSysParam.IsEnabled=_s.BySystem;param.Children.Add(_cmbSysParam);
             top.Children.Add(_window.Text("Имя системы из параметра",12,_window.Muted));top.Children.Add(param);
-            var topCard=_window.Panel(top);DockPanel.SetDock(topCard,Dock.Top);root.Children.Add(topCard);
+            var topSection=new StackPanel();topSection.Children.Add(_window.Panel(top));
             var mass=new StackPanel();mass.Children.Add(_window.Text("Массовое назначение выделенным строкам",14));
             var fields=new Grid();fields.ColumnDefinitions.Add(new ColumnDefinition());fields.ColumnDefinitions.Add(new ColumnDefinition());
             _cmbBulkParam=Editable(Array.Empty<string>(),"");_cmbBulkParam.ToolTip="Параметр";fields.Children.Add(_cmbBulkParam);
             _tbBulkValue=_window.Edit("",int.MaxValue);_tbBulkValue.ToolTip="Значение";Grid.SetColumn(_tbBulkValue,1);fields.Children.Add(_tbBulkValue);mass.Children.Add(fields);
             var actions=new WrapPanel();actions.Children.Add(Btn("Назначить",ApplyBulk));actions.Children.Add(Btn("Отметить все",()=>SetAll(true)));actions.Children.Add(Btn("Снять отметки",()=>SetAll(false)));
             _lblRows=_window.Text("",12,_window.Muted);actions.Children.Add(_lblRows);mass.Children.Add(actions);
-            var massCard=_window.Panel(mass);DockPanel.SetDock(massCard,Dock.Top);root.Children.Add(massCard);
+            topSection.Children.Add(_window.Panel(mass));var topScroll=_window.ScrollSection(topSection,root,0.40);DockPanel.SetDock(topScroll,Dock.Top);root.Children.Add(topScroll);
             var bottom=new StackPanel();
             var checks=new WrapPanel();_cbNested=_window.Check("Учитывать вложенные",_s.Nested);_cbOnlyEmpty=_window.Check("Только пустые значения",_s.OnlyEmpty);checks.Children.Add(_cbNested);checks.Children.Add(_cbOnlyEmpty);bottom.Children.Add(checks);
             bottom.Children.Add(_window.Text("Токены: {sys}, {family}, {type}, {cat}. Параметр [тип] изменяет все экземпляры типа. Доступны только общие (shared) вложенные семейства.",12,_window.Muted));
@@ -216,7 +216,7 @@ namespace VKiPT.Utilities
             var buttons=new DockPanel();var right=new WrapPanel();
             _btnRun=Btn("Заполнить",OnRun,true);_btnClose=Btn("Закрыть",()=>_window.Close());right.Children.Add(Btn("Перенести параметры во вложенные семейства",RunTransfer));right.Children.Add(_btnRun);right.Children.Add(_btnClose);DockPanel.SetDock(right,Dock.Right);buttons.Children.Add(right);
             _lblStatus=_window.Text("",12,_window.Muted);buttons.Children.Add(_lblStatus);bottom.Children.Add(buttons);
-            var bottomCard=_window.Panel(bottom);DockPanel.SetDock(bottomCard,Dock.Bottom);root.Children.Add(bottomCard);
+            var bottomCard=_window.ScrollSection(_window.Panel(bottom),root,0.35);DockPanel.SetDock(bottomCard,Dock.Bottom);root.Children.Add(bottomCard);
             _grid=FluentTable.Create(_window);_grid.CanUserSortColumns=false;
             _grid.Columns.Add(FluentTable.CheckColumn(_window,nameof(Row.Use)));
             string[] labels={"Категория","Семейство","Тип","Система","Кол-во"};

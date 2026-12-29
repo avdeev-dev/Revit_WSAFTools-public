@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using Autodesk.Revit.DB;
 using Panel = System.Windows.Controls.Panel;
+using Grid = System.Windows.Controls.Grid;
 using VKiPT.Utilities;
 
 namespace VKiPT.Utilities.GwsLength
@@ -130,7 +131,7 @@ namespace VKiPT.Utilities.GwsLength
             top.Children.Add(dialog.Text("Для каждого семейства задаются тип прибора и высота подключения от УЧП. Высоту можно изменить индивидуально.", 11, dialog.Muted));
             DockPanel.SetDock(top, Dock.Top);
             page.Children.Add(top);
-            page.Children.Add(dialog.Scroll(familyList));
+            page.Children.Add(familyList); // The shell already provides vertical scrolling.
             return page;
         }
 
@@ -258,8 +259,8 @@ namespace VKiPT.Utilities.GwsLength
                 var t = dialog.Text(text, size, brush ?? dialog.Ink);
                 Canvas.SetLeft(t, x); Canvas.SetTop(t, y); canvas.Children.Add(t); return t;
             }
-            var red = new SolidColorBrush(System.Windows.Media.Color.FromRgb(220, 55, 55));
-            var grey = new SolidColorBrush(System.Windows.Media.Color.FromRgb(135, 145, 155));
+            Brush red = SystemParameters.HighContrast ? dialog.Accent : new SolidColorBrush(System.Windows.Media.Color.FromRgb(220, 55, 55));
+            Brush grey = SystemParameters.HighContrast ? dialog.Muted : new SolidColorBrush(System.Windows.Media.Color.FromRgb(135, 145, 155));
             AddLine(45, 70, 650, 70, grey, 3);
             AddLine(45, 265, 650, 265, grey, 3);
             AddLine(110, 70, 110, 265, grey, 2);
@@ -277,8 +278,14 @@ namespace VKiPT.Utilities.GwsLength
             schemeInitialDropText = AddText("", 155, 168, red);
             AddText("Горизонтальный участок", 250, 72, red);
             schemeGapText = AddText("Отступ: " + settings.SlabClearanceMm.ToString("0", CultureInfo.CurrentCulture) + " мм", 550, 105, red);
-            schemeDropText = AddText("Опуск: по типу прибора", 390, 215, red);
-            page.Children.Add(new Border { Background = dialog.Card, BorderBrush = dialog.BorderBrushSoft, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(8), Child = canvas });
+            // Keep the schematic coordinates immutable, but scale the complete diagram
+            // down to the actual viewport. Put the potentially very long values outside
+            // the drawing so they cannot collide with the pipe or the floor label.
+            var responsiveScheme = new Viewbox { Child = canvas, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly };
+            page.Children.Add(new Border { Background = dialog.Card, BorderBrush = dialog.BorderBrushSoft, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(8), Child = responsiveScheme });
+            schemeDropText = dialog.Text("Опуск: по типу прибора", 12, red);
+            schemeDropText.Margin = new Thickness(3, 5, 3, 5);
+            page.Children.Add(schemeDropText);
             schemeFormula = dialog.Text("", 12);
             page.Children.Add(schemeFormula);
             page.Children.Add(dialog.Text("Маршрут идёт по кратчайшим прямым отрезкам под любым углом. При препятствии ищется обход. Шахты категории «Обобщённые модели» из всех загруженных связей и основной модели обходятся независимо от выбора АР/КР. Если путь не найден, выводится только выноска.", 11, dialog.Muted));
@@ -424,10 +431,10 @@ namespace VKiPT.Utilities.GwsLength
         {
             family = rule.FamilyName;
             this.settings = settings;
-            var row = new DockPanel { LastChildFill = true, Margin = new Thickness(3, 4, 3, 4), MinHeight = 38 };
+            var row = new Grid { Margin = new Thickness(3, 4, 3, 4), MinHeight = 38 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             enabled = dialog.Check(family, rule.Enabled);
-            enabled.Width = 300;
-            DockPanel.SetDock(enabled, Dock.Left);
             row.Children.Add(enabled);
             var heightPanel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             kind = FluentTable.Combo(dialog,null);kind.Width=155;kind.Height=30;kind.Margin=new Thickness(4);
@@ -445,7 +452,7 @@ namespace VKiPT.Utilities.GwsLength
             var lbl = dialog.Text("мм", 11, dialog.Muted); lbl.VerticalAlignment = VerticalAlignment.Center; lbl.Margin = new Thickness(2);
             heightPanel.Children.Add(drop);
             heightPanel.Children.Add(lbl);
-            DockPanel.SetDock(heightPanel, Dock.Right);
+            Grid.SetColumn(heightPanel, 1);
             row.Children.Add(heightPanel);
             parent.Children.Add(dialog.Panel(row));
         }

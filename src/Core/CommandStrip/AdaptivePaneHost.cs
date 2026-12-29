@@ -27,6 +27,7 @@ namespace VKiPT.Utilities
         private int assignedDocRow,assignedSpan;
         internal FrameworkElement Pane=>pane;
         internal bool IsPresented=>views.Length>0&&views.All(v=>v.IsLoaded&&v.IsVisible);
+        internal bool IsReady=>IsPresented&&views.All(v=>v.IsDispatchReady);
         internal double Width=>pane.ActualWidth;
         internal string HostStamp=>System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(nativeHost)+":"+nativeHandle;
         internal string OuterLayoutStamp()

@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Architecture;
 using VKiPT.Utilities;
@@ -111,6 +114,9 @@ namespace VKiPT.Utilities.GwsLength
         readonly List<GwsRoomRecord> upperRooms = new List<GwsRoomRecord>();
         readonly Dictionary<string,HashSet<double>> occupiedLevels = new Dictionary<string,HashSet<double>>(StringComparer.Ordinal);
 
+        readonly Action checkpoint;
+        public GwsRoomIndex(Action checkpoint){this.checkpoint=checkpoint;}
+
         public void AddSource(GwsModelSource source,GwsFloorScope scope)
         {
             if (source == null || source.Doc == null) return;
@@ -118,6 +124,7 @@ namespace VKiPT.Utilities.GwsLength
             foreach (Element element in new FilteredElementCollector(source.Doc)
                 .OfCategory(BuiltInCategory.OST_Rooms).WhereElementIsNotElementType())
             {
+                checkpoint();
                 var room = element as Room;
                 if (room == null || room.Location == null || room.Area <= 0) continue;
                 var level=source.Doc.GetElement(room.LevelId) as Level;
@@ -162,6 +169,7 @@ namespace VKiPT.Utilities.GwsLength
             var found=new List<GwsRoomRecord>();
             foreach(var record in rooms.Where(r=>r.Bounds.ContainsXY(hostPoint.X,hostPoint.Y)).OrderBy(r=>r.Area))
             {
+                checkpoint();
                 try
                 {
                     // Room level in the linked instance, independent of family insertion Z.
@@ -230,6 +238,7 @@ namespace VKiPT.Utilities.GwsLength
             {
                 foreach(var p in lot.Samples)
                 {
+                    checkpoint();
                     if(!r.Bounds.ContainsXY(p.X,p.Y))continue;
                     double z=Math.Max(r.LevelZ+probe,r.Bounds.MinZ+probe);
                     if(z>=r.Bounds.MaxZ)continue;
@@ -418,6 +427,7 @@ namespace VKiPT.Utilities.GwsLength
         const double GeometryTolerance = 1e-5;
 
         readonly GwsLengthSettings settings;
+        Action checkpoint = () => {};
         readonly Options geometryOptions = new Options
         {
             DetailLevel = ViewDetailLevel.Fine,
@@ -430,7 +440,8 @@ namespace VKiPT.Utilities.GwsLength
         internal GwsAnalysisResult Run(Document hostDoc, ViewPlan view, IList<GwsModelSource> arSources,
             IList<GwsModelSource> krSources, IList<Element> shaftElements,
             IProgressSink progress, Func<bool> cancelRequested,
-            Func<Element,IList<GwsShaftLot>,string> chooseLot = null)
+            Func<Element,IList<GwsShaftLot>,string> chooseLot = null,
+            Action<GwsModelSource> watchSource = null)
         {
             progress = progress ?? NullProgress.Instance;
             cancelRequested = cancelRequested ?? (() => false);
@@ -440,11 +451,24 @@ namespace VKiPT.Utilities.GwsLength
             var slabs = new GwsSolidIndex();
 
             progress.Phase("Чтение помещений АР…", arSources.Count);
-            var roomIndex = new GwsRoomIndex();
             int progressCount = 0;
-            foreach (var source in arSources)
+            // Keep the existing API-context dispatcher pump responsive even when
+            // one source has thousands of elements. Never pump inside an API call.
+            var uiWatch=Stopwatch.StartNew();
+            checkpoint=()=>
             {
                 CheckCancel(cancelRequested);
+                if(uiWatch.ElapsedMilliseconds>=100)
+                {
+                    progress.Report(progressCount);
+                    uiWatch.Restart();
+                    CheckCancel(cancelRequested);
+                }
+            };
+            var roomIndex = new GwsRoomIndex(checkpoint);
+            foreach (var source in arSources)
+            {
+                checkpoint();
                 roomIndex.AddSource(source,scope);
                 progress.Report(++progressCount);
             }
@@ -453,7 +477,7 @@ namespace VKiPT.Utilities.GwsLength
             progressCount = 0;
             foreach (var source in arSources)
             {
-                CheckCancel(cancelRequested);
+                checkpoint();
                 foreach (GwsSolidItem item in CollectSolids(source, new[] { BuiltInCategory.OST_Floors }, scope, true))
                 {
                     floors.Add(item);
@@ -466,7 +490,7 @@ namespace VKiPT.Utilities.GwsLength
             progressCount = 0;
             foreach (var source in krSources)
             {
-                CheckCancel(cancelRequested);
+                checkpoint();
                 int slabBefore=result.SlabCount;
                 foreach (GwsSolidItem item in CollectSolids(source, new[] { BuiltInCategory.OST_Floors, BuiltInCategory.OST_StructuralFoundation }, scope, false))
                 {
@@ -488,10 +512,12 @@ namespace VKiPT.Utilities.GwsLength
 
             progress.Phase("Определение шахт и помещений…", shaftElements.Count);
             int shaftProgress=0;
+            progressCount=0;
             foreach(Element element in shaftElements)
             {
-                CheckCancel(cancelRequested);
-                progress.Report(++shaftProgress);
+                checkpoint();
+                progressCount=++shaftProgress;
+                progress.Report(progressCount);
                 string name=element.Name+" (ID "+element.Id.Value+")";
                 void Unknown(string reason)
                 {
@@ -514,7 +540,7 @@ namespace VKiPT.Utilities.GwsLength
                     ToMm(shaftBounds.MinZ).ToString("0")+"…"+ToMm(shaftBounds.MaxZ).ToString("0")+" мм");continue;}
                 bool boundary=lots.Count>1;
                 string chosen=boundary&&chooseLot!=null?chooseLot(element,lots):null;
-                CheckCancel(cancelRequested);
+                checkpoint();
                 string assignedKey=GwsRoutePlanner.ResolveShaftLot(lots.Select(x=>x.Room.LotKey),chosen);
                 if(assignedKey==null)
                 {
@@ -526,7 +552,7 @@ namespace VKiPT.Utilities.GwsLength
                 if(boundary)shaftResult.PairDetails.Add("Лот на границе выбран вручную: "+lots[0].Room.LotName+" №"+lots[0].Room.LotNumber);
                 foreach(var lot in lots)
                 {
-                    CheckCancel(cancelRequested);
+                    checkpoint();
                     var room=lot.Room;
                     string label="лот "+room.LotName+" №"+room.LotNumber;
                     selectedLots.Add(room.LotKey);
@@ -619,11 +645,11 @@ namespace VKiPT.Utilities.GwsLength
             var fixtures=new List<GwsFixture>();
             foreach(var source in arSources)
             {
-                CheckCancel(cancelRequested);
+                checkpoint();
                 if(!selectedLots.Any(x=>x.StartsWith(source.Key+"\u001f",StringComparison.Ordinal))) {progress.Report(++progressCount);continue;}
                 foreach(Element element in new FilteredElementCollector(source.Doc).OfCategory(BuiltInCategory.OST_PlumbingFixtures).WhereElementIsNotElementType())
                 {
-                    CheckCancel(cancelRequested);
+                    checkpoint();
                     var instance=element as FamilyInstance;
                     if(instance==null)continue;
                     string family=instance.Symbol?.Family?.Name;
@@ -685,6 +711,8 @@ namespace VKiPT.Utilities.GwsLength
             result.RoomCount=fixtures.Select(x=>x.LotKey).Distinct(StringComparer.OrdinalIgnoreCase).Count();
 
             var shaftSources=GwsModelSource.CollectShaftSources(hostDoc).ToList();
+            foreach(var source in shaftSources)watchSource?.Invoke(source);
+            checkpoint();
             var architecturalKeys=new HashSet<string>(arSources.Select(x=>x.Key),StringComparer.Ordinal);
             var obstacleSources = arSources.Concat(krSources).GroupBy(x => x.Key, StringComparer.Ordinal).Select(g => g.First()).ToList();
             var obstacles = new List<GwsObstacle>();
@@ -693,14 +721,14 @@ namespace VKiPT.Utilities.GwsLength
             progressCount = 0;
             foreach (var source in obstacleSources)
             {
-                CheckCancel(cancelRequested);
+                checkpoint();
                 obstacles.AddRange(CollectObstacles(source,scope,highestRoute,false));
                 progress.Report(++progressCount);
             }
             var selectedShaftIds=new HashSet<long>(shaftElements.Select(x=>x.Id.Value));
             foreach(var source in shaftSources)
             {
-                CheckCancel(cancelRequested);
+                checkpoint();
                 var found=CollectObstacles(source,scope,highestRoute,true,source.Instance==null?selectedShaftIds:null);
                 obstacles.AddRange(found);
                 result.ShaftSources.Add(source.DisplayName+" — "+found.Count);
@@ -712,6 +740,7 @@ namespace VKiPT.Utilities.GwsLength
             // Use the dominant nearby structural wall direction, not global axes
             // of a rotated building. The fallback is the active view's direction.
             double angle=RoutingAngle(obstacleSources,result.Shafts,view);
+            checkpoint();
             var toWorld=Transform.CreateRotation(XYZ.BasisZ,angle);
             var toRoute=toWorld.Inverse;
             int totalPairs = result.Shafts.Sum(s => s.LotShafts.Sum(l=>fixtures.Count(f => string.Equals(f.LotKey,l.LotKey,StringComparison.OrdinalIgnoreCase))));
@@ -719,7 +748,7 @@ namespace VKiPT.Utilities.GwsLength
             progressCount = 0;
             foreach (GwsShaftResult shaftResult in result.Shafts)
             {
-                CheckCancel(cancelRequested);
+                checkpoint();
                 shaftResult.MatchingFixtureCount=fixtures.Count(f=>shaftResult.ConfirmedLots.Contains(f.LotKey));
                 shaftResult.HasMatchingFixtures=shaftResult.MatchingFixtureCount>0;
                 foreach(var shaft in shaftResult.LotShafts)
@@ -738,7 +767,7 @@ namespace VKiPT.Utilities.GwsLength
                         o.Bounds.MinX<=shaft.Point.X+Mm(diagnosticLimit+settings.ObstacleClearanceMm+1000)&&o.Bounds.MaxX>=shaft.Point.X-Mm(diagnosticLimit+settings.ObstacleClearanceMm+1000)&&
                         o.Bounds.MinY<=shaft.Point.Y+Mm(diagnosticLimit+settings.ObstacleClearanceMm+1000)&&o.Bounds.MaxY>=shaft.Point.Y-Mm(diagnosticLimit+settings.ObstacleClearanceMm+1000)))
                     {
-                        CheckCancel(cancelRequested);
+                        checkpoint();
                         foreach(var section in SliceObstacles(obstacle,routeZ,toRoute))
                         {
                             sections.Add(Tuple.Create(obstacle,section));
@@ -752,6 +781,7 @@ namespace VKiPT.Utilities.GwsLength
                     var rectangles=new List<RouteObstacle>();
                     foreach(var part in sections)
                     {
+                        checkpoint();
                         var obstacle=part.Item1;var section=part.Item2;
                         bool ownSource=obstacle.IsShaft&&obstacle.Source.Instance==null&&obstacle.Element.Id==shaft.Element.Id;
                         bool linkedOpening=false;
@@ -776,7 +806,7 @@ namespace VKiPT.Utilities.GwsLength
                 }
                 foreach(GwsFixture fixture in lotFixtures)
                 {
-                    CheckCancel(cancelRequested);
+                    checkpoint();
                     progress.Report(++progressCount);
                     string prefix=lotLabel+" — "+fixture.FamilyName+" ID "+fixture.ElementId+": ";
                     double dx=fixture.Point.X-shaft.Point.X,dy=fixture.Point.Y-shaft.Point.Y;
@@ -822,38 +852,17 @@ namespace VKiPT.Utilities.GwsLength
                         "; вариантов начала/конца "+starts.Count+"/"+ends.Count+
                         (startBlock.Length>0?"; начало блокируют: "+startBlock:"")+
                         (endBlock.Length>0?"; конец блокируют: "+endBlock:"");
-                    RoutePlan Search(double limit)
-                    {
-                        if(starts.Count==0||ends.Count==0)return new RoutePlan{Error="Нет свободной точки в габарите "+
-                            (starts.Count==0?"шахты":"прибора")+"; физические препятствия указаны в отчёте."};
-                        RoutePlan best=null,last=null;
-                        var pairs=(from a in starts from b in ends
-                            let extra=GwsRoutePlanner.Euclidean(start,a)+GwsRoutePlanner.Euclidean(end,b)
-                            let lowerBound=extra+GwsRoutePlanner.Euclidean(a,b)
-                            orderby lowerBound select new{a,b,extra,lowerBound}).ToList();
-                        foreach(var pair in pairs)
-                        {
-                            CheckCancel(cancelRequested);
-                            double cap=best==null?limit:Math.Min(limit,best.LengthMm);
-                            if(pair.lowerBound>cap+1e-6)continue;
-                            last=GwsRoutePlanner.FindShortestFootprints(pair.a,pair.b,raw,settings.ObstacleClearanceMm,
-                                Math.Max(0,cap-pair.extra),cancelRequested:cancelRequested);
-                            if(!last.Success)continue;
-                            last.EndpointAllowanceMm=pair.extra;
-                            last.LengthMm+=pair.extra;
-                            if(best==null||last.LengthMm<best.LengthMm-1e-6)best=last;
-                        }
-                        return best??last??new RoutePlan{Error="Ни одна свободная пара точек не укладывается в диапазон поиска."};
-                    }
+                    RoutePlan Search(double limit)=>SearchDetached(start,end,starts,ends,raw,
+                        settings.ObstacleClearanceMm,limit,checkpoint);
                     RoutePlan plan=null;
                     if(!proven&&budget>=0)plan=Search(budget);
-                    CheckCancel(cancelRequested);
+                    checkpoint();
                     if(plan==null||!plan.Success)
                     {
                         double diagnosticBudget=GwsRoutePlanner.HorizontalBudget(diagnosticLimit,pairInitial,pairRise,drop);
                         if(radius<=diagnosticBudget+1e-6&&diagnosticBudget>budget)plan=Search(diagnosticBudget);
                     }
-                    CheckCancel(cancelRequested);
+                    checkpoint();
                     if(plan==null||!plan.Success)
                     {
                         if(proven)shaftResult.ProvenTooLong++;else shaftResult.UnknownPairs++;
@@ -916,6 +925,7 @@ namespace VKiPT.Utilities.GwsLength
                 x=>Tuple.Create(x.Fixture.SourceKey,x.Fixture.ElementId),x=>x.TotalMm,x=>x.LowerBoundOnly?2:x.Unverified?1:0,x=>x.Shaft.Element.Id.Value);
             foreach(var fixture in fixtures)
             {
+                checkpoint();
                 var assigned=result.Assignments.FirstOrDefault(x=>x.Fixture==fixture);
                 var diagnostic=result.DiagnosticAssignments.FirstOrDefault(x=>x.Fixture==fixture);
                 string decision=assigned!=null?"назначен Ш "+assigned.Shaft.Element.Id.Value+" / "+(assigned.TotalMm/1000).ToString("0.00")+" м":
@@ -927,12 +937,45 @@ namespace VKiPT.Utilities.GwsLength
             }
             foreach (GwsShaftResult shaftResult in result.Shafts)
             {
+                checkpoint();
                 shaftResult.DisplayRoute=result.Assignments.Where(x=>x.Shaft.Element.Id==shaftResult.Shaft.Element.Id)
                     .OrderByDescending(x=>x.TotalMm).ThenBy(x=>x.Fixture.ElementId).FirstOrDefault();
             }
 
             result.RouteCount = result.Shafts.Sum(x => x.Reachable.Count);
             return result;
+        }
+
+        // Worker is constructed in a static method whose inputs are detached
+        // RoutePoint/RouteObstacle geometry, strings and numbers. It never
+        // touches the document, real Revit geometry, progress, or any UI.
+        static RoutePlan SearchDetached(RoutePoint start,RoutePoint end,List<RoutePoint> starts,
+            List<RoutePoint> ends,List<RouteObstacle> obstacles,double clearance,double limit,Action pump)
+        {
+            using(var cancel=new CancellationTokenSource())
+            {
+                var token=cancel.Token;
+                var worker=Task.Run(()=>GwsRoutePlanner.FindBestEndpointRoute(start,end,starts,ends,
+                    obstacles,clearance,limit,()=>token.IsCancellationRequested),token);
+                try
+                {
+                    while(!worker.IsCompleted)
+                    {
+                        pump();
+                        Thread.Sleep(25);
+                    }
+                    pump();
+                    return worker.GetAwaiter().GetResult();
+                }
+                finally
+                {
+                    // Drain cooperative work before returning/rolling back;
+                    // a pending task must not outlive this command.
+                    if(!worker.IsCompleted)cancel.Cancel();
+                    try{worker.GetAwaiter().GetResult();}
+                    catch{ /* Original caller/worker exception is propagated above. */ }
+                }
+            }
         }
 
         List<GwsSolidItem> CollectSolids(GwsModelSource source, IList<BuiltInCategory> categories,GwsFloorScope scope,bool floor)
@@ -942,6 +985,7 @@ namespace VKiPT.Utilities.GwsLength
             foreach (Element element in new FilteredElementCollector(source.Doc)
                 .WherePasses(filter).WhereElementIsNotElementType())
             {
+                checkpoint();
                 BoundingBoxXYZ bb = null;
                 try { bb = element.get_BoundingBox(null); } catch { }
                 if (bb == null) continue;
@@ -983,8 +1027,10 @@ namespace VKiPT.Utilities.GwsLength
             foreach (Element element in new FilteredElementCollector(source.Doc)
                 .WherePasses(filter).WhereElementIsNotElementType())
             {
+                checkpoint();
                 bool shaft=IsShaftObstacle(element)||(selected!=null&&selected.Contains(element.Id.Value));
                 if(shaftsOnly?!shaft:shaft||!IsConcreteObstacle(element))continue;
+                checkpoint();
                 BoundingBoxXYZ bb = null;
                 try { bb = element.get_BoundingBox(null); } catch { }
                 if (bb == null) continue;
@@ -1035,15 +1081,18 @@ namespace VKiPT.Utilities.GwsLength
         List<Solid> GetSolids(Element element)
         {
             var solids = new List<Solid>();
-            try { Flatten(element.get_Geometry(geometryOptions), solids); } catch { }
+            try { Flatten(element.get_Geometry(geometryOptions), solids); }
+            catch(OperationCanceledException){throw;}
+            catch { }
             return solids;
         }
 
-        static void Flatten(GeometryElement geometry, List<Solid> solids)
+        void Flatten(GeometryElement geometry, List<Solid> solids)
         {
             if (geometry == null) return;
             foreach (GeometryObject item in geometry)
             {
+                checkpoint();
                 if (item is Solid solid && solid.Faces.Size > 0 && solid.Volume > 1e-9) solids.Add(solid);
                 else if (item is GeometryInstance instance) Flatten(instance.GetInstanceGeometry(), solids);
             }
@@ -1164,6 +1213,7 @@ namespace VKiPT.Utilities.GwsLength
             foreach(var source in sources)
             foreach(var wall in new FilteredElementCollector(source.Doc).OfClass(typeof(Wall)).Cast<Wall>())
             {
+                checkpoint();
                 if(!(wall.Location is LocationCurve lc)||!(lc.Curve is Line line))continue;
                 var a=source.ToHost.OfPoint(line.GetEndPoint(0));var b=source.ToHost.OfPoint(line.GetEndPoint(1));
                 var center=(a+b)*0.5;
@@ -1207,14 +1257,17 @@ namespace VKiPT.Utilities.GwsLength
             bool unreliable=obstacle.Solids.Count==0;
             foreach(var solid in obstacle.Solids)
             {
+                checkpoint();
                 var points=new List<RoutePoint>();
                 try
                 {
                     foreach(Face face in solid.Faces)
                     {
+                        checkpoint();
                         var mesh=face.Triangulate();
                         for(int i=0;i<mesh.NumTriangles;i++)
                         {
+                            if((i&127)==0)checkpoint();
                             var triangle=mesh.get_Triangle(i);
                             var vertices=Enumerable.Range(0,3).Select(k=>obstacle.Source.ToHost.OfPoint(triangle.get_Vertex(k))).ToArray();
                             for(int k=0;k<3;k++)
@@ -1227,6 +1280,7 @@ namespace VKiPT.Utilities.GwsLength
                         }
                     }
                 }
+                catch(OperationCanceledException){throw;}
                 catch{points.Clear();unreliable=true;}
                 if(obstacle.IsShaft)shaftPoints.AddRange(points);
                 else if(points.Count>0)
@@ -1255,11 +1309,12 @@ namespace VKiPT.Utilities.GwsLength
             return result;
         }
 
-        static double? HighestFloorBelow(GwsSolidIndex index, double x, double y, double fromZ, double toZ,string sourceKey)
+        double? HighestFloorBelow(GwsSolidIndex index, double x, double y, double fromZ, double toZ,string sourceKey)
         {
             double? best = null;
             foreach (GwsSolidItem item in index.Query(x, y))
             {
+                checkpoint();
                 if (!string.Equals(item.Source.Key,sourceKey,StringComparison.Ordinal)||!item.Bounds.ContainsXY(x, y) || item.Bounds.MaxZ < toZ || item.Bounds.MinZ > fromZ) continue;
                 // Extend beyond the actual bounds before intersecting. A clipped ray
                 // endpoint inside a thick slab is not an actual top face.
@@ -1274,12 +1329,13 @@ namespace VKiPT.Utilities.GwsLength
             return best;
         }
 
-        static double? NearestSlabUndersideAbove(GwsSolidIndex index, double x, double y, double fromZ, double toZ,out string evidence)
+        double? NearestSlabUndersideAbove(GwsSolidIndex index, double x, double y, double fromZ, double toZ,out string evidence)
         {
             evidence=null;
             double? best = null;
             foreach (GwsSolidItem item in index.Query(x, y))
             {
+                checkpoint();
                 if (!item.Bounds.ContainsXY(x, y) || item.Bounds.MaxZ < fromZ || item.Bounds.MinZ > toZ) continue;
                 foreach (var segment in FullVerticalSegments(item,x,y))
                 {
@@ -1299,13 +1355,13 @@ namespace VKiPT.Utilities.GwsLength
             return best;
         }
 
-        static List<Tuple<XYZ,XYZ>> FullVerticalSegments(GwsSolidItem item,double x,double y)
+        List<Tuple<XYZ,XYZ>> FullVerticalSegments(GwsSolidItem item,double x,double y)
         {
             double pad=Mm(100);
             return SolidSegments(item,new XYZ(x,y,item.Bounds.MinZ-pad),new XYZ(x,y,item.Bounds.MaxZ+pad));
         }
 
-        static List<Tuple<XYZ, XYZ>> SolidSegments(GwsSolidItem item, XYZ hostA, XYZ hostB)
+        List<Tuple<XYZ, XYZ>> SolidSegments(GwsSolidItem item, XYZ hostA, XYZ hostB)
         {
             var result = new List<Tuple<XYZ, XYZ>>();
             XYZ localA = item.Source.ToHost.Inverse.OfPoint(hostA);
@@ -1316,6 +1372,7 @@ namespace VKiPT.Utilities.GwsLength
             var options = new SolidCurveIntersectionOptions { ResultType = SolidCurveIntersectionMode.CurveSegmentsInside };
             foreach (Solid solid in item.Solids)
             {
+                checkpoint();
                 SolidCurveIntersection intersection;
                 try { intersection = solid.IntersectWithCurve(line, options); }
                 catch { continue; }

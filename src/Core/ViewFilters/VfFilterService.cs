@@ -57,8 +57,9 @@ namespace VKiPT.Utilities
 
             using (var t = new Transaction(doc, "Фильтры видов: новый фильтр"))
             {
-                t.Start();
-                FailureCleaner.Attach(t);
+                if (t.Start() != TransactionStatus.Started)
+                    throw new InvalidOperationException("Не удалось начать создание фильтра.");
+                var guard = ModelEditSafety.Attach(t);
 
                 // правила (все одновременно — «И»)
                 var rules = new List<FilterRule>();
@@ -100,35 +101,49 @@ namespace VKiPT.Utilities
                 {
                     try
                     {
-                        if (!v.IsFilterApplied(main.Id)) v.AddFilter(main.Id);
-                        v.SetFilterOverrides(main.Id, ogs);
-                        v.SetFilterVisibility(main.Id, sp.G.Visible);
-                        if (rest != null)
+                        var viewLog = new List<string>();
+                        using (var item = new SubTransaction(doc))
                         {
-                            if (!v.IsFilterApplied(rest.Id)) v.AddFilter(rest.Id);
-                            v.SetFilterVisibility(rest.Id, false);
-                        }
-                        if (sp.FillViewParams)
-                        {
-                            void Set(string pn, string val)
+                            if (item.Start() != TransactionStatus.Started)
+                                throw new InvalidOperationException("Не удалось начать изменение вида.");
+                            if (!v.IsFilterApplied(main.Id)) v.AddFilter(main.Id);
+                            v.SetFilterOverrides(main.Id, ogs);
+                            v.SetFilterVisibility(main.Id, sp.G.Visible);
+                            if (rest != null)
                             {
-                                if (string.IsNullOrWhiteSpace(pn)) return;
-                                var p = v.LookupParameter(pn.Trim());
-                                if (p != null && !p.IsReadOnly && p.StorageType == StorageType.String) p.Set(val ?? "");
-                                else if (p == null) log.Add($"У вида «{v.Name}» нет параметра «{pn}».");
+                                if (!v.IsFilterApplied(rest.Id)) v.AddFilter(rest.Id);
+                                v.SetFilterVisibility(rest.Id, false);
                             }
-                            Set(sp.GroupParam, sp.GroupValue);
-                            Set(sp.SetParam, sp.SetValue);
+                            if (sp.FillViewParams)
+                            {
+                                void Set(string pn, string val)
+                                {
+                                    if (string.IsNullOrWhiteSpace(pn)) return;
+                                    var p = v.LookupParameter(pn.Trim());
+                                    if (p == null || p.IsReadOnly || p.StorageType != StorageType.String)
+                                        viewLog.Add($"У вида «{v.Name}» параметр «{pn}» отсутствует или недоступен для записи.");
+                                    else if (!p.Set(val ?? "") && p.AsString() != (val ?? ""))
+                                        throw new InvalidOperationException($"Не удалось записать параметр «{pn}».");
+                                }
+                                Set(sp.GroupParam, sp.GroupValue);
+                                Set(sp.SetParam, sp.SetValue);
+                            }
+                            if (item.Commit() != TransactionStatus.Committed)
+                                throw new InvalidOperationException("Revit не подтвердил применение фильтра.");
                         }
+                        log.AddRange(viewLog);
                         log.Add($"Вид «{v.Name}»: применено.");
                     }
+                    catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+                    catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
                     catch (Exception ex)
                     {
                         string tm = v.ViewTemplateId != ElementId.InvalidElementId ? $" (шаблон «{doc.GetElement(v.ViewTemplateId)?.Name}»)" : "";
-                        log.Add($"Вид «{v.Name}»: {ex.Message}{tm}");
+                        log.Add($"Вид «{v.Name}»: применение изменений отменено — {ex.Message}{tm}");
                     }
                 }
-                t.Commit();
+                if (t.Commit() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Revit отменил создание фильтра; изменения не сохранены. " + guard.Reason);
             }
             if (sp.ByWorkset) log.Add("Фильтр по рабочему набору действует на элементы основной модели (у связей — свои рабочие наборы).");
             return log;

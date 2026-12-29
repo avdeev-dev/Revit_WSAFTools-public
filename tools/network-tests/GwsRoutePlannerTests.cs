@@ -54,6 +54,31 @@ internal static class GwsRoutePlannerTests
         check(shifted.Count>0&&shifted.All(p=>source.Contains(p)&&!overlap.Contains(p))&&
             GwsRoutePlanner.FindShortestFootprints(shifted[0],P(1000,0),foreignBlockers,20,2000).Success,
             "GWS alternate point confined to physical source footprint");
+        // Detached worker search preserves the former endpoint-pair loop.
+        var singlePair=GwsRoutePlanner.FindBestEndpointRoute(P(0,0),P(1000,0),
+            new[]{P(0,0)},new[]{P(1000,0)},linked,25,2000);
+        check(singlePair.Success==linkedRoute.Success&&Math.Abs(singlePair.LengthMm-linkedRoute.LengthMm)<1e-6&&
+            singlePair.Points.SequenceEqual(linkedRoute.Points),"GWS detached single pair identical to accepted solver");
+        var shiftedPair=GwsRoutePlanner.FindBestEndpointRoute(P(0,0),P(1000,0),
+            new[]{P(0,100),P(0,200)},new[]{P(1000,0)},new RouteObstacle[0],0,2000);
+        check(shiftedPair.Success&&Math.Abs(shiftedPair.EndpointAllowanceMm-100)<1e-6&&
+            Math.Abs(shiftedPair.LengthMm-(100+Math.Sqrt(1000*1000+100*100)))<1e-6,
+            "GWS detached pair selects shortest endpoint-adjusted route and includes allowance");
+        check(!GwsRoutePlanner.FindBestEndpointRoute(P(0,0),P(1000,0),
+            new RoutePoint[0],new[]{P(1000,0)},new RouteObstacle[0],0,2000).Success,
+            "GWS detached search never fabricates absent endpoint");
+        bool cancelled=false;
+        try{GwsRoutePlanner.FindBestEndpointRoute(P(0,0),P(1000,0),
+            new[]{P(0,0)},new[]{P(1000,0)},linked,25,2000,()=>true);}
+        catch(OperationCanceledException){cancelled=true;}
+        check(cancelled,"GWS detached search honours immediate cancellation");
+        var dense=Enumerable.Range(0,2000).Select(i=>new RouteObstacle(
+            RouteFootprint.FromRect(R(500+i*10,1000,505+i*10,1005)),"dense "+i)).ToList();
+        int polls=0;cancelled=false;
+        try{GwsRoutePlanner.FindShortestFootprints(P(0,0),P(1000,0),dense,25,2000,
+            cancelRequested:()=>++polls>=30);}
+        catch(OperationCanceledException){cancelled=true;}
+        check(cancelled&&polls==30,"GWS dense obstacle prefilter is cooperatively cancellable");
         var endpoint=RouteFootprint.FromRect(R(900,-30,1050,30));
         var terminalBlockers=new[]{new RouteObstacle(endpoint,"fixture obstacle")};
         var approaches=GwsRoutePlanner.EndpointOptions(P(1000,0),new[]{P(1000,80),P(1000,1000)},terminalBlockers,false,null,500);

@@ -23,16 +23,33 @@ namespace VKiPT.Utilities
                 var view = doc.ActiveView;
                 var ids = uidoc.Selection.GetElementIds().ToList();
                 // выделенные элементы связей (Tab по связи) — через ссылки
-                var refs = new List<Reference>();
-                try { refs = uidoc.Selection.GetReferences().Where(r => r != null && r.LinkedElementId != ElementId.InvalidElementId).ToList(); } catch { }
-                if (ids.Count == 0 && refs.Count == 0)
+                var references = new List<Reference>();
+                try { references = uidoc.Selection.GetReferences().Where(r => r != null).ToList(); } catch { }
+                var refs = references.Where(r => r.LinkedElementId != ElementId.InvalidElementId).ToList();
+                // GetElementIds may also contain a selected linked element's parent link instance.
+                // Include a whole link only if the user explicitly selected the instance itself.
+                var parentLinks = new HashSet<ElementId>(refs.Select(r => r.ElementId));
+                var explicitHost = new HashSet<ElementId>(references.Where(r => r.LinkedElementId == ElementId.InvalidElementId).Select(r => r.ElementId));
+                var hostIds = ids.Where(id => !parentLinks.Contains(id) || explicitHost.Contains(id))
+                    .Concat(explicitHost).Where(id => id != ElementId.InvalidElementId).Distinct().ToList();
+                if (hostIds.Count == 0 && refs.Count == 0)
                 {
                     TaskDialog.Show(Title, "Выделите элемент (или несколько) и нажмите кнопку снова — вид приблизится к ним.");
                     return Result.Cancelled;
                 }
 
-                double x0 = double.MaxValue, y0 = double.MaxValue, z0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue, z1 = double.MinValue;
-                int found = 0;
+                var uiview = uidoc.GetOpenUIViews().FirstOrDefault(v => v.ViewId == view.Id);
+                bool zoomable = uiview != null && !(view is ViewSheet) && !(view is ViewSchedule) && view.ViewType != ViewType.ProjectBrowser;
+                if (!zoomable)
+                {
+                    TaskDialog.Show(Title, "Активный вид не поддерживает приближение к выделению. Откройте план, разрез или 3D-вид.");
+                    return Result.Cancelled;
+                }
+                bool planar = !(view is View3D v3 && v3.IsPerspective);
+                var right = planar ? view.RightDirection : XYZ.BasisX;
+                var up = planar ? view.UpDirection : XYZ.BasisY;
+                var normal = planar ? view.ViewDirection : XYZ.BasisZ;
+                var bounds = new FindSelectedBounds();
                 void Add(BoundingBoxXYZ bb, Transform t)
                 {
                     if (bb == null) return;
@@ -43,12 +60,10 @@ namespace VKiPT.Utilities
                             foreach (double pz in new[] { bb.Min.Z, bb.Max.Z })
                             {
                                 var p = tr.OfPoint(new XYZ(px, py, pz));
-                                x0 = Math.Min(x0, p.X); y0 = Math.Min(y0, p.Y); z0 = Math.Min(z0, p.Z);
-                                x1 = Math.Max(x1, p.X); y1 = Math.Max(y1, p.Y); z1 = Math.Max(z1, p.Z);
+                                bounds.Add(p.DotProduct(right), p.DotProduct(up), p.DotProduct(normal));
                             }
-                    found++;
                 }
-                foreach (var id in ids)
+                foreach (var id in hostIds)
                 {
                     var e = doc.GetElement(id);
                     if (e == null) continue;
@@ -67,21 +82,15 @@ namespace VKiPT.Utilities
                     Add(bb, li.GetTotalTransform());
                 }
 
-                var uiview = uidoc.GetOpenUIViews().FirstOrDefault(v => v.ViewId == view.Id);
-                bool zoomable = uiview != null && !(view is ViewSheet) && !(view is ViewSchedule) && view.ViewType != ViewType.ProjectBrowser;
-                if (found == 0 || !zoomable)
+                if (!bounds.TryGet(U.Mm(1000), planar, out var a, out var b))
                 {
-                    // нет габарита или вид без масштабирования — стандартный «Показать» Revit
-                    if (ids.Count > 0) uidoc.ShowElements(ids);
-                    return Result.Succeeded;
+                    TaskDialog.Show(Title, "Не удалось определить габариты выделенных элементов на активном виде.");
+                    return Result.Cancelled;
                 }
-
-                // запас вокруг: 25 % габарита, но не меньше 1 м — чтобы было видно окружение
-                double pad = Math.Max(U.Mm(1000), 0.25 * Math.Max(x1 - x0, Math.Max(y1 - y0, z1 - z0)));
-                var a = new XYZ(x0 - pad, y0 - pad, z0 - pad);
-                var b = new XYZ(x1 + pad, y1 + pad, z1 + pad);
-                uiview.ZoomAndCenterRectangle(a, b);
-                try { if (ids.Count > 0) uidoc.Selection.SetElementIds(ids); } catch { }
+                // Zoom within the active viewport; never replace the selection with host IDs,
+                // because that discards references to individual linked elements.
+                uiview.ZoomAndCenterRectangle(right * a.x + up * a.y + normal * a.z,
+                    right * b.x + up * b.y + normal * b.z);
                 return Result.Succeeded;
             }
             catch (Exception ex)

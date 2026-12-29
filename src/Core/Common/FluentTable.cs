@@ -68,8 +68,10 @@ namespace VKiPT.Utilities
 
         internal static ComboBox Combo(FluentDialog d,IEnumerable values,bool editable=false,bool textSearch=false)
         {
-            return new ComboBox{ItemsSource=values,Style=ComboStyle(d),IsEditable=editable,
+            var combo=new ComboBox{ItemsSource=values,Style=ComboStyle(d),IsEditable=editable,
                 IsTextSearchEnabled=!editable||textSearch,MinHeight=editable?30:28,Margin=new Thickness(3),MinWidth=100};
+            combo.SetBinding(FrameworkElement.ToolTipProperty,new Binding("Text"){RelativeSource=new RelativeSource(RelativeSourceMode.Self)});
+            return combo;
         }
 
         private static Style ItemStyle(FluentDialog d,bool combo)
@@ -103,7 +105,32 @@ namespace VKiPT.Utilities
             }
             d.Resources[typeof(ComboBox)]=ComboStyle(d);
             d.Resources[typeof(TextBox)]=TextBoxStyle(d);
+            if(!SystemParameters.HighContrast)
+            {
+                var tip=new Style(typeof(ToolTip));
+                tip.Setters.Add(new Setter(Control.BackgroundProperty,d.Card));
+                tip.Setters.Add(new Setter(Control.ForegroundProperty,d.Ink));
+                tip.Setters.Add(new Setter(Control.BorderBrushProperty,d.BorderBrushSoft));
+                tip.Setters.Add(new Setter(Control.PaddingProperty,new Thickness(8,5,8,5)));
+                tip.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty,480.0));
+                tip.Setters.Add(new Setter(ContentControl.ContentTemplateSelectorProperty,new StringTipTemplateSelector()));
+                d.Resources[typeof(ToolTip)]=tip;
+            }
             ThemeResources(d,d);
+        }
+
+        private sealed class StringTipTemplateSelector : DataTemplateSelector
+        {
+            private readonly DataTemplate text;
+            internal StringTipTemplateSelector()
+            {
+                var label=new FrameworkElementFactory(typeof(TextBlock));
+                label.SetBinding(TextBlock.TextProperty,new Binding());
+                label.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);
+                text=new DataTemplate{VisualTree=label};
+            }
+            public override DataTemplate SelectTemplate(object item,DependencyObject container)=>
+                item is string?text:base.SelectTemplate(item,container);
         }
 
         internal static void ThemeResources(FrameworkElement element,FluentDialog d)
@@ -140,14 +167,28 @@ namespace VKiPT.Utilities
             var cell=new Style(typeof(DataGridCell));
             cell.Setters.Add(new Setter(Control.ForegroundProperty,d.Ink));cell.Setters.Add(new Setter(Control.BorderThicknessProperty,new Thickness(1)));
             cell.Setters.Add(new Setter(Control.BorderBrushProperty,Brushes.Transparent));cell.Setters.Add(new Setter(Control.BackgroundProperty,Brushes.Transparent));
-            var selected=new Trigger{Property=DataGridCell.IsSelectedProperty,Value=true};selected.Setters.Add(new Setter(Control.BackgroundProperty,d.Selected));selected.Setters.Add(new Setter(Control.ForegroundProperty,d.Ink));cell.Triggers.Add(selected);
+            var selected=new Trigger{Property=DataGridCell.IsSelectedProperty,Value=true};selected.Setters.Add(new Setter(Control.BackgroundProperty,d.Selected));selected.Setters.Add(new Setter(Control.ForegroundProperty,SystemParameters.HighContrast?d.OnAccent:d.Ink));cell.Triggers.Add(selected);
             var focus=new Trigger{Property=UIElement.IsKeyboardFocusWithinProperty,Value=true};focus.Setters.Add(new Setter(Control.BorderBrushProperty,d.Accent));cell.Triggers.Add(focus);grid.CellStyle=cell;
             return grid;
         }
-        internal static DataGridTextColumn TextColumn(FluentDialog d,string title,string path,double weight,bool readOnly=false,double min=70)
+        // Opt-in for tables with variable-height rows. Preserve the standard compact
+        // row height elsewhere, and give every truncated value its full tooltip.
+        internal static void WrapHeaders(DataGrid grid)
+        {
+            grid.ColumnHeaderHeight=double.NaN;
+            var style=new Style(typeof(DataGridColumnHeader),grid.ColumnHeaderStyle);
+            style.Setters.Add(new Setter(FrameworkElement.MinHeightProperty,34.0));
+            style.Setters.Add(new Setter(FrameworkElement.ToolTipProperty,new Binding("Content"){RelativeSource=new RelativeSource(RelativeSourceMode.Self)}));
+            var label=new FrameworkElementFactory(typeof(TextBlock));
+            label.SetBinding(TextBlock.TextProperty,new Binding());
+            label.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);
+            style.Setters.Add(new Setter(ContentControl.ContentTemplateProperty,new DataTemplate{VisualTree=label}));
+            grid.ColumnHeaderStyle=style;
+        }
+        internal static DataGridTextColumn TextColumn(FluentDialog d,string title,string path,double weight,bool readOnly=false,double min=70,bool wrap=false)
         {
             var col=new DataGridTextColumn{Header=title,Binding=readOnly?new Binding(path):EditBinding(path),Width=new DataGridLength(weight,DataGridLengthUnitType.Star),MinWidth=min,IsReadOnly=readOnly};
-            var text=new Style(typeof(TextBlock));text.Setters.Add(new Setter(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center));text.Setters.Add(new Setter(FrameworkElement.MarginProperty,new Thickness(6,0,6,0)));text.Setters.Add(new Setter(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis));col.ElementStyle=text;
+            var text=new Style(typeof(TextBlock));text.Setters.Add(new Setter(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center));text.Setters.Add(new Setter(FrameworkElement.MarginProperty,new Thickness(6,wrap?4:0,6,wrap?4:0)));text.Setters.Add(new Setter(TextBlock.TextTrimmingProperty,wrap?TextTrimming.None:TextTrimming.CharacterEllipsis));text.Setters.Add(new Setter(TextBlock.TextWrappingProperty,wrap?TextWrapping.Wrap:TextWrapping.NoWrap));text.Setters.Add(new Setter(FrameworkElement.ToolTipProperty,new Binding(path)));col.ElementStyle=text;
             var editor=new Style(typeof(TextBox),TextBoxStyle(d));editor.Setters.Add(new Setter(Control.BackgroundProperty,d.Card));editor.Setters.Add(new Setter(Control.ForegroundProperty,d.Ink));editor.Setters.Add(new Setter(Control.BorderBrushProperty,d.Accent));editor.Setters.Add(new Setter(Control.PaddingProperty,new Thickness(6,3,6,3)));editor.Setters.Add(new Setter(TextBoxBase.VerticalContentAlignmentProperty,VerticalAlignment.Center));col.EditingElementStyle=editor;return col;
         }
         internal static DataGridTemplateColumn ComboColumn(FluentDialog d,string title,string path,IEnumerable items,double weight,double min=130)

@@ -210,64 +210,107 @@ namespace VKiPT.Utilities
         {
             var log = new List<string>();
             int moved = 0, stretched = 0, skipped = 0, failed = 0;
-            using (var t = new Transaction(doc, "Выравнивание труб по связи"))
+            var checkedNetworks = new List<ConnectorTopologySnapshot>();
+            using (var group = new TransactionGroup(doc, "Выравнивание труб по связи"))
             {
-                t.Start();
-                var fo = t.GetFailureHandlingOptions();
-                fo.SetFailuresPreprocessor(new WarningSwallower());
-                t.SetFailureHandlingOptions(fo);
-
-                foreach (var pr in pairs)
+                if (group.Start() != TransactionStatus.Started)
+                    throw new InvalidOperationException("Не удалось начать операцию выравнивания.");
+                using (var t = new Transaction(doc, "Выравнивание труб по связи"))
                 {
-                    string name = $"ID {pr.Host.Id.Value} ({pr.HostSys}, Ø{pr.HostDmm:0})";
-                    if (o.CheckSystem && !pr.SysOk) { skipped++; log.Add($"{name}: система «{pr.HostSys}» ≠ «{pr.LinkSys}» в связи — пропущено."); continue; }
-                    try
+                    if (t.Start() != TransactionStatus.Started)
+                        throw new InvalidOperationException("Не удалось начать выравнивание.");
+                    var guard = ModelEditSafety.Attach(t);
+
+                    foreach (var pr in pairs)
                     {
-                        // текущее положение (после предыдущих перемещений)
-                        Line l = LineOf(pr.Host);
-                        XYZ E = l.GetEndPoint(pr.End), other = l.GetEndPoint(1 - pr.End);
-                        XYZ outward = (E - other).Normalize();
-                        var (along, pv, hv) = Split(E, outward, pr.F, pr.Vertical);
-
-                        XYZ move = XYZ.Zero;
-                        if (plan) move += pv;
-                        if (height && !pr.Vertical) move += hv;
-                        if (move.GetLength() > U.Mm(o.TolMm) / 2)
+                        string name = $"ID {pr.Host.Id.Value} ({pr.HostSys}, Ø{pr.HostDmm:0})";
+                        if (o.CheckSystem && !pr.SysOk) { skipped++; log.Add($"{name}: система «{pr.HostSys}» ≠ «{pr.LinkSys}» в связи — пропущено."); continue; }
+                        ConnectorTopologySnapshot topology = null;
+                        try
                         {
-                            var ids = wholeRun ? StraightRun(doc, pr.Host) : new List<ElementId> { pr.Host.Id };
-                            ElementTransformUtils.MoveElements(doc, ids, move);
-                            doc.Regenerate();
-                            moved++;
-                            log.Add($"{name}: сдвинуто на {U.ToMm(move.GetLength()):0.#} мм" + (wholeRun && ids.Count > 1 ? $" (участок из {ids.Count} эл.)" : "") + ".");
-                        }
-
-                        if (closeGap)
-                        {
-                            l = LineOf(pr.Host);
-                            E = l.GetEndPoint(pr.End); other = l.GetEndPoint(1 - pr.End);
-                            outward = (E - other).Normalize();
-                            along = (pr.F - E).DotProduct(outward);
-                            if (Math.Abs(along) > U.Mm(o.TolMm) / 2)
+                            var pairLog = new List<string>();
+                            int pairMoved = 0, pairStretched = 0;
+                            using (var pair = new SubTransaction(doc))
                             {
-                                var c = EndConnector(pr.Host, E);
-                                if (c != null && c.IsConnected) { log.Add($"{name}: торец подключён — длину не меняю."); }
-                                else
+                                if (pair.Start() != TransactionStatus.Started)
+                                    throw new InvalidOperationException("Не удалось начать выравнивание участка.");
+                                // текущее положение (после предыдущих перемещений)
+                                Line l = LineOf(pr.Host);
+                                XYZ E = l.GetEndPoint(pr.End), other = l.GetEndPoint(1 - pr.End);
+                                XYZ outward = (E - other).Normalize();
+                                var (along, pv, hv) = Split(E, outward, pr.F, pr.Vertical);
+
+                                XYZ move = XYZ.Zero;
+                                if (plan) move += pv;
+                                if (height && !pr.Vertical) move += hv;
+                                if (move.GetLength() > U.Mm(o.TolMm) / 2)
                                 {
-                                    XYZ newE = E + outward * along;
-                                    if (newE.DistanceTo(other) < U.Mm(20)) { log.Add($"{name}: труба стала бы короче 20 мм — пропущено."); }
-                                    else
+                                    var ids = wholeRun ? StraightRun(doc, pr.Host) : new List<ElementId> { pr.Host.Id };
+                                    topology = ConnectorTopologySnapshot.Capture(doc, ids);
+                                    ElementTransformUtils.MoveElements(doc, ids, move);
+                                    doc.Regenerate();
+                                    pairMoved++;
+                                    pairLog.Add($"{name}: сдвинуто на {U.ToMm(move.GetLength()):0.#} мм" + (wholeRun && ids.Count > 1 ? $" (участок из {ids.Count} эл.)" : "") + ".");
+                                }
+
+                                if (closeGap)
+                                {
+                                    l = LineOf(pr.Host);
+                                    E = l.GetEndPoint(pr.End); other = l.GetEndPoint(1 - pr.End);
+                                    outward = (E - other).Normalize();
+                                    along = (pr.F - E).DotProduct(outward);
+                                    if (Math.Abs(along) > U.Mm(o.TolMm) / 2)
                                     {
-                                        ((LocationCurve)pr.Host.Location).Curve = pr.End == 0 ? Line.CreateBound(newE, other) : Line.CreateBound(other, newE);
-                                        stretched++;
-                                        log.Add($"{name}: {(along > 0 ? "удлинено" : "укорочено")} на {Math.Abs(U.ToMm(along)):0.#} мм.");
+                                        var c = EndConnector(pr.Host, E);
+                                        if (c != null && c.IsConnected) { pairLog.Add($"{name}: торец подключён — длину не меняю."); }
+                                        else
+                                        {
+                                            XYZ newE = E + outward * along;
+                                            if (newE.DistanceTo(other) < U.Mm(20)) { pairLog.Add($"{name}: труба стала бы короче 20 мм — пропущено."); }
+                                            else
+                                            {
+                                                if (topology == null) topology = ConnectorTopologySnapshot.Capture(doc, new[] { pr.Host.Id });
+                                                ((LocationCurve)pr.Host.Location).Curve = pr.End == 0 ? Line.CreateBound(newE, other) : Line.CreateBound(other, newE);
+                                                pairStretched++;
+                                                pairLog.Add($"{name}: {(along > 0 ? "удлинено" : "укорочено")} на {Math.Abs(U.ToMm(along)):0.#} мм.");
+                                            }
+                                        }
                                     }
                                 }
+                                if (topology != null)
+                                {
+                                    doc.Regenerate();
+                                    topology.Verify(doc);
+                                }
+                                if (pair.Commit() != TransactionStatus.Committed)
+                                    throw new InvalidOperationException("Revit не подтвердил выравнивание участка.");
                             }
+                            if (topology != null) checkedNetworks.Add(topology);
+                            moved += pairMoved;
+                            stretched += pairStretched;
+                            log.AddRange(pairLog);
+                        }
+                        catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+                        catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
+                        catch (Exception ex)
+                        {
+                            // If the item failed, its subtransaction must have restored the network.
+                            // Failure to confirm rollback aborts the whole operation.
+                            if (topology != null)
+                            {
+                                topology.Verify(doc);
+                                checkedNetworks.Add(topology);
+                            }
+                            failed++;
+                            log.Add($"{name}: выравнивание участка отменено — {ex.Message}");
                         }
                     }
-                    catch (Exception ex) { failed++; log.Add($"{name}: ошибка — {ex.Message}"); }
+                    if (t.Commit() != TransactionStatus.Committed)
+                        throw new InvalidOperationException("Revit отменил выравнивание. " + guard.Reason);
                 }
-                t.Commit();
+                foreach (var topology in checkedNetworks) topology.Verify(doc);
+                if (group.Assimilate() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Revit не подтвердил выравнивание.");
             }
             log.Add($"Готово: сдвинуто {moved}, изменена длина {stretched}, пропущено {skipped}, ошибок {failed}.");
             return log;

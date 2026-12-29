@@ -178,6 +178,7 @@ namespace VKiPT.Utilities
             return ReferenceEquals(this,source)||IsAncestorOf(source)||
                 (flyout.IsOpen&&(ReferenceEquals(flyoutBody,source)||flyoutBody.IsAncestorOf(source)));
         }
+        internal bool IsDispatchReady=>AdaptiveLayoutPolicy.CanDispatch(closed,adaptiveActive,IsEnabled,IsVisible);
         internal void SetAdaptiveActive(bool value)
         {
             if(!adaptiveCopy||closed||adaptiveActive==value)return;
@@ -327,6 +328,7 @@ namespace VKiPT.Utilities
             if(tooltip!=null||adaptiveCompact)button.ToolTip=tooltip??title;
             SizeStripButton(button);
             button.Click+=(s,e)=>CrashLog.Safe(()=>{
+                if(!IsDispatchReady)return;
                 CloseMenu();
                 if(pauseForDialog&&adaptiveCopy&&!CommandStripSession.PauseAdaptiveForContext())return;
                 action();
@@ -401,7 +403,7 @@ namespace VKiPT.Utilities
                 temporaryViewButton=Button("Временный вид",Ink,Surface);
                 SizeStripButton(temporaryViewButton);
                 ToolTipService.SetShowOnDisabled(temporaryViewButton,true);
-                temporaryViewButton.Click+=(s,e)=>CrashLog.Safe(()=>{CloseMenu();visService.ToggleTemporaryView();UpdateTemporaryViewButton();},"временные свойства вида");
+                temporaryViewButton.Click+=(s,e)=>CrashLog.Safe(()=>{if(!IsDispatchReady)return;CloseMenu();visService.ToggleTemporaryView();UpdateTemporaryViewButton();},"временные свойства вида");
                 visibilityActions.Children.Add(temporaryViewButton);
                 UpdateTemporaryViewButton();
             }
@@ -629,7 +631,7 @@ namespace VKiPT.Utilities
             bool busy=false,loaded=false;
             int request=0;
 
-            bool Alive()=>!closed && CommandStripSession.Enabled && stack.IsLoaded;
+            bool Alive()=>IsDispatchReady && CommandStripSession.Enabled && stack.IsLoaded;
             IEnumerable<VisApp.QuickVisibilityRow> Filtered()
             {
                 if(data==null)return Enumerable.Empty<VisApp.QuickVisibilityRow>();
@@ -833,7 +835,7 @@ namespace VKiPT.Utilities
             VisApp.QuickCommandData data=null;
             bool busy=false,loaded=false;
             int request=0;
-            bool Alive()=>loaded&&!closed&&CommandStripSession.Enabled;
+            bool Alive()=>loaded&&IsDispatchReady&&CommandStripSession.Enabled;
             void Render()
             {
                 list.Children.Clear();
@@ -957,7 +959,7 @@ namespace VKiPT.Utilities
             var favorites=QuickViewPreferences.Parse(StripLocal.Read(file));
             VisApp.QuickViewData data=null;
             bool busy=false,loaded=false;int request=0;
-            bool Alive()=>loaded&&!closed&&CommandStripSession.Enabled;
+            bool Alive()=>loaded&&IsDispatchReady&&CommandStripSession.Enabled;
             void Render()
             {
                 list.Children.Clear();search.IsEnabled=!busy;only.IsEnabled=!busy;refresh.IsEnabled=!busy;
@@ -1026,7 +1028,7 @@ namespace VKiPT.Utilities
             tools.Children.Add(refresh);tools.Children.Add(expand);
             VisApp.QuickSelectionData data=null;
             bool busy=false,loaded=false;int request=0;
-            bool Alive()=>loaded&&!closed&&CommandStripSession.Enabled;
+            bool Alive()=>loaded&&IsDispatchReady&&CommandStripSession.Enabled;
             void Render()
             {
                 list.Children.Clear();commandPanel.Children.Clear();
@@ -1087,7 +1089,7 @@ namespace VKiPT.Utilities
 
         private void OpenMenu(Button b,Func<FrameworkElement> build,bool pin)
         {
-            if(closed||!IsEnabled||!IsVisible||b==null||build==null)return;
+            if(!IsDispatchReady||!IsEnabled||!IsVisible||b==null||build==null)return;
             closeTimer.Stop();
             if(!ReferenceEquals(active,b)||!flyout.IsOpen)
             {

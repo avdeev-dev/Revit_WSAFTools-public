@@ -141,6 +141,30 @@ internal static class AdaptiveLayoutPolicyTests
             "only validated same-document already visible surface activation keeps strips");
         check(AdaptiveLayoutPolicy.FloatingRootType("Xceed.Wpf.AvalonDock.Controls.LayoutDocumentFloatingWindowControl")&&
             !AdaptiveLayoutPolicy.FloatingRootType("System.Windows.Window"),"exact detached document root allowlist");
+        // A visible row is not proof of readiness; the session uses this
+        // bounded policy only after the existing native guard permits recovery.
+        check(!AdaptiveLayoutPolicy.CanDispatch(false,false,true,true)&&
+            !AdaptiveLayoutPolicy.CanDispatch(false,true,false,true)&&
+            !AdaptiveLayoutPolicy.CanDispatch(false,true,true,false)&&
+            !AdaptiveLayoutPolicy.CanDispatch(true,true,true,true)&&
+            AdaptiveLayoutPolicy.CanDispatch(false,true,true,true),
+            "visible inactive strip cannot dispatch; only recovered active visible enabled copy can");
+        var context=new AdaptiveContextRecovery();
+        check(!context.GraceElapsed(1000)&&!context.GraceElapsed(2799)&&context.GraceElapsed(2800),
+            "adaptive context grace is bounded; no rollback before 1800 ms");
+        check(context.Recover(false)==AdaptiveContextAction.Wait&&!context.GraceElapsed(10000)&&
+            !context.GraceElapsed(11799)&&context.GraceElapsed(11800),
+            "unsafe foreground or pointer defers recovery without burning retry");
+        check(context.Recover(true)==AdaptiveContextAction.Retry&&!context.GraceElapsed(12000)&&
+            context.GraceElapsed(13800)&&context.Recover(true)==AdaptiveContextAction.Fallback,
+            "persistent invalid context permits one recovery then session fallback");
+        context.Reset();
+        check(!context.GraceElapsed(14000)&&context.GraceElapsed(15800)&&context.Recover(true)==AdaptiveContextAction.Retry,
+            "validated context restores recovery budget");
+        context.Pause();
+        check(!context.GraceElapsed(25000)&&!context.GraceElapsed(26799)&&context.GraceElapsed(26800)&&
+            context.Recover(true)==AdaptiveContextAction.Fallback,
+            "modal pause resets time but does not restore failed recovery budget");
         var gate=new AdaptiveAttachGate();
         check(!gate.Observe("A",0)&&!gate.Observe("A",449)&&gate.Observe("A",450),"initial safe layout needs two time-separated samples");
         check(!gate.Observe("B",500)&&!gate.Observe("B",949)&&gate.Observe("B",950),"changed layout must settle");

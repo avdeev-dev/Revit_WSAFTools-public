@@ -80,7 +80,7 @@ namespace VKiPT.Utilities
             System.Windows.Automation.AutomationProperties.SetName(search,"Поиск по задачам");
             searchRow.Children.Add(search);controls.Children.Add(window.Text("Поиск",12,window.Muted));controls.Children.Add(searchRow);
             banner=window.Text("",12,window.Muted);banner.Margin=new Thickness(3,4,3,4);controls.Children.Add(banner);
-            var top=window.Panel(controls);DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
+            var top=window.ScrollSection(window.Panel(controls),root,0.48);DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
 
             var footer=new StackPanel();
             var actions=new WrapPanel();
@@ -91,7 +91,7 @@ namespace VKiPT.Utilities
             footer.Children.Add(actions);
             var hint=window.Text("Выберите задачу или откройте её двойным щелчком. Напоминания работают и при закрытом окне.",12,window.Muted);
             hint.Margin=new Thickness(3,4,3,4);footer.Children.Add(hint);
-            DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
+            var footerScroll=window.ScrollSection(footer,root,0.28);DockPanel.SetDock(footerScroll,Dock.Bottom);root.Children.Add(footerScroll);
 
             table=FluentTable.Create(window);table.IsReadOnly=true;table.CanUserSortColumns=false;
             table.SelectionMode=DataGridSelectionMode.Single;table.RowHeight=double.NaN;table.MinRowHeight=34;

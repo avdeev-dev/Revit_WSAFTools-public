@@ -19,6 +19,8 @@ namespace VKiPT.Utilities
         private readonly Func<IntPtr,bool,bool,StripView[]> factory;
         private readonly InputManager input;
         private readonly Func<IntPtr,IntPtr> fallbackOwner;
+        private readonly Func<IntPtr,bool> retireFallback;
+        private readonly AdaptiveContextRecovery contextRecovery=new AdaptiveContextRecovery();
         private readonly Stopwatch clock=Stopwatch.StartNew();
         private readonly AdaptiveAttachGate gate=new AdaptiveAttachGate();
         private readonly List<AdaptivePaneHost> attached=new List<AdaptivePaneHost>();
@@ -31,7 +33,7 @@ namespace VKiPT.Utilities
         private int validatedSurface=-1;
         private bool fastAttach,layoutOperation,possibleTabDrag;
         private int dragStartX,dragStartY,recoveryAttempts;
-        private long geometryBadSince=-1,contextBadSince=-1;
+        private long geometryBadSince=-1;
         private long validationDelay=750;
         private IntPtr activeFloating;
         private bool presented,inspectionPaused;
@@ -41,9 +43,9 @@ namespace VKiPT.Utilities
         private long statusSince;
         private int activeIndex=-1;
 
-        internal AdaptiveStripSession(UIApplication app,Func<IntPtr,bool,bool,StripView[]> factory,Func<IntPtr,IntPtr> fallbackOwner=null)
+        internal AdaptiveStripSession(UIApplication app,Func<IntPtr,bool,bool,StripView[]> factory,Func<IntPtr,IntPtr> fallbackOwner=null,Func<IntPtr,bool> retireFallback=null)
         {
-            ui=app;mainOwner=app.MainWindowHandle;this.factory=factory;this.fallbackOwner=fallbackOwner;
+            ui=app;mainOwner=app.MainWindowHandle;this.factory=factory;this.fallbackOwner=fallbackOwner;this.retireFallback=retireFallback;
             input=InputManager.Current;
             try
             {
@@ -71,17 +73,18 @@ namespace VKiPT.Utilities
             if(status==message)return;
             status=message;statusSince=clock.ElapsedMilliseconds;StripLocal.Log("ADAPTIVE "+message);
             if(message=="waiting for stable layout"||message.EndsWith("waiting for geometry validation",StringComparison.Ordinal)||
-                message=="waiting for resized layout"||message=="waiting for active view"||message=="waiting for detached document layout")CommandStripSession.RequestAdaptiveIdle();
+                message=="waiting for resized layout"||message.StartsWith("waiting for active view",StringComparison.Ordinal)||message=="waiting for detached document layout"||
+                message=="waiting for complete pane discovery"||message=="waiting for main WPF root"||message=="waiting for resized strip density")CommandStripSession.RequestAdaptiveIdle();
             else CommandStripSession.StopAdaptiveIdle();
         }
 
-        // A second click on an invisible, blocked section should explain the
-        // blockage instead of silently turning off a request the user cannot see.
+        // Coverage reserves space; readiness permits commands. An unvalidated
+        // native row still occupies its grid, so an overlay must not cover it.
         internal bool Covers(IntPtr owner)=>!disposed&&!failed&&
-            (owner==mainOwner?attached.Count>0&&attached.All(h=>h.IsIntact()&&h.IsPresented):floating.Any(f=>f.Owner==owner&&f.IsPresented));
-        internal bool HasValidatedActivePresentation=>!disposed&&!failed&&
-            ((activeIndex>=0&&activeIndex<attached.Count&&attached[activeIndex].IsPresented)||
-             (activeFloating!=IntPtr.Zero&&floating.Any(f=>f.Owner==activeFloating&&f.IsPresented)));
+            (owner==mainOwner?attached.Count>0:floating.Any(f=>f.Owner==owner&&f.HasVisibleWindow));
+        internal bool HasValidatedActivePresentation=>!disposed&&!failed&&validatedDocument!=null&&validatedSurface>=0&&
+            ((activeIndex>=0&&activeIndex<attached.Count&&attached[activeIndex].IsReady)||
+             (activeFloating!=IntPtr.Zero&&floating.Any(f=>f.Owner==activeFloating&&f.IsReady)));
         internal bool AnyPresentation=>!disposed&&!failed&&(attached.Any(h=>h.IsPresented)||floating.Any(f=>f.IsPresented));
         internal bool PendingFirstPresentation=>!presented&&!disposed&&!failed;
         internal void RequestProgress()=>CommandStripSession.RequestAdaptiveIdle();
@@ -172,7 +175,7 @@ namespace VKiPT.Utilities
                 CloseMenus();
                 DisableCopies();ClearVisible();
                 inspectionPaused=true;
-                fastAttach=true;contextBadSince=-1;
+                fastAttach=true;contextRecovery.Pause();
                 status="";
                 CommandStripSession.RequestAdaptiveIdle();
             }
@@ -215,7 +218,7 @@ namespace VKiPT.Utilities
         {
             if(reason=="native command"||reason=="test mode"){layoutOperation=true;CloseFloating();}
             gate.Suspend(clock.ElapsedMilliseconds);
-            possibleTabDrag=false;geometryBadSince=contextBadSince=-1;fastAttach=false;
+            possibleTabDrag=false;geometryBadSince=-1;contextRecovery.Pause();fastAttach=false;
             ClearVisible();
             CommandStripSession.StopAdaptiveIdle();
             if(changing){interrupted=true;return attached.Count==0&&!rollbackFailed;}
@@ -241,7 +244,7 @@ namespace VKiPT.Utilities
                 }
                 if(!ok)
                 {
-                    rollbackFailed=true;failed=true;CommandStripSession.MarkAdaptiveFaulted();
+                    rollbackFailed=true;failed=true;CommandStripSession.MarkAdaptiveRollbackIncomplete();
                     Report("disabled for session: rollback incomplete");
                 }
                 else if(hadAttachment)
@@ -260,7 +263,8 @@ namespace VKiPT.Utilities
             CloseFloating();
             CommandStripSession.MarkAdaptiveFaulted();
             Suspend(reason);
-            Report("native attachment disabled; owned-window fallback: "+reason+(ex==null?"":" ("+ex.GetType().Name+")"));
+            Report((rollbackFailed?"native rollback incomplete; owned-window fallback blocked: ":"native attachment disabled; owned-window fallback: ")+reason+
+                (ex==null?"":" ("+ex.GetType().Name+")"));
             if(ex!=null)CrashLog.Write(ex,"мультилента: адаптивный режим");
         }
 
@@ -349,8 +353,16 @@ namespace VKiPT.Utilities
                 }
                 try
                 {
-                    f.SetActive(d.Handle==active);
-                    if(!BusyInput()&&f.Place(d))presented=true;
+                    if(BusyInput())
+                    {
+                        if(d.Handle!=active)f.SetActive(false);
+                        continue;
+                    }
+                    // Hide the previous owned fallback before showing an
+                    // adaptive copy on the same document window.
+                    bool placed=f.Place(d,retireFallback);
+                    f.SetActive(placed&&d.Handle==active&&validatedDocument!=null&&validatedSurface>=0&&activeFloating==active);
+                    if(placed)presented=true;
                 }
                 catch(Exception ex)
                 {
@@ -373,7 +385,11 @@ namespace VKiPT.Utilities
                 catch(Autodesk.Revit.Exceptions.InvalidOperationException){snapshot=null;}
                 catch(System.InvalidOperationException){snapshot=null;}
                 if(snapshot==null)
-                {CloseMenus();DisableCopies();ClearVisible();Report("waiting for active view");return attached.Count>0||floating.Count>0;}
+                {
+                    CloseMenus();DisableCopies();ClearVisible();
+                    if(attached.Count>0)return RecoverContext("active view unavailable",owner,null);
+                    Report("waiting for active view");return floating.Count>0;
+                }
                 var docs=AdaptiveNativeGuard.FindFloatingDocuments(owner,snapshot.Rects.Values.ToArray());
                 bool IsDocument(IntPtr hwnd)=>docs.Any(d=>d.Handle==hwnd&&StripNative.IsWindow(hwnd)&&
                     ReferenceEquals(HwndSource.FromHwnd(hwnd)?.RootVisual,d.Root)&&d.Root.IsLoaded&&d.Root.IsVisible);
@@ -401,13 +417,22 @@ namespace VKiPT.Utilities
                     foreach(var h in attached)h.CloseMenus();
                     foreach(var f in floating)f.CloseMenus();
                     inspectionPaused=true;
+                    contextRecovery.Pause();
                     CommandStripSession.StopAdaptiveIdle();
                     return true;
                 }
-                if(inspectionPaused){inspectionPaused=false;if(activeIndex<0)CommandStripSession.RequestAdaptiveIdle();}
+                if(inspectionPaused)
+                {
+                    inspectionPaused=false;
+                    if(activeIndex<0){status="";CommandStripSession.RequestAdaptiveIdle();}
+                }
                 var root=HwndSource.FromHwnd(owner)?.RootVisual as FrameworkElement;
                 if(root==null||root.GetType().FullName!="UIFramework.MainWindow"||!root.Dispatcher.CheckAccess())
-                {Report("waiting for main WPF root");return attached.Count>0||floating.Count>0;}
+                {
+                    DisableCopies();ClearVisible();
+                    if(attached.Count>0)return RecoverContext("main WPF root unavailable",owner,IsDocument);
+                    Report("waiting for main WPF root");return floating.Count>0;
+                }
                 if(!AdaptivePaneHost.TryFindPanes(root,out var panes))
                 {
                     // Incomplete discovery is not evidence that a pane closed.
@@ -416,6 +441,7 @@ namespace VKiPT.Utilities
                     if(attached.Count==0)return floating.Count>0;
                     panes=attached.Select(h=>h.Pane).ToArray();
                 }
+                bool WaitForContext(string reason)=>RecoverContext(reason,owner,IsDocument);
                 var foreground=ForegroundOwner(owner,docs);
                 foreach(var f in floating.ToArray())
                     if(!docs.Any(f.Matches))
@@ -468,17 +494,18 @@ namespace VKiPT.Utilities
                         if(WaitForContext("view geometry transition"))return true;
                         return false;
                     }
-                    contextBadSince=-1;
                     if(attached.Any(h=>!h.GeometrySeparated(owner)))
                     {
                         DisableCopies();ClearVisible();
                         if(geometryBadSince<0)geometryBadSince=clock.ElapsedMilliseconds;
                         if(clock.ElapsedMilliseconds-geometryBadSince<1200){Report("waiting for resized layout");return true;}
+                        if(BusyInput()||!AdaptiveNativeGuard.Safe(owner,OwnsPopup,out _,IsDocument))
+                        {geometryBadSince=-1;Report("waiting for resized layout");return true;}
                         if(++recoveryAttempts>3){Fail("persistent native view overlaps strip");return false;}
                         if(Suspend("transient geometry recovery"))Report("waiting for stable layout");
                         return false;
                     }
-                    geometryBadSince=-1;recoveryAttempts=0;
+                    geometryBadSince=-1;recoveryAttempts=0;contextRecovery.Reset();
                     // The native row is already verified. Changing our own
                     // controls' height is sufficient; do not detach/recreate it.
                     if(!BusyInput())
@@ -511,9 +538,16 @@ namespace VKiPT.Utilities
                 }
                 // Independent strips on detached documents do not require a
                 // valid main grid or an active view inside the main drawing.
-                if(TryMap(snapshot,owner,Array.Empty<AdaptivePaneHost>(),docs,foreground,out _,out _,out IntPtr onlyFloat,false))
+                if(TryMap(snapshot,owner,Array.Empty<AdaptivePaneHost>(),docs,foreground,out _,out _,out IntPtr onlyFloat,true))
+                {
+                    activeFloating=onlyFloat;
                     SyncFloating(docs,onlyFloat);
-                else SyncFloating(docs,IntPtr.Zero);
+                }
+                else
+                {
+                    ClearVisible();activeFloating=IntPtr.Zero;
+                    SyncFloating(docs,IntPtr.Zero);
+                }
                 if(BusyInput()){gate.Suspend(clock.ElapsedMilliseconds);Report("suspended: pointer gesture");return false;}
                 if(panes.Length==0&&docs.Length>0)
                 {
@@ -544,7 +578,9 @@ namespace VKiPT.Utilities
                     }
                     if(!interrupted&&CommandStripSession.AdaptiveAllowed&&attached.Count==candidates.Length&&
                         AdaptiveNativeGuard.Safe(owner,OwnsPopup,out _,IsDocument)&&!BusyInput()&&
-                        attachedLayout==LayoutStamp(owner,candidates)&&candidates.All(h=>h.CanAttach(owner)))
+                        attachedLayout==LayoutStamp(owner,candidates)&&candidates.All(h=>h.CanAttach(owner))&&
+                        (retireFallback==null||retireFallback(owner))&&
+                        AdaptiveNativeGuard.Safe(owner,OwnsPopup,out _,IsDocument)&&!BusyInput())
                     {
                         if(!StripLocal.BeginAttachment())throw new InvalidOperationException("Cannot create layout recovery marker.");
                         attachmentMarked=true;
@@ -567,14 +603,35 @@ namespace VKiPT.Utilities
             catch(Exception ex){Fail("inspection/attachment",ex);return false;}
         }
 
-        // A transient API mapping failure does not invalidate a verified native row.
-        // Leave it visible and retry on the shared Idling pump; only actual structural
-        // changes or verified overlap cause rollback.
-        private bool WaitForContext(string reason)
+        // A transient failure leaves the row visible but commands disabled.
+        // After a bounded grace period, a safe idle may restore our grid and
+        // try attachment once more. Persistent failure selects the owned
+        // fallback for this session; the requested preference is unchanged.
+        private bool RecoverContext(string reason,IntPtr owner,Func<IntPtr,bool> isDocument)
         {
-            if(contextBadSince<0)contextBadSince=clock.ElapsedMilliseconds;
+            if(BusyInput())
+            {
+                contextRecovery.Pause();inspectionPaused=true;CommandStripSession.StopAdaptiveIdle();
+                return true;
+            }
+            if(inspectionPaused){inspectionPaused=false;status="";}
             Report("waiting for active view: "+reason);
-            return true;
+            if(!contextRecovery.GraceElapsed(clock.ElapsedMilliseconds))return true;
+            bool safe=AdaptiveNativeGuard.Safe(owner,OwnsPopup,out _,isDocument)&&!BusyInput();
+            switch(contextRecovery.Recover(safe))
+            {
+                case AdaptiveContextAction.Wait:
+                    inspectionPaused=true;CommandStripSession.StopAdaptiveIdle();
+                    return true;
+                case AdaptiveContextAction.Retry:
+                    StripLocal.Log("ADAPTIVE context recovery: "+reason+"; retry after clean rollback");
+                    CloseFloating();
+                    if(Suspend("context recovery: "+reason))Report("waiting for stable layout");
+                    return false;
+                default:
+                    Fail("persistent unvalidated context: "+reason);
+                    return false;
+            }
         }
 
         private static string LayoutStamp(IntPtr owner,IEnumerable<AdaptivePaneHost> panes)=>

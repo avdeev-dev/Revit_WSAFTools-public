@@ -1,0 +1,3 @@
+<Project>
+  <!-- Isolated API doubles only; never import the add-in's Revit references. -->
+</Project>

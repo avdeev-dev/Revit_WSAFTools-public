@@ -26,7 +26,7 @@ namespace VKiPT.Utilities
         internal Forms.DialogResult ShowDialog(Forms.IWin32Window owner)
         {
             if(_window!=null)throw new InvalidOperationException("Окно уже было открыто.");
-            _window=new FluentDialog(owner?.Handle??IntPtr.Zero,"Анализ сетей — Alpha",1050,650,560,440);
+            _window=new FluentDialog(owner?.Handle??IntPtr.Zero,"Анализ сетей — Тест",1050,650,560,440);
             _window.Closed+=(o,e)=>closed=true;
             Build();
             return _window.ShowDialog()==true?Forms.DialogResult.OK:Forms.DialogResult.Cancel;

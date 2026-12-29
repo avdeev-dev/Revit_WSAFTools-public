@@ -20,7 +20,7 @@ namespace VKiPT.Utilities
         internal DocumentationAuditForm(AnnotationReport report,string view){_report=report;_view=view;}
         internal Forms.DialogResult ShowDialog(Forms.IWin32Window owner)
         {
-            window=new FluentDialog(owner?.Handle??IntPtr.Zero,"Проверка оформления — Alpha",980,610,560,420);
+            window=new FluentDialog(owner?.Handle??IntPtr.Zero,"Проверка оформления — Тест",980,610,560,420);
             window.Closed+=(o,e)=>closed=true;
             var root=new DockPanel{LastChildFill=true};
             var summary=new StackPanel();

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Diagnostics;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.ExtensibleStorage;
 using VKiPT.Utilities;
@@ -35,8 +36,22 @@ namespace VKiPT.Utilities.GwsLength
             progress = progress ?? NullProgress.Instance;
             cancelRequested = cancelRequested ?? (() => false);
             var result = new GwsRenderResult();
+            int current=0;
+            var pulse=Stopwatch.StartNew();
+            void Checkpoint()
+            {
+                if(cancelRequested())throw new OperationCanceledException("Создание трасс ГВС отменено.");
+                if(pulse.ElapsedMilliseconds>=100)
+                {
+                    progress.Report(current);
+                    pulse.Restart();
+                    if(cancelRequested())throw new OperationCanceledException("Создание трасс ГВС отменено.");
+                }
+            }
             Schema schema = GetSchema();
-            result.Deleted = DeleteOld(doc, view, schema);
+            progress.Phase("Очистка предыдущих результатов…",1);
+            result.Deleted = DeleteOld(doc, view, schema,Checkpoint);
+            progress.Report(++current);
             // Compact mode: one farthest assigned valid route per shaft.
             // Every unresolved fixture is annotated, not assigned to a shaft.
             // Full mode draws only one winning pair per fixture.
@@ -52,13 +67,17 @@ namespace VKiPT.Utilities.GwsLength
             var occupiedLabels=new List<RouteRect>();
             XYZ right=view.RightDirection,up=view.UpDirection;
             double labelPad=Mm(2*Math.Max(1,view.Scale));
-            progress.Phase("Построение линий и подписей…", routes.Count);
-            int current = 0;
+            var diagnosticFixtures=new HashSet<GwsFixture>(analysis.DiagnosticAssignments.Select(r=>r.Fixture));
+            var diagnosticShafts=new HashSet<ElementId>(analysis.DiagnosticAssignments.Select(r=>r.Shaft.Element.Id));
+            var unpaired=analysis.Unserved.Where(f=>!diagnosticFixtures.Contains(f)).ToList();
+            var unknown=analysis.UnknownShaftIds.Distinct().Where(id=>!diagnosticShafts.Contains(id)).ToList();
+            progress.Phase("Построение линий и подписей…", routes.Count+unpaired.Count+unknown.Count);
+            current = 0;
             double z = view.GenLevel?.ProjectElevation ?? 0;
             double minLength = doc.Application.ShortCurveTolerance * 1.5;
             foreach (GwsRouteCandidate route in routes)
             {
-                if (cancelRequested()) throw new OperationCanceledException("Создание трасс ГВС отменено.");
+                Checkpoint();
                 bool compliant=route.TotalMm<=settings.MaxRouteLengthMm+1e-6&&!route.ProvenExcess&&!route.LowerBoundOnly&&!route.Unverified;
                 bool excess=route.ProvenExcess;
                 string status=compliant?"OK":excess?"Excess":"Unknown";
@@ -77,6 +96,7 @@ namespace VKiPT.Utilities.GwsLength
                     new RoutePoint(ToMm(route.Fixture.Point.X),ToMm(route.Fixture.Point.Y))};
                 for (int i = 1; i < points.Count; i++)
                 {
+                    Checkpoint();
                     XYZ a = new XYZ(Mm(points[i - 1].X), Mm(points[i - 1].Y), z);
                     XYZ b = new XYZ(Mm(points[i].X), Mm(points[i].Y), z);
                     if (a.DistanceTo(b) < minLength) continue;
@@ -102,22 +122,23 @@ namespace VKiPT.Utilities.GwsLength
             }
 
             // Also expose fixtures for which no diagnostic pair could be calculated.
-            foreach(var fixture in analysis.Unserved.Where(f=>!analysis.DiagnosticAssignments.Any(r=>r.Fixture==f)))
+            foreach(var fixture in unpaired)
             {
-                if(cancelRequested())throw new OperationCanceledException();
+                Checkpoint();
                 var anchor=new XYZ(fixture.Point.X,fixture.Point.Y,z);
                 var labelPoint=anchor+right*Mm(7*Math.Max(1,view.Scale))+up*Mm(4*Math.Max(1,view.Scale));
                 if(!textTypes.TryGetValue("Unknown",out var textType))
                     textTypes["Unknown"]=textType=GetTextType(doc,schema,"Unknown",UnknownColor);
                 PlaceNote("Не назначен; нет расчётной пары\nПрибор "+fixture.ElementId+" · лот "+fixture.LotNumber,anchor,labelPoint,textType);
                 result.UnpairedFixtureNotes++;
+                progress.Report(++current);
             }
             // Show unverified shafts even when no diagnostic was selected for them.
-            foreach(var id in analysis.UnknownShaftIds.Distinct().Where(id=>!analysis.DiagnosticAssignments.Any(r=>r.Shaft.Element.Id==id)))
+            foreach(var id in unknown)
             {
-                if(cancelRequested())throw new OperationCanceledException();
+                Checkpoint();
                 var bb=doc.GetElement(id)?.get_BoundingBox(null);
-                if(bb==null)continue;
+                if(bb==null){progress.Report(++current);continue;}
                 XYZ anchor=bb.Transform.OfPoint((bb.Min+bb.Max)*0.5);
                 anchor=new XYZ(anchor.X,anchor.Y,z);
                 XYZ labelPoint=anchor+right*Mm(7*Math.Max(1,view.Scale))+up*Mm(4*Math.Max(1,view.Scale));
@@ -126,6 +147,7 @@ namespace VKiPT.Utilities.GwsLength
                 string reason=analysis.Shafts.Any(s=>s.Shaft.Element.Id==id)?"Допустимость не установлена":"Нет подтверждённой геометрии";
                 PlaceNote("Ш "+id.Value+" — не проверена\n"+reason,anchor,labelPoint,textType);
                 result.UnknownShaftNotes++;
+                progress.Report(++current);
             }
 
             void PlaceNote(string text,XYZ leaderEnd,XYZ labelPoint,TextNoteType textType)
@@ -138,6 +160,7 @@ namespace VKiPT.Utilities.GwsLength
                 RouteRect box=NoteBounds(note,view,right,up,labelPoint);
                 for(int attempt=0;attempt<=occupiedLabels.Count;attempt++)
                 {
+                    Checkpoint();
                     var overlaps=occupiedLabels.Where(other=>BoxesOverlap(box,other,labelPad)).ToList();
                     if(overlaps.Count==0)break;
                     double delta=overlaps.Min(other=>other.MinY)-labelPad-box.MaxY-labelPad;
@@ -150,17 +173,22 @@ namespace VKiPT.Utilities.GwsLength
                 result.Notes++;
             }
 
+            progress.Phase("Обновление фильтров шахт…",2);
+            current=0;
             result.FailedShafts = analysis.FailedShaftIds.Distinct().Count();
-            result.FilterName = UpdateShaftFilter(doc, view, analysis.FailedShaftIds.Distinct().ToList(), schema,FilterBaseName,"Filter:",RouteColor);
-            UpdateShaftFilter(doc,view,analysis.UnknownShaftIds.Distinct().ToList(),schema,"3_Виды_ШахтыГВС_Не определено","UnknownFilter:",UnknownColor);
+            result.FilterName = UpdateShaftFilter(doc, view, analysis.FailedShaftIds.Distinct().ToList(), schema,FilterBaseName,"Filter:",RouteColor,Checkpoint);
+            progress.Report(++current);
+            UpdateShaftFilter(doc,view,analysis.UnknownShaftIds.Distinct().ToList(),schema,"3_Виды_ШахтыГВС_Не определено","UnknownFilter:",UnknownColor,Checkpoint);
+            progress.Report(++current);
             return result;
         }
 
-        static int DeleteOld(Document doc, View view, Schema schema)
+        static int DeleteOld(Document doc, View view, Schema schema,Action checkpoint)
         {
             var ids = new List<ElementId>();
             foreach (Element element in new FilteredElementCollector(doc).OwnedByView(view.Id).WhereElementIsNotElementType())
             {
+                checkpoint();
                 try
                 {
                     Entity entity = element.GetEntity(schema);
@@ -168,6 +196,7 @@ namespace VKiPT.Utilities.GwsLength
                 }
                 catch { }
             }
+            checkpoint();
             if (ids.Count > 0) doc.Delete(ids);
             return ids.Count;
         }
@@ -213,14 +242,14 @@ namespace VKiPT.Utilities.GwsLength
             return type;
         }
 
-        static string UpdateShaftFilter(Document doc, ViewPlan view, IList<ElementId> failedIds, Schema schema,string filterBase,string markerPrefix,Color color)
+        static string UpdateShaftFilter(Document doc, ViewPlan view, IList<ElementId> failedIds, Schema schema,string filterBase,string markerPrefix,Color color,Action checkpoint)
         {
             string marker = markerPrefix + view.UniqueId;
             var filters = new FilteredElementCollector(doc).OfClass(typeof(SelectionFilterElement))
                 .Cast<SelectionFilterElement>().ToList();
             // Never mutate an unmarked filter or a filter shared with another view/template.
             var marked = filters.Where(f => HasMarker(f, schema, marker)).ToList();
-            var owned = marked.Where(f => !AppliedInOtherViews(doc, f.Id, view.Id)).ToList();
+            var owned = marked.Where(f => !AppliedInOtherViews(doc, f.Id, view.Id,checkpoint)).ToList();
             SelectionFilterElement filter = owned.FirstOrDefault();
             if (failedIds.Count == 0)
             {
@@ -275,10 +304,11 @@ namespace VKiPT.Utilities.GwsLength
             return entity.IsValid() && entity.Get<string>("Kind") == marker;
         }
 
-        static bool AppliedInOtherViews(Document doc, ElementId filterId, ElementId currentViewId)
+        static bool AppliedInOtherViews(Document doc, ElementId filterId, ElementId currentViewId,Action checkpoint)
         {
             foreach (View other in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>())
             {
+                checkpoint();
                 if (other.Id == currentViewId || !other.AreGraphicsOverridesAllowed()) continue;
                 try { if (other.GetFilters().Contains(filterId)) return true; }
                 catch { return true; }

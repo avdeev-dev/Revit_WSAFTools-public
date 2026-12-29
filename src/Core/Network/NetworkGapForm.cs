@@ -33,7 +33,7 @@ namespace VKiPT.Utilities
         internal Forms.DialogResult ShowDialog(Forms.IWin32Window owner)
         {
             if(_window!=null)throw new InvalidOperationException("Окно уже было открыто.");
-            _window=new FluentDialog(owner?.Handle??IntPtr.Zero,"Возможные разрывы — Alpha",960,550,540,410);
+            _window=new FluentDialog(owner?.Handle??IntPtr.Zero,"Возможные разрывы — Тест",960,550,540,410);
             _window.Closed+=(o,e)=>closed=true;
             var root=new DockPanel{LastChildFill=true};
             var summary=new StackPanel();

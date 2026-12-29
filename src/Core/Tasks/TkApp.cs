@@ -30,6 +30,10 @@ namespace VKiPT.Utilities
         readonly List<Form> _forms = new List<Form>();
         readonly List<TkEditorForm> _editors = new List<TkEditorForm>();
         readonly List<TkToast> _toasts = new List<TkToast>();
+        // UI-thread only. Pending reminders have not been marked as shown; after
+        // shutdown/hot update the existing due log can discover them again.
+        readonly List<Pending> _pendingToasts = new List<Pending>();
+        bool _restacking;
         TkMainForm _main;
         bool _disposed, _themeFromRevit;
         volatile bool _checking;
@@ -73,6 +77,7 @@ namespace VKiPT.Utilities
             _remindTimer.Start();
             _firstTimer.Tick += (s, e) => { _firstTimer.Stop(); if (!_disposed) CrashLog.Safe(CheckReminders, "задачи: первая проверка"); };
             _firstTimer.Start();
+            try{Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=DisplaySettingsChanged;}catch{}
 
             // кнопка «Задачи» на панели быстрого доступа Revit (её ставит загрузчик): её команды приходят сюда
             AppDomain.CurrentDomain.SetData(QatActionKey, (Action<int>)(code => Post(() => QatAction(code))));
@@ -104,10 +109,14 @@ namespace VKiPT.Utilities
             QatVisible(on);
         }
 
+        void DisplaySettingsChanged(object sender,EventArgs e)=>Post(Restack);
+
         public void Dispose()
         {
             if (_disposed) return;
             _disposed = true;
+            try{Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplaySettingsChanged;}catch{}
+            _pendingToasts.Clear();
             try { AppDomain.CurrentDomain.SetData(QatActionKey, null); } catch { }
             try { _remindTimer.Stop(); _remindTimer.Dispose(); } catch { }
             try { _firstTimer.Stop(); _firstTimer.Dispose(); } catch { }
@@ -178,6 +187,7 @@ namespace VKiPT.Utilities
                     TkSkin.Init(snap.Dark);
                     foreach (var f in _forms.ToList()) TkSkin.Apply(f);
                     foreach(var toast in _toasts.ToList())toast.ApplyTheme();
+                    Restack();
                 }
                 _main?.OnContextChanged();
             });
@@ -288,7 +298,18 @@ namespace VKiPT.Utilities
             }
         }
 
-        sealed class Pending { public TaskItem Task; public string Path; public bool Shared; public int Code; public string Key; }
+        sealed class Pending
+        {
+            public TaskItem Task; public string Path; public bool Shared; public int Code; public string Key;
+            public string[] Keys;
+            public bool Matches(string path,string id)=>Task.Id==id&&string.Equals(Path,path,StringComparison.OrdinalIgnoreCase);
+        }
+        internal void RemovePendingTaskReminders(string path,string id)
+        {
+            _pendingToasts.RemoveAll(p=>p.Matches(path,id));
+            // Do not let an in-flight snapshot repopulate a completed/rescheduled task.
+            if(_checking)_stripChangesDuringCheck.Add(path+"|"+id);
+        }
 
         /// <summary>Задача пользователя с указанием файла — для напоминаний и списка «Мои задачи» на ленте.</summary>
         internal sealed class MyTask { public TaskItem Task; public string Path; public bool Shared; }
@@ -333,7 +354,8 @@ namespace VKiPT.Utilities
                             if(!saved.Done)updated.Add(new MyTask{Task=saved,Path=path,Shared=shared});
                             UpdateRibbon(updated);
                         }
-                        foreach(var toast in _toasts.Where(w=>w.TaskId==id).ToList())toast.Close();
+                        RemovePendingTaskReminders(path,id);
+                        foreach(var toast in _toasts.Where(w=>w.Matches(path,id)).ToList())toast.Close();
                         TasksChanged();
                     }
                     else
@@ -424,8 +446,10 @@ namespace VKiPT.Utilities
                 var fresh = due.Where(x => ReminderLog.Due(ReminderLog.Key(t, x.Key), now)).ToList();
                 if (fresh.Count == 0) continue;
                 var last = fresh[fresh.Count - 1];
-                foreach (var x in fresh) ReminderLog.MarkShown(ReminderLog.Key(t, x.Key));      // из пропущенных показываем последнее
-                res.Add(new Pending { Task = t, Path = m.Path, Shared = m.Shared, Code = last.Key, Key = ReminderLog.Key(t, last.Key) });
+                // Detection is read-only. Mark coalesced keys only after the actual
+                // latest reminder fits, is shown and is positioned on-screen.
+                res.Add(new Pending { Task=t,Path=m.Path,Shared=m.Shared,Code=last.Key,
+                    Key=ReminderLog.Key(t,last.Key),Keys=fresh.Select(x=>ReminderLog.Key(t,x.Key)).ToArray() });
             }
             return res;
         }
@@ -445,11 +469,9 @@ namespace VKiPT.Utilities
                 Post(() =>
                 {
                     _checking=false;
-                    // FindDue already marked these reminders as shown. Preserve
-                    // unrelated notifications even when the snapshot needs a refresh.
-                    if(due!=null)foreach(var p in due)
-                        if(!_stripChangesDuringCheck.Contains(p.Path+"|"+p.Task.Id))ShowToast(p);
+                    if(mine!=null&&due!=null)QueueDue(mine,due);
                     _stripChangesDuringCheck.Clear();
+                    Restack();
                     if(_refreshAfterCheck){_refreshAfterCheck=false;CheckReminders();return;}
                     if(mine!=null)UpdateRibbon(mine);
                 });
@@ -525,32 +547,82 @@ namespace VKiPT.Utilities
             OpenEditor(r.Path, r.Shared, fresh, null);
         }
 
-        void ShowToast(Pending p)
+        void QueueDue(List<MyTask> mine,List<Pending> due)
         {
-            if (_disposed || _toasts.Any(w => w.TaskId == p.Task.Id)) return;
-            var toast = new TkToast(this, p.Task, p.Path, p.Shared, p.Code, p.Key);
-            toast.Closed+=(s,e)=>{_toasts.Remove(toast);if(!_disposed)Restack();};
-            _toasts.Add(toast);
-            try{toast.Show();Restack();}
-            catch{_toasts.Remove(toast);try{toast.Close();}catch{}throw;}
-            try { System.Media.SystemSounds.Asterisk.Play(); } catch { }
+            // A missing/unassigned task or changed deadline invalidates a local
+            // snapshot, not its persistent due key. A temporary file outage can
+            // rediscover the still-unshown reminder when it is available again.
+            string Identity(string path,string id)=>path+"|"+id;
+            var currentTasks=mine.ToLookup(m=>Identity(m.Path,m.Task.Id),StringComparer.OrdinalIgnoreCase);
+            _pendingToasts.RemoveAll(p=>{
+                var current=currentTasks[Identity(p.Path,p.Task.Id)].FirstOrDefault();
+                if(current==null||current.Task.Done||p.Key!=ReminderLog.Key(current.Task,p.Code)||
+                    !Triggers(current.Task).Any(x=>x.Key==p.Code))return true;
+                p.Task=current.Task;p.Shared=current.Shared;return false;
+            });
+            var indices=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
+            for(int i=0;i<_pendingToasts.Count;i++)indices[Identity(_pendingToasts[i].Path,_pendingToasts[i].Task.Id)]=i;
+            foreach(var p in due)
+            {
+                var id=Identity(p.Path,p.Task.Id);
+                if(_stripChangesDuringCheck.Contains(id))continue;
+                if(!indices.TryGetValue(id,out int index))
+                {indices[id]=_pendingToasts.Count;_pendingToasts.Add(p);}
+                else
+                {
+                    var old=_pendingToasts[index];
+                    if(old.Key==ReminderLog.Key(p.Task,old.Code))p.Keys=p.Keys.Concat(old.Keys).Distinct().ToArray();
+                    _pendingToasts[index]=p;
+                }
+            }
         }
 
         void Restack()
         {
-            // WPF WorkArea and window dimensions are DIPs (primary monitor,
-            // same placement policy as before). No reserved screen area.
-            var wa=System.Windows.SystemParameters.WorkArea;
-            double y=wa.Bottom-12;
-            foreach(var w in _toasts.ToList())
+            if(_disposed||_restacking)return;
+            _restacking=true;
+            try
             {
-                if(!w.IsVisible)continue;
-                w.UpdateLayout();
-                y-=w.ActualHeight;
-                w.Left=wa.Right-w.ActualWidth-12;
-                w.Top=y;
-                y-=8;
+                var wa=Screen.FromHandle(Owner.Handle).WorkingArea;
+                double scale=TkToast.ScaleFor(Owner.Handle);
+                // Reserve maximum possible physical sizes, not optimistic measurements
+                // of a toast before its WPF HWND moves to a different DPI monitor.
+                var layout=new ToastStackLayout(wa,(int)Math.Ceiling(12*scale),(int)Math.Ceiling(8*scale));
+                bool Place(TkToast toast)
+                {
+                    toast.AdaptToWorkArea(wa);
+                    toast.ReservationSize(out int width,out int height);
+                    return layout.TryReserve(width,height,out var slot)&&toast.DisplayIn(slot);
+                }
+                foreach(var toast in _toasts.ToList())
+                {
+                    // A monitor can shrink or disappear. Already-shown windows that
+                    // no longer fit remain hidden, retain their actions, and reappear.
+                    try{if(!Place(toast)&&toast.IsVisible)toast.Hide();}
+                    catch(Exception ex){if(toast.IsVisible)toast.Hide();CrashLog.Write(ex,"задачи: размещение напоминания");}
+                }
+                foreach(var p in _pendingToasts.ToList())
+                {
+                    if(_toasts.Any(w=>w.Matches(p.Path,p.Task.Id)))continue;
+                    // Recheck the latest key because a background due scan can race
+                    // with an earlier actual display or a snooze on the UI thread.
+                    if(!ReminderLog.Due(p.Key,DateTime.Now)){_pendingToasts.Remove(p);continue;}
+                    TkToast toast=null;
+                    bool placed=false;
+                    try{toast=new TkToast(this,p.Task,p.Path,p.Shared,p.Code,p.Key);placed=Place(toast);}
+                    catch(Exception ex){CrashLog.Write(ex,"задачи: размещение напоминания");}
+                    if(!placed){try{toast?.Close();}catch{}if(toast==null)continue;break;}
+                    _toasts.Add(toast);_pendingToasts.Remove(p);
+                    toast.Closed+=(s,e)=>{_toasts.Remove(toast);if(!_disposed)Restack();};
+                    // Persistence occurs only after successful on-screen placement.
+                    ReminderLog.MarkShown(p.Keys.Where(k=>ReminderLog.Due(k,DateTime.Now)).ToArray());
+                    try{System.Media.SystemSounds.Asterisk.Play();}catch{}
+                }
+                int waiting=_pendingToasts.Count+_toasts.Count(w=>!w.IsVisible);
+                foreach(var toast in _toasts.Where(w=>w.IsVisible))toast.SetWaitingCount(waiting);
             }
+            finally{_restacking=false;}
         }
+
     }
 }

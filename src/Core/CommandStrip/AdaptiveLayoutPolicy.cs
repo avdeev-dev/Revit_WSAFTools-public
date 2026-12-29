@@ -35,6 +35,7 @@ namespace VKiPT.Utilities
         }
 
         internal static bool UseFallback(bool nativeHealthy,bool nativePresented)=>!nativeHealthy||!nativePresented;
+        internal static bool CanDispatch(bool closed,bool active,bool enabled,bool visible)=>!closed&&active&&enabled&&visible;
         internal static bool DefaultAttached(string stored)=>string.IsNullOrEmpty(stored)||stored=="1";
         internal static bool TryParseAttachmentMarker(string name,out int pid,out long ticks)
         {
@@ -234,6 +235,30 @@ namespace VKiPT.Utilities
         private static double Overlap(StripScreenRect a,StripScreenRect b)=>
             (double)Math.Max(0L,(long)Math.Min(a.Right,b.Right)-Math.Max(a.Left,b.Left))*
             Math.Max(0L,(long)Math.Min(a.Bottom,b.Bottom)-Math.Max(a.Top,b.Top));
+    }
+
+    // A context transition is not evidence of a structural fault. Retain the
+    // disabled native rows briefly, then allow one clean recovery attempt.
+    // Time spent with unsafe input/foreground is never a rollback mandate.
+    internal enum AdaptiveContextAction { Wait, Retry, Fallback }
+    internal sealed class AdaptiveContextRecovery
+    {
+        private const long GraceMs=1800;
+        private long since=-1;
+        private int retries;
+        internal void Pause()=>since=-1;
+        internal void Reset(){Pause();retries=0;}
+        internal bool GraceElapsed(long now)
+        {
+            if(since<0||now<since){since=now;return false;}
+            return now-since>=GraceMs;
+        }
+        internal AdaptiveContextAction Recover(bool safe)
+        {
+            Pause();
+            if(!safe)return AdaptiveContextAction.Wait;
+            return retries++==0?AdaptiveContextAction.Retry:AdaptiveContextAction.Fallback;
+        }
     }
 
     internal sealed class AdaptiveAttachGate

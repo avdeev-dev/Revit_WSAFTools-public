@@ -75,11 +75,13 @@ namespace VKiPT.Utilities
                 sys.IsEnabled=same.IsChecked!=true;body.Children.Add(sys);
                 same.Checked+=(s,e)=>sys.IsEnabled=false;same.Unchecked+=(s,e)=>sys.IsEnabled=true;
                 var insul=d.Check("Копировать изоляцию труб",o.CopyInsulation);body.Children.Add(insul);
+                var bypass=d.Check("Разрешить обход арматуры",false);body.Children.Add(bypass);
+                body.Children.Add(d.Text("Арматура не копируется. Без явного разрешения такая трасса будет отклонена целиком.",12,d.Muted));
                 body.Children.Add(d.Text("После продолжения щёлкните на плане с той стороны трассы, куда сместить копию. Несколько копий — каждая на шаг дальше.",12,d.Muted));
                 d.SetBody(d.Scroll(body));d.SetActions("Продолжить",()=>{
                     if(!off.Validate(d,out var distance)||!cnt.Validate(d,out var copies))return false;
                     o.OffsetMm=distance;o.Copies=(int)copies;o.SameSystem=same.IsChecked==true;
-                    o.SystemName=sys.SelectedItem as string??"";o.CopyInsulation=insul.IsChecked==true;return true;
+                    o.SystemName=sys.SelectedItem as string??"";o.CopyInsulation=insul.IsChecked==true;o.AllowAccessoryBypass=bypass.IsChecked==true;return true;
                 });
                 if(d.ShowDialog()!=true)return Result.Cancelled;
                 try

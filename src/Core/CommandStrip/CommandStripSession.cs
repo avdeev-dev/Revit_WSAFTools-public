@@ -188,6 +188,7 @@ namespace VKiPT.Utilities
         private static bool restoreAttempted,faultNoted;
         private static DateTime nextRestoreAttempt;
         private const string FaultKey="VKiPT.CommandStrip.Faulted";
+        private const string RollbackIncompleteKey="VKiPT.CommandStrip.RollbackIncomplete";
         private static bool? adaptiveRequested;
         private static bool RequestedPreference
         {
@@ -205,6 +206,12 @@ namespace VKiPT.Utilities
         }
         // May be called from a dispatcher exception handler: set a flag only, never touch WPF here.
         internal static void MarkAdaptiveFaulted()=>AppDomain.CurrentDomain.SetData(FaultKey,true);
+        internal static void MarkAdaptiveRollbackIncomplete()
+        {
+            AppDomain.CurrentDomain.SetData(RollbackIncompleteKey,true);
+            MarkAdaptiveFaulted();
+        }
+        private static bool OwnedFallbackAllowed=>!(AppDomain.CurrentDomain.GetData(RollbackIncompleteKey) is bool incomplete&&incomplete);
         internal static bool PauseAdaptiveForContext()
         {
             if(AdaptiveAllowed&&AppDomain.CurrentDomain.GetData(Key) is CommandStripSession session)session.adaptive?.PauseForContext();
@@ -287,7 +294,7 @@ namespace VKiPT.Utilities
             if(!AdaptiveAllowed&&!faultNoted)
             {
                 faultNoted=true;
-                StripLocal.Log("ADAPTIVE native attachment quarantined; owned-window fallback; preference unchanged");
+                StripLocal.Log("ADAPTIVE native attachment quarantined; "+(OwnedFallbackAllowed?"owned-window fallback":"fallback blocked: rollback incomplete")+"; preference unchanged");
             }
             if(app.ActiveUIDocument==null)
             {
@@ -458,7 +465,7 @@ namespace VKiPT.Utilities
         {
             if(adaptive!=null)
             {
-                try{adaptive.Dispose();}catch(Exception ex){MarkAdaptiveFaulted();CrashLog.Write(ex,"мультилента: снятие адаптивной панели");}
+                try{adaptive.Dispose();}catch(Exception ex){MarkAdaptiveRollbackIncomplete();CrashLog.Write(ex,"мультилента: снятие адаптивной панели");}
                 adaptive=null;
             }
             overlay?.Dispose();overlay=null;overlayGate.Reset();overlayPending=false;
@@ -485,7 +492,7 @@ namespace VKiPT.Utilities
                 // no fallback on an unverified native context.
                 if(AdaptiveRequested&&AdaptiveLayoutPolicy.Supported(app.Application.VersionNumber,app.Application.VersionBuild))
                 {
-                    try{adaptive=new AdaptiveStripSession(app,CreateAdaptiveContents,FallbackOwner);}
+                    try{adaptive=new AdaptiveStripSession(app,CreateAdaptiveContents,FallbackOwner,TryReleaseFallback);}
                     catch(Exception ex){MarkAdaptiveFaulted();CrashLog.Write(ex,"мультилента: запуск адаптивного режима");}
                     dirty=false;
                     return;
@@ -554,12 +561,22 @@ namespace VKiPT.Utilities
         private IntPtr FallbackOwner(IntPtr hwnd)=>
             overlay!=null&&overlay.OwnsWindow(hwnd)?overlay.Owner:IntPtr.Zero;
 
+        // A failed hide must not allow a second strip on the same owner.
+        private bool TryReleaseFallback(IntPtr owner)
+        {
+            if(overlay==null||overlay.Owner!=owner)return true;
+            overlay.Suspend();
+            if(overlay.HasVisibleWindow)return false;
+            overlay.Dispose();overlay=null;overlayGate.Reset();overlayPending=false;
+            return true;
+        }
+
 #if REVIT2024
         private void PlaceFallback(UIApplication app)
         {
-            if(adaptive?.HasValidatedActivePresentation??false)
+            if(!OwnedFallbackAllowed||(adaptive?.HasValidatedActivePresentation??false))
             {
-                overlay?.Dispose();overlay=null;overlayGate.Reset();overlayPending=false;
+                if(overlay!=null)TryReleaseFallback(overlay.Owner);
                 return;
             }
             var uidoc=app.ActiveUIDocument;
@@ -590,7 +607,8 @@ namespace VKiPT.Utilities
             var owner=detached?.Handle??main;
             if(!AdaptiveLayoutPolicy.UseFallback(AdaptiveAllowed,adaptive?.Covers(owner)??false))
             {
-                overlay?.Dispose();overlay=null;overlayGate.Reset();overlayPending=false;return;
+                if(overlay!=null)TryReleaseFallback(overlay.Owner);
+                return;
             }
             AdaptiveNativeGuard.FloatingDocument target=detached;
             if(target==null)
@@ -616,20 +634,22 @@ namespace VKiPT.Utilities
                     if(!overlayPending){overlayPending=true;RequestAdaptiveIdle();}
                     return;
                 }
+                // Never leave two owned strips active while the owner changes.
+                // Keep the new target's already verified two-sample gate.
+                if(overlay!=null&&!TryReleaseFallback(overlay.Owner))return;
                 var replacement=new FloatingStripHost(target,CreateAdaptiveContents);
                 try
                 {
-                    replacement.SetActive(true);
                     if(!replacement.Place(target)){replacement.Dispose();return;}
+                    replacement.SetActive(true);
                 }
                 catch{replacement.Dispose();throw;}
-                var old=overlay;overlay=replacement;old?.Dispose();overlayPending=false;
+                overlay=replacement;overlayPending=false;
                 StripLocal.Log("OWNED persistent fallback presented");
             }
             else
             {
-                overlay.SetActive(true);
-                overlay.Place(target);
+                overlay.SetActive(overlay.Place(target));
             }
         }
 #endif

@@ -154,56 +154,105 @@ namespace VKiPT.Utilities
             List<Element> elements = Collect(uidoc, cats, scope);
             if (elements.Count == 0) { r.Log.Add("В выбранной области нет элементов отмеченных категорий."); return r; }
 
-            using (var t = new Transaction(doc, remove ? "Изоляция систем: удаление" : "Изоляция систем: добавление"))
+            var expectedIds = new Dictionary<ElementId, HashSet<ElementId>>();
+            var expectedReplacement = new Dictionary<ElementId, (ElementId type, double thickness)>();
+            using (var group = new TransactionGroup(doc, "Изоляция систем"))
             {
-                t.Start();
-                var fo = t.GetFailureHandlingOptions();
-                fo.SetFailuresPreprocessor(new WarningSwallower());
-                t.SetFailureHandlingOptions(fo);
-
-                pr.Phase(remove ? "Удаление изоляции…" : "Добавление изоляции…", elements.Count);
-                int n = 0;
-                foreach (Element el in elements)
+                if (group.Start() != TransactionStatus.Started)
+                    throw new InvalidOperationException("Не удалось начать изменение изоляции.");
+                using (var t = new Transaction(doc, remove ? "Изоляция систем: удаление" : "Изоляция систем: добавление"))
                 {
-                    pr.Report(++n);
-                    try
+                    if (t.Start() != TransactionStatus.Started)
+                        throw new InvalidOperationException("Не удалось начать изменение изоляции.");
+                    var guard = ModelEditSafety.Attach(t);
+
+                    pr.Phase(remove ? "Удаление изоляции…" : "Добавление изоляции…", elements.Count);
+                    int n = 0;
+                    foreach (Element el in elements)
                     {
-                        int g = InsulationData.GroupOf(el);
-                        if (g < 0 || maps[g].Count == 0) { r.Skipped++; continue; }
-
-                        string size = bySize ? InsulationData.Size(el) : null;
-                        var key = InsulationData.Abbrevs(el)
-                            .Select(a => (a, size))
-                            .Where(k => maps[g].ContainsKey(k))
-                            .Select(k => ((string, string)?)k)
-                            .FirstOrDefault();
-                        if (key == null) { r.Skipped++; continue; }
-
-                        ICollection<ElementId> existing = InsulationLiningBase.GetInsulationIds(doc, el.Id);
-
-                        if (remove)
+                        pr.Report(++n);
+                        try
                         {
-                            if (existing.Count > 0) { doc.Delete(existing); r.Removed += existing.Count; }
-                            continue;
+                            int g = InsulationData.GroupOf(el);
+                            if (g < 0 || maps[g].Count == 0) { r.Skipped++; continue; }
+
+                            string size = bySize ? InsulationData.Size(el) : null;
+                            var key = InsulationData.Abbrevs(el)
+                                .Select(a => (a, size))
+                                .Where(k => maps[g].ContainsKey(k))
+                                .Select(k => ((string, string)?)k)
+                                .FirstOrDefault();
+                            if (key == null) { r.Skipped++; continue; }
+
+                            ICollection<ElementId> existing = InsulationLiningBase.GetInsulationIds(doc, el.Id);
+                            expectedIds[el.Id] = new HashSet<ElementId>(existing);
+
+                            if (remove && existing.Count == 0) continue;
+                            InsRule rule = remove ? null : maps[g][key.Value];
+                            if (!remove && rule.Type == null) { r.Skipped++; continue; }
+
+                            // Удаление прежней и создание новой изоляции — единая операция для этого элемента.
+                            // Если Create/Regenerate не удалось, Dispose откатывает незавершённую под-транзакцию.
+                            ElementId replacementId = null;
+                            using (var item = new SubTransaction(doc))
+                            {
+                                if (item.Start() != TransactionStatus.Started)
+                                    throw new InvalidOperationException("Не удалось начать изменение элемента.");
+                                if (existing.Count > 0)
+                                {
+                                    var removed = doc.Delete(existing);
+                                    if (!new HashSet<ElementId>(existing).SetEquals(removed))
+                                        throw new InvalidOperationException("Удаление затрагивает другие элементы (например, марки); прежняя изоляция сохранена.");
+                                }
+                                if (!remove)
+                                {
+                                    PipeInsulation replacement = PipeInsulation.Create(doc, el.Id, rule.Type.Id, U.Mm(rule.ThicknessMm));
+                                    if (replacement == null)
+                                        throw new InvalidOperationException("Revit не создал новую изоляцию.");
+                                    replacementId = replacement.Id;
+                                }
+                                doc.Regenerate();
+                                var requested = remove ? new HashSet<ElementId>() : new HashSet<ElementId> { replacementId };
+                                if (!requested.SetEquals(InsulationLiningBase.GetInsulationIds(doc, el.Id)))
+                                    throw new InvalidOperationException("Не подтверждён состав изоляции элемента.");
+                                if (item.Commit() != TransactionStatus.Committed)
+                                    throw new InvalidOperationException("Revit не подтвердил изменение изоляции.");
+                            }
+                            // Считаем только полностью принятые изменения. До фиксации общей
+                            // транзакции эти результаты не возвращаются пользователю.
+                            expectedIds[el.Id] = remove ? new HashSet<ElementId>() : new HashSet<ElementId> { replacementId };
+                            if (remove) r.Removed += existing.Count;
+                            else
+                            {
+                                expectedReplacement[replacementId] = (rule.Type.Id, U.Mm(rule.ThicknessMm));
+                                r.Created++;
+                                if (existing.Count > 0) r.Replaced++;
+                            }
                         }
-
-                        InsRule rule = maps[g][key.Value];
-                        if (rule.Type == null) { r.Skipped++; continue; }
-
-                        bool had = existing.Count > 0;
-                        if (had) doc.Delete(existing);
-                        PipeInsulation.Create(doc, el.Id, rule.Type.Id, U.Mm(rule.ThicknessMm));
-                        r.Created++;
-                        if (had) r.Replaced++;
+                        catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+                        catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
+                        catch (OperationCanceledException) { throw; }
+                        catch (Exception ex)
+                        {
+                            if (expectedIds.TryGetValue(el.Id, out var original) &&
+                                !original.SetEquals(InsulationLiningBase.GetInsulationIds(doc, el.Id)))
+                                throw new InvalidOperationException("Не удалось подтвердить восстановление исходной изоляции. Операция отменена.", ex);
+                            r.Errors++;
+                            if (r.Errors <= 30) r.Log.Add($"Ошибка на элементе {el.Id.Value}: {ex.Message}");
+                        }
                     }
-                    catch (OperationCanceledException) { throw; }
-                    catch (Exception ex)
-                    {
-                        r.Errors++;
-                        if (r.Errors <= 30) r.Log.Add($"Ошибка на элементе {el.Id.Value}: {ex.Message}");
-                    }
+                    if (t.Commit() != TransactionStatus.Committed)
+                        throw new InvalidOperationException("Revit отменил изменение изоляции; результат не сохранён. " + guard.Reason);
                 }
-                t.Commit();
+                foreach (var item in expectedIds)
+                    if (!item.Value.SetEquals(InsulationLiningBase.GetInsulationIds(doc, item.Key)))
+                        throw new InvalidOperationException("Не подтверждён окончательный состав изоляции. Операция отменена.");
+                foreach (var item in expectedReplacement)
+                    if (!(doc.GetElement(item.Key) is PipeInsulation ins) || ins.GetTypeId() != item.Value.type ||
+                        Math.Abs(ins.Thickness - item.Value.thickness) > U.Mm(0.01))
+                        throw new InvalidOperationException("Не подтверждены тип или толщина новой изоляции. Операция отменена.");
+                if (group.Assimilate() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Revit не подтвердил изменение изоляции.");
             }
 
             if (r.Errors > 30) r.Log.Add($"… и ещё ошибок: {r.Errors - 30}");

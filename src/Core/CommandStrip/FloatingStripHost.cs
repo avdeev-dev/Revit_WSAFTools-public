@@ -14,9 +14,11 @@ namespace VKiPT.Utilities
         private readonly IntPtr owner;
         private readonly StripView[] contents;
         private readonly List<StripWindow> windows=new List<StripWindow>();
-        private bool disposed;
+        private bool disposed,active,placed;
         internal IntPtr Owner=>owner;
         internal bool IsPresented=>!disposed&&windows.Count>0&&windows.All(w=>!w.IsClosed&&w.IsVisible);
+        internal bool HasVisibleWindow=>windows.Any(w=>!w.IsClosed&&w.IsVisible);
+        internal bool IsReady=>active&&placed&&IsPresented&&contents.All(v=>v.IsDispatchReady);
         internal FloatingStripHost(AdaptiveNativeGuard.FloatingDocument doc,Func<IntPtr,bool,bool,StripView[]> factory)
         {
             owner=doc.Handle;root=doc.Root;
@@ -38,12 +40,13 @@ namespace VKiPT.Utilities
         internal bool StillOwnsDocument => !disposed&&StripNative.IsWindow(owner)&&root.IsLoaded&&root.IsVisible&&
             ReferenceEquals(HwndSource.FromHwnd(owner)?.RootVisual,root)&&windows.All(w=>!w.IsClosed);
         internal bool OwnsWindow(IntPtr hwnd)=>windows.Any(w=>w.OwnsWindow(hwnd));
-        internal void SetActive(bool active){foreach(var v in contents)v.SetAdaptiveActive(active);}
+        internal void SetActive(bool value){active=value;foreach(var v in contents)v.SetAdaptiveActive(value);}
         internal void CloseMenus(){foreach(var v in contents)v.CloseMenu();}
-        internal void Suspend(){foreach(var w in windows)w.Suspend();}
-        internal bool Place(AdaptiveNativeGuard.FloatingDocument doc)
+        internal void Suspend(){placed=false;SetActive(false);foreach(var w in windows)w.Suspend();}
+        internal bool Place(AdaptiveNativeGuard.FloatingDocument doc,Func<IntPtr,bool> retireFallback=null)
         {
-            if(!Matches(doc)||!StripNative.IsWindow(owner))return false;
+            placed=false;
+            if(!Matches(doc)||!StripNative.IsWindow(owner)){Suspend();return false;}
             uint dpi=StripNative.GetDpiForWindow(owner);if(dpi==0)dpi=96;
             // Width is in physical pixels; density thresholds are WPF DIP.
             bool compact=doc.Bounds.Height*96.0/dpi<225||
@@ -51,13 +54,18 @@ namespace VKiPT.Utilities
             foreach(var v in contents)v.SetAdaptiveCompact(compact);
             int reserved=contents.Sum(v=>v.StripHeight+24);
             if(!StripPlacementGate.TryFit(doc.Bounds,doc.Bounds,doc.Bounds,dpi,reserved,out var bounds))
-            {SetActive(false);return false;}
+            {Suspend();return false;}
+            if(retireFallback!=null&&!retireFallback(owner)){Suspend();return false;}
             foreach(var w in windows)w.Place(bounds.Left,bounds.Top,bounds.Right,bounds.Bottom,dpi);
-            return true;
+            placed=IsPresented;
+            if(!placed)Suspend();
+            return placed;
         }
         public void Dispose()
         {
             if(disposed)return;
+            // Disable and hide first, even if a later Close encounters an error.
+            try{Suspend();}catch(Exception ex){CrashLog.Write(ex,"мультилента: скрытие вынесенного вида");}
             disposed=true;
             foreach(var w in windows.ToArray())
                 try{if(!w.IsClosed)w.Close();}catch(Exception ex){CrashLog.Write(ex,"мультилента: вынесенный вид");}

@@ -40,11 +40,61 @@ internal static class Program
         ColorEqual(((Border)popup.Child).Background,d.Card,"popup actual background");
         Require(editor.Visibility==(combo.IsEditable?Visibility.Visible:Visibility.Collapsed),"editable mode");
     }
+    private sealed class LayoutRow { public string Value { get; set; } }
+    private static void CheckLayout(bool dark)
+    {
+        var d=new FluentDialog(IntPtr.Zero,"Длинные названия — проверка макета",420,390,400,320,FluentPaletteFactory.Make(dark));
+        const string label="Очень длинное название семейства сантехнического прибора из связанной модели АР, которое должно быть читаемо при малой ширине окна";
+        var root=new DockPanel{LastChildFill=true};
+        var controls=new StackPanel();
+        var check=d.Check(label,true);check.Width=195;check.HorizontalAlignment=HorizontalAlignment.Left;
+        controls.Children.Add(check);
+        for(int i=0;i<8;i++)controls.Children.Add(d.Text("Дополнительные настройки № "+i));
+        var section=d.ScrollSection(controls,root,0.40);DockPanel.SetDock(section,Dock.Top);root.Children.Add(section);
+        var grid=FluentTable.Create(d);grid.RowHeight=double.NaN;grid.MinRowHeight=34;FluentTable.WrapHeaders(grid);
+        var first=FluentTable.TextColumn(d,"Длинный заголовок таблицы",nameof(LayoutRow.Value),1,true,90,true);
+        grid.Columns.Add(first);
+        var row=new LayoutRow{Value=label};grid.ItemsSource=new[]{row};root.Children.Add(grid);
+        d.SetBody(root);d.SetActions("Продолжить",()=>true);
+        d.Show();d.UpdateLayout();d.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));
+        d.UpdateLayout();
+        var caption=check.Content as TextBlock;
+        Require(caption!=null&&caption.Text==label&&caption.TextWrapping==TextWrapping.Wrap&&caption.ActualHeight>30,"long checkbox label must wrap within its finite width");
+        ColorEqual(Part<Border>(check,"CheckFrame").Background,d.Accent,"checked mark uses accent");
+        Require(section.ExtentHeight>section.ViewportHeight&&section.ActualHeight<=root.ActualHeight*0.40+2,"dense controls scroll without taking the entire dialog");
+        Require(grid.ActualHeight>50,"table retains visible viewport");
+        Require(double.IsNaN(grid.ColumnHeaderHeight),"header height can grow for wrapped captions");
+        grid.ScrollIntoView(row);d.UpdateLayout();
+        var value=first.GetCellContent(row) as TextBlock;
+        Require(value!=null&&value.Text==label&&value.TextWrapping==TextWrapping.Wrap&&Equals(value.ToolTip,label),"long table cell wraps and has full-value tooltip");
+        d.Close();
+        Console.WriteLine("PASS "+(dark?"dark":"light")+" — constrained WPF checkbox, scrolling, wrapped table header and full-value tooltip");
+    }
+    private static void CheckToastPlacement()
+    {
+        var area=new System.Drawing.Rectangle(-1920,0,1920,1080);
+        var layout=new ToastStackLayout(area,12,8);
+        var slots=new System.Collections.Generic.List<System.Drawing.Rectangle>();
+        while(layout.TryReserve(390,680,out var slot))
+        {
+            Require(area.Contains(slot),"toast must be inside secondary-monitor work area");
+            foreach(var prior in slots)Require(!prior.IntersectsWith(slot),"toast slots must not overlap");
+            slots.Add(slot);Require(slots.Count<=4,"bounded monitor capacity");
+        }
+        Require(slots.Count==4,"full columns reserved before queuing overflow");
+        var narrow=new ToastStackLayout(new System.Drawing.Rectangle(0,-700,240,160),10,8);
+        Require(!narrow.TryReserve(100,200,out _),"oversized window deferred");
+        Require(narrow.TryReserve(100,60,out var first)&&first.X==130&&first.Y==-610,"failed attempt does not consume space");
+        Require(narrow.TryReserve(100,60,out var second)&&second.Y==-678&&!first.IntersectsWith(second),"vertical stack is non-overlapping");
+        Require(narrow.TryReserve(100,60,out var third)&&third.X==22&&!third.IntersectsWith(first),"next column uses remaining width");
+        Console.WriteLine("PASS native-pixel toast reservations, negative origins, bounded capacity and reversible refusal");
+    }
     [STAThread]
     private static int Main()
     {
         try
         {
+            CheckToastPlacement();
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
             if(SystemParameters.HighContrast)throw new InvalidOperationException("CI must use a normal Windows contrast theme");
             foreach(bool dark in new[]{true,false})
@@ -78,6 +128,7 @@ internal static class Program
                 CheckCombo(plain,d);plain.IsDropDownOpen=false;
                 d.Close();
                 Console.WriteLine("PASS "+(dark?"dark":"light")+" — native WPF templates, selection, editing, popup and disabled states");
+                CheckLayout(dark);
             }
             app.Shutdown();return 0;
         }

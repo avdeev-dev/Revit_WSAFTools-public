@@ -73,7 +73,7 @@ namespace VKiPT.Utilities
             assignmentFields=new StackPanel();recipient=Field(assignmentFields,"Отправитель-Получатель (например, ВК-АР)");
             assignment=Field(assignmentFields,"Элемент задания (пусто — из старого имени / анализа)");
             top.Children.Add(assignmentFields);
-            var topCard=window.Panel(top);DockPanel.SetDock(topCard,Dock.Top);root.Children.Add(topCard);
+            var topCard=window.ScrollSection(window.Panel(top),root,0.35);DockPanel.SetDock(topCard,Dock.Top);root.Children.Add(topCard);
             var bottom=new StackPanel();
             formula=Field(bottom,"Формула наименования");
             var tokens=new WrapPanel{Margin=new Thickness(2,0,2,0)};
@@ -99,7 +99,7 @@ namespace VKiPT.Utilities
             apply=window.MakeButton("Переименовать",true);var close=window.MakeButton("Закрыть");
             foreach(var button in new[]{legacy,refresh,analyze,reset,apply,close})actions.Children.Add(button);
             bottom.Children.Add(actions);
-            var bottomCard=window.Panel(bottom);DockPanel.SetDock(bottomCard,Dock.Bottom);root.Children.Add(bottomCard);
+            var bottomCard=window.ScrollSection(window.Panel(bottom),root,0.42);DockPanel.SetDock(bottomCard,Dock.Bottom);root.Children.Add(bottomCard);
             grid=FluentTable.Create(window);grid.CanUserSortColumns=false;grid.SelectionMode=DataGridSelectionMode.Extended;
             grid.Columns.Add(FluentTable.CheckColumn(window,nameof(Row.Included)));
             grid.Columns.Add(FluentTable.TextColumn(window,"Текущее наименование",nameof(Row.Before),2,true,175));

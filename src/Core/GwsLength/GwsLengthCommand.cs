@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Events;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Selection;
 using VKiPT.Utilities;
@@ -66,27 +67,105 @@ namespace VKiPT.Utilities.GwsLength
                     return Result.Cancelled;
                 }
 
+                // Capture identity before progress starts pumping the UI.
+                // Never apply calculated results to a different document/view.
+                var viewId=view.Id;
+                var levelId=view.GenLevel.Id;
                 var owner = new WindowWrapper(commandData.Application.MainWindowHandle);
                 var progress = new ProgressForm();
+                string cancellationReason="Расчёт отменён.";
                 GwsAnalysisResult analysis;
                 GwsRenderResult rendered;
+                var watchedSources=new List<Tuple<GwsModelSource,Transform>>();
+                bool modelChanged=false;
+                void ContextLost()
+                {
+                    cancellationReason="Активный документ, вид, уровень, выбранные шахты или связанные модели изменились. Запустите расчёт повторно.";
+                    throw new OperationCanceledException(cancellationReason);
+                }
+                bool SourceValid(GwsModelSource source)
+                    => source.Doc!=null&&source.Doc.IsValidObject&&source.Instance!=null&&source.Instance.IsValidObject&&
+                       source.Instance.GetLinkDocument()==source.Doc;
+                void VerifyContext()
+                {
+                    bool valid;
+                    try
+                    {
+                        valid=!modelChanged&&doc.IsValidObject&&commandData.Application.ActiveUIDocument?.Document==doc&&
+                            view.IsValidObject&&doc.ActiveView?.Id==viewId&&view.GenLevel?.Id==levelId&&
+                            shafts.All(s=>s.IsValidObject)&&watchedSources.All(w=>SourceValid(w.Item1)&&
+                                w.Item1.Instance.GetTotalTransform().AlmostEqual(w.Item2));
+                    }
+                    catch{valid=false;} // Unreadable/invalid Revit object means the input is no longer trustworthy.
+                    if(!valid)ContextLost();
+                }
+                void WatchSource(GwsModelSource source,bool initial)
+                {
+                    if(source.Instance==null)return; // Host pseudo-source is already guarded.
+                    bool valid;
+                    Transform current=null;
+                    try
+                    {
+                        valid=SourceValid(source);
+                        if(valid)current=source.Instance.GetTotalTransform();
+                        if(valid&&initial)valid=current.AlmostEqual(source.ToHost);
+                    }
+                    catch{valid=false;}
+                    if(!valid)ContextLost();
+                    if(!watchedSources.Any(w=>w.Item1.Key==source.Key))
+                        watchedSources.Add(Tuple.Create(source,current));
+                }
+                // API runs on the originating command thread. Detect committed
+                // changes from any re-entrant add-in while progress pumps WPF.
+                var revitApplication=commandData.Application.Application;
+                EventHandler<DocumentChangedEventArgs> onChanged=(sender,args)=>
+                {
+                    try
+                    {
+                        var changed=args.GetDocument();
+                        if(changed==doc||watchedSources.Any(w=>w.Item1.Doc==changed))modelChanged=true;
+                    }
+                    catch{modelChanged=true;}
+                };
+                revitApplication.DocumentChanged+=onChanged;
                 try
                 {
+                    foreach(var source in arSources.Concat(krSources))WatchSource(source,true);
+                    VerifyContext();
                     progress.Show(owner);
+                    VerifyContext();
+                    var guardedProgress=new GuardedProgress(progress,VerifyContext);
                     analysis = new GwsLengthAnalyzer(settings).Run(doc, view, arSources, krSources, shafts,
-                        progress, () => progress.CancelRequested,
-                        (shaft,lots)=>ChooseShaftLot(commandData.Application.MainWindowHandle,shaft,lots));
+                        guardedProgress, () => progress.CancelRequested,
+                        (shaft,lots)=>
+                        {
+                            VerifyContext();
+                            string chosen=ChooseShaftLot(commandData.Application.MainWindowHandle,shaft,lots);
+                            VerifyContext();
+                            return chosen;
+                        },
+                        source=>WatchSource(source,false));
 
-                    if (progress.CancelRequested) throw new OperationCanceledException("Расчёт отменён.");
+                    if(progress.CancelRequested)throw new OperationCanceledException("Расчёт отменён.");
+                    VerifyContext();
+                    if(doc.IsReadOnly||doc.IsModifiable)
+                    {
+                        cancellationReason="Документ недоступен для начала новой транзакции.";
+                        throw new OperationCanceledException(cancellationReason);
+                    }
 
                     using (var group = new TransactionGroup(doc, "Расчёт длины ГВС от шахты"))
                     {
-                        group.Start();
+                        if(group.Start()!=TransactionStatus.Started)
+                            throw new InvalidOperationException("Не удалось открыть группу транзакций расчёта ГВС.");
                         using (var transaction = new Transaction(doc, "Построение результатов расчёта ГВС"))
                         {
-                            transaction.Start();
-                            rendered = GwsLengthRenderer.Apply(doc, view, analysis, settings, progress,
+                            if(transaction.Start()!=TransactionStatus.Started)
+                                throw new InvalidOperationException("Не удалось открыть транзакцию расчёта ГВС.");
+                            rendered = GwsLengthRenderer.Apply(doc, view, analysis, settings, guardedProgress,
                                 () => progress.CancelRequested);
+                            if(progress.CancelRequested)throw new OperationCanceledException("Расчёт отменён.");
+                            VerifyContext();
                             if (transaction.Commit() != TransactionStatus.Committed)
                                 throw new InvalidOperationException("Revit не зафиксировал результаты расчёта ГВС.");
                         }
@@ -96,11 +175,13 @@ namespace VKiPT.Utilities.GwsLength
                 }
                 catch (OperationCanceledException)
                 {
-                    TaskDialog.Show(Title, "Расчёт отменён. Изменения чертежа не сохранены.");
+                    if(!progress.IsDisposed){progress.Close();progress.Dispose();}
+                    TaskDialog.Show(Title, cancellationReason+"\nИзменения чертежа не сохранены.");
                     return Result.Cancelled;
                 }
                 finally
                 {
+                    revitApplication.DocumentChanged-=onChanged;
                     if (!progress.IsDisposed) { progress.Close(); progress.Dispose(); }
                 }
 
@@ -114,6 +195,18 @@ namespace VKiPT.Utilities.GwsLength
                 TaskDialog.Show(Title + " — ошибка", ex.Message + "\n\nПодробности записаны в журнал WFAS_Tools.");
                 return Result.Failed;
             }
+        }
+
+        // A dispatcher pump can process more than the progress window. Guard
+        // both sides of each Phase/Report, so no geometry or model operation
+        // resumes after a context change (including progress at final commit).
+        sealed class GuardedProgress:IProgressSink
+        {
+            readonly IProgressSink progress;
+            readonly Action verify;
+            public GuardedProgress(IProgressSink progress,Action verify){this.progress=progress;this.verify=verify;}
+            public void Phase(string text,int total){verify();progress.Phase(text,total);verify();}
+            public void Report(int current){verify();progress.Report(current);verify();}
         }
 
         static string ChooseShaftLot(IntPtr owner,Element shaft,IList<GwsShaftLot> lots)
