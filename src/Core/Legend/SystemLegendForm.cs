@@ -51,8 +51,8 @@ namespace VKiPT.Utilities
         void Label(StackPanel p,string text){var t=_window.Text(text,12,_window.Muted);t.Margin=new Thickness(3,5,3,3);p.Children.Add(t);}
         ComboBox Combo(StackPanel p,string title,IEnumerable<string> values,bool editable=false)
         {
-            Label(p,title);var c=editable?new ComboBox{IsEditable=true,IsTextSearchEnabled=false,Background=_window.Card,Foreground=_window.Ink,BorderBrush=_window.BorderBrushSoft,Margin=new Thickness(3),MinHeight=30}:FluentTable.Combo(_window,null);
-            if(editable)FluentTable.ThemeResources(c,_window);foreach(var v in values)c.Items.Add(v);p.Children.Add(c);return c;
+            Label(p,title);var c=FluentTable.Combo(_window,null,editable);
+            foreach(var v in values)c.Items.Add(v);p.Children.Add(c);return c;
         }
         TextBox Edit(StackPanel p,string title,string value){Label(p,title);var t=_window.Edit(value,int.MaxValue);p.Children.Add(t);return t;}
         Button Btn(string name,Action action){var b=_window.MakeButton(name);b.Click+=(o,e)=>{try{action();}catch(Exception ex){Log("ОШИБКА: "+ex.Message);}};return b;}

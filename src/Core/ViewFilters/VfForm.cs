@@ -84,8 +84,8 @@ namespace VKiPT.Utilities
             Label(p,label);
             // Editable native WPF combo retains PART_EditableTextBox; the shared
             // non-editable template deliberately has no text editor.
-            var c=editable?new ComboBox{IsEditable=true,IsTextSearchEnabled=false,Background=_window.Card,Foreground=_window.Ink,BorderBrush=_window.BorderBrushSoft,MinHeight=30,Margin=new Thickness(3)}:FluentTable.Combo(_window,null);
-            if(editable)FluentTable.ThemeResources(c,_window);
+            var c=FluentTable.Combo(_window,null,editable);
+
             if(values!=null)foreach(var item in values)c.Items.Add(item);
             p.Children.Add(c);return c;
         }

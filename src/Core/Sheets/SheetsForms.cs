@@ -18,8 +18,8 @@ namespace VKiPT.Utilities
         internal static ComboBox Combo(FluentDialog d,StackPanel p,string label,IEnumerable<string> values,bool editable=false)
         {
             Label(d,p,label);
-            var c=editable?new ComboBox{IsEditable=true,IsTextSearchEnabled=false,Background=d.Card,Foreground=d.Ink,BorderBrush=d.BorderBrushSoft,Margin=new Thickness(3),MinHeight=30}:FluentTable.Combo(d,null);
-            if(editable)FluentTable.ThemeResources(c,d);foreach(var v in values)c.Items.Add(v);p.Children.Add(c);return c;
+            var c=FluentTable.Combo(d,null,editable);
+            foreach(var v in values)c.Items.Add(v);p.Children.Add(c);return c;
         }
     }
     public class ViewsToSheetForm:IDisposable

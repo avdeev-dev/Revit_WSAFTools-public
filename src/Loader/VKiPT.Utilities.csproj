@@ -11,6 +11,7 @@
     <FileVersion>$(LoaderVersion).0</FileVersion>
     <InformationalVersion>$(LoaderVersion)</InformationalVersion>
     <RootNamespace>VKiPT.Utilities.Loader</RootNamespace>
+    <DefineConstants>$(DefineConstants);WFAS_LOADER</DefineConstants>
   </PropertyGroup>
 
   <!-- WPF: иконки ленты (ImageSource) и лента Revit AdWindows (её элементы — WPF-контролы) -->
@@ -42,6 +43,8 @@
     <Compile Remove="TasksPanePage.cs;TasksPanePageRegistry.cs;DeferredPaneOpen.cs" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Core\Common\FluentPalette.cs" Link="SharedUI\FluentPalette.cs" />
+    <Compile Include="..\Core\CommandStrip\StripFluentStyle.cs" Link="SharedUI\StripFluentStyle.cs" />
     <Compile Include="..\Shared\FeatureKeys.cs" Link="Shared\FeatureKeys.cs" />
     <Compile Include="..\Shared\CommandStripState.cs" Link="Shared\CommandStripState.cs" />
     <Compile Include="..\Shared\ToolsRegistry.cs" Link="Shared\ToolsRegistry.cs" />

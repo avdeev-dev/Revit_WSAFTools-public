@@ -1,0 +1,3 @@
+<Project>
+  <!-- Isolated WPF regression test: no Revit installation or Revit API references. -->
+</Project>

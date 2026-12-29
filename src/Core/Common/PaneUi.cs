@@ -22,9 +22,11 @@ namespace VKiPT.Utilities
 
         internal TextBox SearchBox(string tip)
         {
-            return new TextBox{ToolTip=tip,Background=Ctl,Foreground=Text,BorderBrush=Border,BorderThickness=new Thickness(1),
-                CaretBrush=Text,SelectionBrush=Accent,SelectionOpacity=0.4,Padding=new Thickness(7,3,7,3),MinHeight=27,
+            var box=new TextBox{ToolTip=tip,MinHeight=27,
                 VerticalContentAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Stretch};
+            StripFluentStyle.StyleSearch(box,Ctl,Text,Border,Accent);
+            box.Padding=new Thickness(7,3,7,3);box.SelectionBrush=Sel;box.SelectionTextBrush=SelText;
+            return box;
         }
 
         public static PanePalette Make(bool dark)

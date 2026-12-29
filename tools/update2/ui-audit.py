@@ -34,6 +34,29 @@ for script in ("tools/ci-build.ps1", "tools/update3/build-first-install.ps1",
     source = (root / script).read_text(encoding="utf-8-sig")
     if re.search(r"VKiPT_Utilities[\\/]|VKiPT_Utilities\\.addin", source):
         raise SystemExit("Legacy install-folder path remains in " + script)
+# Editable fields must go through the common state-safe WPF template.
+for f in sorted((root / "src/Core").rglob("*.cs")):
+    source = f.read_text(encoding="utf-8-sig")
+    if f.name != "FluentTable.cs" and re.search(r"new\s+ComboBox\s*[{(]", source):
+        raise SystemExit("Unstyled dropdown bypasses FluentTable: " + str(f))
+    if re.search(r"new\s+TextBox\s*[{(]", source) and not any(
+        name in source for name in ("FluentTable.TextBoxStyle", "StripFluentStyle.StyleSearch")
+    ):
+        raise SystemExit("Unstyled textbox: " + str(f))
+table = (root / "src/Core/Common/FluentTable.cs").read_text(encoding="utf-8")
+for marker in ("PART_EditableTextBox", "PART_Popup", "PART_ContentHost", "EditorSurface",
+               "TextBoxStyle(d)", "ApplyDialogResources"):
+    if marker not in table:
+        raise SystemExit("Shared theme regression: missing " + marker)
+if "ThemeEditableComboBox" in table or "FindVisualChild" in table:
+    raise SystemExit("Native visual-tree repaint reintroduced")
+# The only WinForms window allowed in the Loader is a noninteractive transparent drawing overlay.
+for f in sorted((root / "src/Loader").rglob("*.cs")):
+    source = f.read_text(encoding="utf-8-sig")
+    if re.search(r"new\s+WF\.(?:Form|NumericUpDown)\s*[{(]", source):
+        raise SystemExit("Unthemed legacy settings window: " + str(f))
+print("PASS shared editable, noneditable, grid and standalone input theme source audit")
+
 rows = []
 panes = []
 counts = {"WPF FluentDialog": 0, "WPF custom window": 0, "WinForms with FluentTheme": 0, "WinForms pending redesign": 0}

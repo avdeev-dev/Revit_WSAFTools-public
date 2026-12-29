@@ -430,7 +430,7 @@ namespace VKiPT.Utilities.GwsLength
             DockPanel.SetDock(enabled, Dock.Left);
             row.Children.Add(enabled);
             var heightPanel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            kind = new ComboBox { Width = 155, Height = 30, Margin = new Thickness(4), Background = dialog.Card, Foreground = dialog.Ink, BorderBrush = dialog.BorderBrushSoft };
+            kind = FluentTable.Combo(dialog,null);kind.Width=155;kind.Height=30;kind.Margin=new Thickness(4);
             foreach (string name in Names) kind.Items.Add(name);
             kind.SelectedIndex = Math.Max(0, Math.Min(4, (int)rule.Kind));
             drop = dialog.Edit(rule.DropMm.ToString(CultureInfo.CurrentCulture), 12);

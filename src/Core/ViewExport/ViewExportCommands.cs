@@ -86,8 +86,8 @@ namespace VKiPT.Utilities
             System.Windows.Controls.CheckBox Check(StackPanel p,string label,bool value){var b=d.Check("",value);b.Content=d.Text(label);p.Children.Add(b);return b;}
             System.Windows.Controls.Button Btn(string label,Action run){var b=d.MakeButton(label);b.Click+=(s,e)=>run();return b;}
             var common=new StackPanel();Label(common,"Папка назначения");
-            var tbFolder=new ComboBox{IsEditable=true,IsTextSearchEnabled=false,Foreground=d.Ink,Background=d.Card,BorderBrush=d.BorderBrushSoft,Margin=new Thickness(3),MinHeight=30};
-            FluentTable.ThemeResources(tbFolder,d);foreach(var fav in o.Favorites)tbFolder.Items.Add(fav);tbFolder.Text=o.Folder??"";common.Children.Add(tbFolder);
+            var tbFolder=FluentTable.Combo(d,null,true);
+            foreach(var fav in o.Favorites)tbFolder.Items.Add(fav);tbFolder.Text=o.Folder??"";common.Children.Add(tbFolder);
             var actions=new WrapPanel();
             actions.Children.Add(Btn("Обзор…",()=>{using(var picker=new Forms.FolderBrowserDialog{SelectedPath=ViewExportFolderPicker.Existing(tbFolder.Text)})if(picker.ShowDialog(new WindowWrapper(new WindowInteropHelper(d).Handle))==Forms.DialogResult.OK)tbFolder.Text=picker.SelectedPath;}));
             actions.Children.Add(Btn("В избранное",()=>{var p=tbFolder.Text.Trim();if(p.Length>0&&!o.Favorites.Any(x=>string.Equals(x,p,StringComparison.OrdinalIgnoreCase))){o.Favorites.Add(p);tbFolder.Items.Add(p);}}));

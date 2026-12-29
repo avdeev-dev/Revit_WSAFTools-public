@@ -10,7 +10,6 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Threading;
-using System.Windows.Markup;
 using Forms=System.Windows.Forms;
 using DB=Autodesk.Revit.DB;
 using UIDocument=Autodesk.Revit.UI.UIDocument;
@@ -104,21 +103,8 @@ namespace VKiPT.Utilities
         }
         ComboBox Editable(IEnumerable<string> items,string value)
         {
-            var c=new ComboBox{IsEditable=true,IsTextSearchEnabled=true,Background=_window.Card,Foreground=_window.Ink,BorderBrush=_window.BorderBrushSoft,MinHeight=30,Margin=new Thickness(3)};
-            // Explicit editor template: native WPF themes can paint the editable
-            // component white even when the ComboBox background itself is dark.
-            if(!SystemParameters.HighContrast)
-            {
-                const string xaml=@"<ControlTemplate xmlns=""http://schemas.microsoft.com/winfx/2006/xaml/presentation"" xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"" TargetType=""{x:Type ComboBox}"">
-<Grid><Border Background=""{TemplateBinding Background}"" BorderBrush=""{TemplateBinding BorderBrush}"" BorderThickness=""1"" CornerRadius=""6""/>
-<Grid Margin=""1""><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width=""28""/></Grid.ColumnDefinitions>
-<TextBox x:Name=""PART_EditableTextBox"" Background=""{TemplateBinding Background}"" Foreground=""{TemplateBinding Foreground}"" BorderThickness=""0"" Padding=""7,4"" VerticalContentAlignment=""Center""><TextBox.Template><ControlTemplate TargetType=""{x:Type TextBox}""><Border Background=""{TemplateBinding Background}"" Padding=""{TemplateBinding Padding}"" CornerRadius=""5""><ScrollViewer x:Name=""PART_ContentHost""/></Border></ControlTemplate></TextBox.Template></TextBox>
-<ToggleButton Grid.Column=""1"" Focusable=""False"" IsChecked=""{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}"" ClickMode=""Press"" Background=""{TemplateBinding Background}"" Foreground=""{TemplateBinding Foreground}""><ToggleButton.Template><ControlTemplate TargetType=""{x:Type ToggleButton}""><Border Background=""{TemplateBinding Background}"" CornerRadius=""5""><TextBlock Text=""⌄"" Foreground=""{TemplateBinding Foreground}"" HorizontalAlignment=""Center"" VerticalAlignment=""Center""/></Border></ControlTemplate></ToggleButton.Template></ToggleButton></Grid>
-<Popup x:Name=""PART_Popup"" Placement=""Bottom"" AllowsTransparency=""True"" IsOpen=""{TemplateBinding IsDropDownOpen}"" Focusable=""False""><Border Background=""{TemplateBinding Background}"" BorderBrush=""{TemplateBinding BorderBrush}"" BorderThickness=""1"" CornerRadius=""6"" Padding=""4"" MinWidth=""{TemplateBinding ActualWidth}""><ScrollViewer MaxHeight=""{TemplateBinding MaxDropDownHeight}"" VerticalScrollBarVisibility=""Auto""><ItemsPresenter/></ScrollViewer></Border></Popup></Grid>
-<ControlTemplate.Triggers><Trigger Property=""IsEnabled"" Value=""False""><Setter Property=""Opacity"" Value=""0.55""/></Trigger></ControlTemplate.Triggers></ControlTemplate>";
-                c.Template=(ControlTemplate)XamlReader.Parse(xaml);
-            }
-            FluentTable.ThemeResources(c,_window);foreach(var p in items)c.Items.Add(p);c.Text=value??"";return c;
+            var c=FluentTable.Combo(_window,null,true,true);
+            foreach(var p in items)c.Items.Add(p);c.Text=value??"";return c;
         }
         IntPtr Handle=>new WindowInteropHelper(_window).Handle;
         TextBox LogBox()

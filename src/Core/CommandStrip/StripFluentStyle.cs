@@ -49,12 +49,21 @@ namespace VKiPT.Utilities
         {
             box.Background=surface;box.Foreground=ink;box.CaretBrush=ink;box.BorderBrush=border;
             box.BorderThickness=new Thickness(1);box.Padding=new Thickness(7,4,7,4);
-            var frame=new FrameworkElementFactory(typeof(Border));
+            box.SelectionBrush=accent;
+            box.SelectionTextBrush=SystemParameters.HighContrast?SystemColors.HighlightTextBrush:surface;
+            box.SelectionOpacity=1;
+            if(!SystemParameters.HighContrast)box.Template=TextBoxTemplate(accent);
+        }
+        internal static ControlTemplate TextBoxTemplate(Brush accent)
+        {
+            var frame=new FrameworkElementFactory(typeof(Border),"InputSurface");
             frame.SetValue(Border.CornerRadiusProperty,ControlRadius);
             frame.SetBinding(Border.BackgroundProperty,Parent("Background"));
             frame.SetBinding(Border.BorderBrushProperty,Parent("BorderBrush"));
             frame.SetBinding(Border.BorderThicknessProperty,Parent("BorderThickness"));
             var content=new FrameworkElementFactory(typeof(ScrollViewer),"PART_ContentHost");
+            content.SetValue(Control.BackgroundProperty,Brushes.Transparent);
+            content.SetValue(UIElement.FocusableProperty,false);
             content.SetBinding(FrameworkElement.MarginProperty,Parent("Padding"));
             content.SetBinding(ScrollViewer.VerticalScrollBarVisibilityProperty,new Binding{Path=new PropertyPath("(0)",ScrollViewer.VerticalScrollBarVisibilityProperty),RelativeSource=new RelativeSource(RelativeSourceMode.TemplatedParent)});
             content.SetBinding(ScrollViewer.HorizontalScrollBarVisibilityProperty,new Binding{Path=new PropertyPath("(0)",ScrollViewer.HorizontalScrollBarVisibilityProperty),RelativeSource=new RelativeSource(RelativeSourceMode.TemplatedParent)});
@@ -62,7 +71,9 @@ namespace VKiPT.Utilities
             var template=new ControlTemplate(typeof(TextBox)){VisualTree=frame};
             var focus=new Trigger{Property=UIElement.IsKeyboardFocusWithinProperty,Value=true};
             focus.Setters.Add(new Setter(Control.BorderBrushProperty,accent));template.Triggers.Add(focus);
-            box.Template=template;
+            var disabled=new Trigger{Property=UIElement.IsEnabledProperty,Value=false};
+            disabled.Setters.Add(new Setter(UIElement.OpacityProperty,0.55));template.Triggers.Add(disabled);
+            return template;
         }
     }
 }

@@ -5,7 +5,6 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Media;
-using System.Windows.Threading;
 
 namespace VKiPT.Utilities
 {
@@ -13,120 +12,115 @@ namespace VKiPT.Utilities
     internal static class FluentTable
     {
         internal static Binding EditBinding(string path)=>new Binding(path){Mode=BindingMode.TwoWay,UpdateSourceTrigger=UpdateSourceTrigger.PropertyChanged};
+        // One explicit template for both selection-only and editable lists. Never
+        // patch a native template after Loaded: its state triggers can paint white again.
         internal static Style ComboStyle(FluentDialog d)
         {
+            if(d.Resources.Contains(typeof(ComboBox)))return (Style)d.Resources[typeof(ComboBox)];
             var s=new Style(typeof(ComboBox));
             s.Setters.Add(new Setter(Control.BackgroundProperty,d.Card));
             s.Setters.Add(new Setter(Control.ForegroundProperty,d.Ink));
             s.Setters.Add(new Setter(Control.BorderBrushProperty,d.BorderBrushSoft));
+            s.Setters.Add(new Setter(Control.BorderThicknessProperty,new Thickness(1)));
             s.Setters.Add(new Setter(Control.PaddingProperty,new Thickness(7,4,7,4)));
             s.Setters.Add(new Setter(FrameworkElement.MinHeightProperty,28.0));
             s.Setters.Add(new Setter(ComboBox.MaxDropDownHeightProperty,300.0));
             if(!SystemParameters.HighContrast)
             {
                 const string xaml=@"<ControlTemplate xmlns=""http://schemas.microsoft.com/winfx/2006/xaml/presentation"" xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"" TargetType=""{x:Type ComboBox}"">
-<Grid><ToggleButton x:Name=""Drop"" Focusable=""False"" IsChecked=""{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}"" ClickMode=""Press"" Background=""{TemplateBinding Background}"" BorderBrush=""{TemplateBinding BorderBrush}"" Foreground=""{TemplateBinding Foreground}"">
-<ToggleButton.Template><ControlTemplate TargetType=""{x:Type ToggleButton}""><Border x:Name=""Frame"" Background=""{TemplateBinding Background}"" BorderBrush=""{TemplateBinding BorderBrush}"" BorderThickness=""1"" CornerRadius=""6""><TextBlock Text=""⌄"" FontSize=""15"" Foreground=""{TemplateBinding Foreground}"" HorizontalAlignment=""Right"" VerticalAlignment=""Center"" Margin=""0,0,8,0""/></Border><ControlTemplate.Triggers><Trigger Property=""IsMouseOver"" Value=""True""><Setter TargetName=""Frame"" Property=""Opacity"" Value=""0.85""/></Trigger></ControlTemplate.Triggers></ControlTemplate></ToggleButton.Template>
-</ToggleButton><ContentPresenter IsHitTestVisible=""False"" Content=""{TemplateBinding SelectionBoxItem}"" ContentTemplate=""{TemplateBinding SelectionBoxItemTemplate}"" Margin=""8,3,26,3"" VerticalAlignment=""Center""/>
-<Popup x:Name=""PART_Popup"" Placement=""Bottom"" AllowsTransparency=""True"" IsOpen=""{TemplateBinding IsDropDownOpen}"" Focusable=""False""><Border Background=""{TemplateBinding Background}"" BorderBrush=""{TemplateBinding BorderBrush}"" BorderThickness=""1"" CornerRadius=""6"" Padding=""4"" MinWidth=""{TemplateBinding ActualWidth}""><ScrollViewer MaxHeight=""{TemplateBinding MaxDropDownHeight}"" VerticalScrollBarVisibility=""Auto"" HorizontalScrollBarVisibility=""Disabled""><ItemsPresenter/></ScrollViewer></Border></Popup></Grid>
-<ControlTemplate.Triggers><Trigger Property=""IsEnabled"" Value=""False""><Setter Property=""Opacity"" Value=""0.55""/></Trigger></ControlTemplate.Triggers></ControlTemplate>";
+<Grid><Border x:Name=""Frame"" Background=""{TemplateBinding Background}"" BorderBrush=""{TemplateBinding BorderBrush}"" BorderThickness=""{TemplateBinding BorderThickness}"" CornerRadius=""6""/>
+<Grid Margin=""1""><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width=""28""/></Grid.ColumnDefinitions>
+<ToggleButton x:Name=""Drop"" Grid.ColumnSpan=""2"" Focusable=""False"" IsChecked=""{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}"" ClickMode=""Press"" Background=""Transparent"" Foreground=""{TemplateBinding Foreground}"">
+<ToggleButton.Template><ControlTemplate TargetType=""{x:Type ToggleButton}""><Border Background=""{TemplateBinding Background}""><TextBlock Text=""⌄"" FontSize=""15"" Foreground=""{TemplateBinding Foreground}"" HorizontalAlignment=""Right"" VerticalAlignment=""Center"" Margin=""0,0,9,0""/></Border></ControlTemplate></ToggleButton.Template></ToggleButton>
+<ContentPresenter x:Name=""Display"" IsHitTestVisible=""False"" Content=""{TemplateBinding SelectionBoxItem}"" ContentTemplate=""{TemplateBinding SelectionBoxItemTemplate}"" ContentTemplateSelector=""{TemplateBinding ItemTemplateSelector}"" ContentStringFormat=""{TemplateBinding SelectionBoxItemStringFormat}"" Margin=""7,3,0,3"" VerticalAlignment=""Center""/>
+<TextBox x:Name=""PART_EditableTextBox"" Style=""{x:Null}"" Visibility=""Collapsed"" Background=""{TemplateBinding Background}"" Foreground=""{TemplateBinding Foreground}"" BorderThickness=""0"" IsReadOnly=""{TemplateBinding IsReadOnly}"" CaretBrush=""{TemplateBinding Foreground}"" SelectionBrush=""{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"" SelectionTextBrush=""{DynamicResource {x:Static SystemColors.HighlightTextBrushKey}}"" SelectionOpacity=""1"" Padding=""7,4"" VerticalContentAlignment=""Center"">
+<TextBox.Template><ControlTemplate TargetType=""{x:Type TextBox}""><Border x:Name=""EditorSurface"" Background=""{TemplateBinding Background}"" CornerRadius=""5""><ScrollViewer x:Name=""PART_ContentHost"" Background=""Transparent"" Focusable=""False"" Margin=""{TemplateBinding Padding}"" HorizontalScrollBarVisibility=""Hidden"" VerticalScrollBarVisibility=""Hidden""/></Border></ControlTemplate></TextBox.Template></TextBox></Grid>
+<Popup x:Name=""PART_Popup"" Placement=""Bottom"" AllowsTransparency=""True"" IsOpen=""{TemplateBinding IsDropDownOpen}"" Focusable=""False""><Border x:Name=""DropSurface"" Background=""{TemplateBinding Background}"" BorderBrush=""{TemplateBinding BorderBrush}"" BorderThickness=""1"" CornerRadius=""6"" Padding=""4"" MinWidth=""{TemplateBinding ActualWidth}""><ScrollViewer MaxHeight=""{TemplateBinding MaxDropDownHeight}"" VerticalScrollBarVisibility=""Auto"" HorizontalScrollBarVisibility=""Disabled"" CanContentScroll=""True""><ItemsPresenter KeyboardNavigation.DirectionalNavigation=""Contained""/></ScrollViewer></Border></Popup></Grid>
+<ControlTemplate.Triggers>
+<Trigger Property=""IsEditable"" Value=""True""><Setter TargetName=""Display"" Property=""Visibility"" Value=""Collapsed""/><Setter TargetName=""PART_EditableTextBox"" Property=""Visibility"" Value=""Visible""/><Setter TargetName=""Drop"" Property=""Grid.Column"" Value=""1""/><Setter TargetName=""Drop"" Property=""Grid.ColumnSpan"" Value=""1""/></Trigger>
+<Trigger Property=""IsEnabled"" Value=""False""><Setter Property=""Opacity"" Value=""0.55""/></Trigger></ControlTemplate.Triggers></ControlTemplate>";
                 s.Setters.Add(new Setter(Control.TemplateProperty,(ControlTemplate)System.Windows.Markup.XamlReader.Parse(xaml)));
+                s.Setters.Add(new Setter(ItemsControl.ItemContainerStyleProperty,ItemStyle(d,true)));
+                var focus=new Trigger{Property=UIElement.IsKeyboardFocusWithinProperty,Value=true};
+                focus.Setters.Add(new Setter(Control.BorderBrushProperty,d.Accent));s.Triggers.Add(focus);
             }
             return s;
         }
-        internal static ComboBox Combo(FluentDialog d,IEnumerable values)
+
+        internal static Style TextBoxStyle(FluentDialog d)
         {
-            var combo=new ComboBox{ItemsSource=values,Style=ComboStyle(d),Margin=new Thickness(3),MinWidth=100};
-            ThemeResources(combo,d);return combo;
+            if(d.Resources.Contains(typeof(TextBox)))return (Style)d.Resources[typeof(TextBox)];
+            var s=new Style(typeof(TextBox));
+            s.Setters.Add(new Setter(Control.BackgroundProperty,d.Card));
+            s.Setters.Add(new Setter(Control.ForegroundProperty,d.Ink));
+            s.Setters.Add(new Setter(Control.BorderBrushProperty,d.BorderBrushSoft));
+            s.Setters.Add(new Setter(Control.BorderThicknessProperty,new Thickness(1)));
+            s.Setters.Add(new Setter(Control.PaddingProperty,new Thickness(7,4,7,4)));
+            s.Setters.Add(new Setter(Control.VerticalContentAlignmentProperty,VerticalAlignment.Center));
+            s.Setters.Add(new Setter(TextBoxBase.CaretBrushProperty,d.Ink));
+            s.Setters.Add(new Setter(TextBoxBase.SelectionBrushProperty,d.Selected));
+            s.Setters.Add(new Setter(TextBoxBase.SelectionTextBrushProperty,SystemParameters.HighContrast?d.OnAccent:d.Ink));
+            s.Setters.Add(new Setter(TextBoxBase.SelectionOpacityProperty,1.0));
+            if(!SystemParameters.HighContrast)
+                s.Setters.Add(new Setter(Control.TemplateProperty,StripFluentStyle.TextBoxTemplate(d.Accent)));
+            return s;
         }
+
+        internal static ComboBox Combo(FluentDialog d,IEnumerable values,bool editable=false,bool textSearch=false)
+        {
+            return new ComboBox{ItemsSource=values,Style=ComboStyle(d),IsEditable=editable,
+                IsTextSearchEnabled=!editable||textSearch,MinHeight=editable?30:28,Margin=new Thickness(3),MinWidth=100};
+        }
+
+        private static Style ItemStyle(FluentDialog d,bool combo)
+        {
+            var type=combo?typeof(ComboBoxItem):typeof(ListBoxItem);
+            var item=new Style(type);
+            item.Setters.Add(new Setter(Control.BackgroundProperty,d.Card));
+            item.Setters.Add(new Setter(Control.ForegroundProperty,d.Ink));
+            var frame=new FrameworkElementFactory(typeof(Border),"ItemFrame");
+            frame.SetBinding(Border.BackgroundProperty,new Binding("Background"){RelativeSource=new RelativeSource(RelativeSourceMode.TemplatedParent)});
+            frame.SetValue(Border.CornerRadiusProperty,new CornerRadius(4));
+            var cp=new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(FrameworkElement.MarginProperty,new Thickness(7,5,7,5));frame.AppendChild(cp);
+            var template=new ControlTemplate(type){VisualTree=frame};
+            foreach(var property in new[]{combo?ComboBoxItem.IsHighlightedProperty:UIElement.IsMouseOverProperty,Selector.IsSelectedProperty})
+            {
+                var trigger=new Trigger{Property=property,Value=true};
+                trigger.Setters.Add(new Setter(Border.BackgroundProperty,d.Selected,"ItemFrame"));template.Triggers.Add(trigger);
+            }
+            var disabled=new Trigger{Property=UIElement.IsEnabledProperty,Value=false};
+            disabled.Setters.Add(new Setter(UIElement.OpacityProperty,0.55));template.Triggers.Add(disabled);
+            item.Setters.Add(new Setter(Control.TemplateProperty,template));return item;
+        }
+
+        internal static void ApplyDialogResources(FluentDialog d)
+        {
+            if(!SystemParameters.HighContrast)
+            {
+                d.Resources[typeof(ComboBoxItem)]=ItemStyle(d,true);
+                d.Resources[typeof(ListBoxItem)]=ItemStyle(d,false);
+            }
+            d.Resources[typeof(ComboBox)]=ComboStyle(d);
+            d.Resources[typeof(TextBox)]=TextBoxStyle(d);
+            ThemeResources(d,d);
+        }
+
         internal static void ThemeResources(FrameworkElement element,FluentDialog d)
         {
             element.Resources[SystemColors.WindowBrushKey]=d.Card;
             element.Resources[SystemColors.WindowTextBrushKey]=d.Ink;
             element.Resources[SystemColors.HighlightBrushKey]=d.Selected;
-            element.Resources[SystemColors.HighlightTextBrushKey]=d.Ink;
+            element.Resources[SystemColors.HighlightTextBrushKey]=SystemParameters.HighContrast?d.OnAccent:d.Ink;
             element.Resources[SystemColors.InactiveSelectionHighlightBrushKey]=d.Selected;
-            element.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey]=d.Ink;
-            if(element is ComboBox combo && combo.IsEditable)ThemeEditableComboBox(combo,d);
-            var item=new Style(typeof(ComboBoxItem));
-            item.Setters.Add(new Setter(Control.BackgroundProperty,d.Card));
-            item.Setters.Add(new Setter(Control.ForegroundProperty,d.Ink));
-            item.Setters.Add(new Setter(Control.PaddingProperty,new Thickness(7,5,7,5)));
-            var frame=new FrameworkElementFactory(typeof(Border),"ItemFrame");
-            frame.SetBinding(Border.BackgroundProperty,new Binding("Background"){RelativeSource=new RelativeSource(RelativeSourceMode.TemplatedParent)});
-            frame.SetValue(Border.CornerRadiusProperty,new CornerRadius(4));
-            var cp=new FrameworkElementFactory(typeof(ContentPresenter));cp.SetValue(FrameworkElement.MarginProperty,new Thickness(7,5,7,5));frame.AppendChild(cp);
-            var template=new ControlTemplate(typeof(ComboBoxItem)){VisualTree=frame};
-            foreach(var property in new[]{ComboBoxItem.IsHighlightedProperty,Selector.IsSelectedProperty})
+            element.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey]=SystemParameters.HighContrast?d.OnAccent:d.Ink;
+            if(element!=d && d.Resources.Contains(typeof(ScrollBar)))
+                element.Resources[typeof(ScrollBar)]=d.Resources[typeof(ScrollBar)];
+            else if(element==d)
             {
-                var trigger=new Trigger{Property=property,Value=true};trigger.Setters.Add(new Setter(Border.BackgroundProperty,d.Selected,"ItemFrame"));template.Triggers.Add(trigger);
+                var scroll=new ScrollViewer();FluentScroll.Apply(scroll,d.Card,d.BorderBrushSoft,d.Accent);
+                if(scroll.Resources.Contains(typeof(ScrollBar)))element.Resources[typeof(ScrollBar)]=scroll.Resources[typeof(ScrollBar)];
             }
-            item.Setters.Add(new Setter(Control.TemplateProperty,template));element.Resources[typeof(ComboBoxItem)]=item;
-            var scroll=new ScrollViewer();FluentScroll.Apply(scroll,d.Card,d.BorderBrushSoft,d.Accent);
-            if(scroll.Resources.Contains(typeof(ScrollBar)))element.Resources[typeof(ScrollBar)]=scroll.Resources[typeof(ScrollBar)];
-        }
-        // The default WPF editable ComboBox template contains a separate PART_EditableTextBox
-        // and a ToggleButton. ThemeResources used to theme only the outer ComboBox and its items,
-        // leaving the native editor with the Windows light background in dark dialogs.
-        private static void ThemeEditableComboBox(ComboBox combo,FluentDialog d)
-        {
-            combo.Background=d.Card;
-            combo.Foreground=d.Ink;
-            combo.BorderBrush=d.BorderBrushSoft;
-            combo.Padding=new Thickness(7,4,7,4);
-
-            void Apply()
-            {
-                combo.ApplyTemplate();
-                if(combo.Template?.FindName("PART_EditableTextBox",combo) is TextBox editor)
-                {
-                    editor.Background=d.Card;
-                    editor.Foreground=d.Ink;
-                    editor.BorderBrush=Brushes.Transparent;
-                    editor.BorderThickness=new Thickness(0);
-                    editor.Padding=new Thickness(7,4,7,4);
-                    editor.VerticalContentAlignment=VerticalAlignment.Center;
-                    editor.CaretBrush=d.Ink;
-                    editor.SelectionBrush=d.Selected;
-                    editor.SelectionTextBrush=d.Ink;
-                }
-
-                var toggle=FindVisualChild<ToggleButton>(combo);
-                if(toggle!=null)
-                {
-                    toggle.Background=d.Card;
-                    toggle.Foreground=d.Ink;
-                    toggle.BorderBrush=d.BorderBrushSoft;
-                }
-            }
-
-            // Apply immediately when the template is already available, then once more after
-            // Loaded so default theme templates created during attachment receive the same palette.
-            Apply();
-            if(combo.IsLoaded)
-                combo.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(Apply));
-            else
-            {
-                RoutedEventHandler loaded=null;
-                loaded=(sender,args)=>
-                {
-                    combo.Loaded-=loaded;
-                    combo.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(Apply));
-                };
-                combo.Loaded+=loaded;
-            }
-        }
-
-        private static T FindVisualChild<T>(DependencyObject parent) where T:DependencyObject
-        {
-            for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++)
-            {
-                var child=VisualTreeHelper.GetChild(parent,i);
-                if(child is T match)return match;
-                var nested=FindVisualChild<T>(child);
-                if(nested!=null)return nested;
-            }
-            return null;
         }
 
         internal static DataGrid Create(FluentDialog d)
@@ -154,7 +148,7 @@ namespace VKiPT.Utilities
         {
             var col=new DataGridTextColumn{Header=title,Binding=readOnly?new Binding(path):EditBinding(path),Width=new DataGridLength(weight,DataGridLengthUnitType.Star),MinWidth=min,IsReadOnly=readOnly};
             var text=new Style(typeof(TextBlock));text.Setters.Add(new Setter(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center));text.Setters.Add(new Setter(FrameworkElement.MarginProperty,new Thickness(6,0,6,0)));text.Setters.Add(new Setter(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis));col.ElementStyle=text;
-            var editor=new Style(typeof(TextBox));editor.Setters.Add(new Setter(Control.BackgroundProperty,d.Card));editor.Setters.Add(new Setter(Control.ForegroundProperty,d.Ink));editor.Setters.Add(new Setter(Control.BorderBrushProperty,d.Accent));editor.Setters.Add(new Setter(Control.PaddingProperty,new Thickness(6,3,6,3)));editor.Setters.Add(new Setter(TextBoxBase.VerticalContentAlignmentProperty,VerticalAlignment.Center));col.EditingElementStyle=editor;return col;
+            var editor=new Style(typeof(TextBox),TextBoxStyle(d));editor.Setters.Add(new Setter(Control.BackgroundProperty,d.Card));editor.Setters.Add(new Setter(Control.ForegroundProperty,d.Ink));editor.Setters.Add(new Setter(Control.BorderBrushProperty,d.Accent));editor.Setters.Add(new Setter(Control.PaddingProperty,new Thickness(6,3,6,3)));editor.Setters.Add(new Setter(TextBoxBase.VerticalContentAlignmentProperty,VerticalAlignment.Center));col.EditingElementStyle=editor;return col;
         }
         internal static DataGridTemplateColumn ComboColumn(FluentDialog d,string title,string path,IEnumerable items,double weight,double min=130)
         {

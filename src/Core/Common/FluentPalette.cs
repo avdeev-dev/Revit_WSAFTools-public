@@ -3,7 +3,11 @@ using System.Drawing;
 namespace VKiPT.Utilities
 {
     /// <summary>Цвета Fluent (Windows 11) для светлой и тёмной темы.</summary>
+#if WFAS_LOADER
+    internal sealed class FluentPalette
+#else
     public sealed class FluentPalette
+#endif
     {
         public bool Dark;
         public Color Bg, Card, Border, Text, Text2, Ctl, CtlHover, CtlPressed, CtlBorder,

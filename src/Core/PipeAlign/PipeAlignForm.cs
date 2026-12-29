@@ -112,8 +112,8 @@ namespace VKiPT.Utilities
             _cmbLink=FluentTable.Combo(_window,_links.Select(l=>l.Name).ToList());if(_links.Count>0)_cmbLink.SelectedIndex=0;options.Children.Add(_cmbLink);
             _scope=new FluentChoice(_window,new[]{"Активный вид","Выбранные"},0);options.Children.Add(_scope);
             Label(options,"Имя системы из параметра");
-            _cmbSys=new ComboBox{IsEditable=true,IsTextSearchEnabled=false,Background=_window.Card,Foreground=_window.Ink,BorderBrush=_window.BorderBrushSoft,MinHeight=30,Margin=new Thickness(3)};
-            FluentTable.ThemeResources(_cmbSys,_window);foreach(var p in SysParams)_cmbSys.Items.Add(p);_cmbSys.Text=SysParams[0];options.Children.Add(_cmbSys);
+            _cmbSys=FluentTable.Combo(_window,null,true);
+            foreach(var p in SysParams)_cmbSys.Items.Add(p);_cmbSys.Text=SysParams[0];options.Children.Add(_cmbSys);
             Heading(options,"2. Поиск несовпадений");
             _nZone=Number(options,"Диаметр зоны поиска, мм",100,2,5000);
             _nGap=Number(options,"Максимальный зазор / нахлёст, мм",1500,1,20000);

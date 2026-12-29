@@ -63,8 +63,8 @@ namespace VKiPT.Utilities
         ComboBox Combo(StackPanel p,string label,IEnumerable<string> items,bool editable=false)
         {
             Label(p,label);
-            var c=editable?new ComboBox{IsEditable=true,IsTextSearchEnabled=false,Background=_window.Card,Foreground=_window.Ink,BorderBrush=_window.BorderBrushSoft,MinHeight=30,Margin=new Thickness(3)}:FluentTable.Combo(_window,items.ToList());
-            if(editable){FluentTable.ThemeResources(c,_window);foreach(var v in items)c.Items.Add(v);}
+            var c=FluentTable.Combo(_window,editable?null:items.ToList(),editable);
+            if(editable){foreach(var v in items)c.Items.Add(v);}
             p.Children.Add(c);return c;
         }
         TextBox Edit(StackPanel p,string label,string value)

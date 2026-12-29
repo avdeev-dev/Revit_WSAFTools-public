@@ -177,22 +177,10 @@ namespace VKiPT.Utilities.Loader
         internal static void Configure(IntPtr owner)
         {
             Invalidate();
-            using(var form=new WF.Form{Text=Title,Font=new D.Font("Segoe UI",9),AutoScaleDimensions=new D.SizeF(96,96),AutoScaleMode=WF.AutoScaleMode.Dpi,
-              ClientSize=new D.Size(390,162),StartPosition=WF.FormStartPosition.CenterParent,FormBorderStyle=WF.FormBorderStyle.FixedDialog,ShowInTaskbar=false,MinimizeBox=false,MaximizeBox=false})
-            {
-                var layout=new WF.TableLayoutPanel{Dock=WF.DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new WF.Padding(12)};
-                layout.RowStyles.Add(new WF.RowStyle(WF.SizeType.AutoSize));layout.RowStyles.Add(new WF.RowStyle(WF.SizeType.AutoSize));layout.RowStyles.Add(new WF.RowStyle(WF.SizeType.Percent,100));layout.RowStyles.Add(new WF.RowStyle(WF.SizeType.AutoSize));
-                layout.Controls.Add(new WF.Label{Text="Максимальное межосевое расстояние поиска, мм",AutoSize=true},0,0);
-                var value=new WF.NumericUpDown{Minimum=10,Maximum=100000,Value=(decimal)_max,DecimalPlaces=1,Increment=100,Dock=WF.DockStyle.Top};layout.Controls.Add(value,0,1);
-                layout.Controls.Add(new WF.Label{Text="Измеряется расстояние между осями в проекции активного плана, не чистый просвет между наружными поверхностями. Значение обновляется по положению курсора при перетаскивании.",Dock=WF.DockStyle.Fill},0,2);
-                var row=new WF.FlowLayoutPanel{AutoSize=true,FlowDirection=WF.FlowDirection.RightToLeft,Dock=WF.DockStyle.Fill};
-                var ok=new WF.Button{Text="Сохранить",AutoSize=true,DialogResult=WF.DialogResult.OK};var cancel=new WF.Button{Text="Отмена",AutoSize=true,DialogResult=WF.DialogResult.Cancel};
-                row.Controls.Add(cancel);row.Controls.Add(ok);layout.Controls.Add(row,0,3);form.Controls.Add(layout);form.AcceptButton=ok;form.CancelButton=cancel;
-                if(form.ShowDialog(new Owner(owner))!=WF.DialogResult.OK)return;
-                _max=(double)value.Value;
-                Directory.CreateDirectory(Path.GetDirectoryName(Settings));File.WriteAllText(Settings,_max.ToString(CultureInfo.InvariantCulture));
-                RefreshIcons();
-            }
+            if(!GapPreviewSettingsDialog.TryShow(owner,Title,_max,out double selected))return;
+            _max=selected;
+            Directory.CreateDirectory(Path.GetDirectoryName(Settings));File.WriteAllText(Settings,_max.ToString(CultureInfo.InvariantCulture));
+            RefreshIcons();
         }
         sealed class Owner:WF.IWin32Window{public IntPtr Handle{get;}internal Owner(IntPtr h){Handle=h;}}
         sealed class Overlay:WF.Form

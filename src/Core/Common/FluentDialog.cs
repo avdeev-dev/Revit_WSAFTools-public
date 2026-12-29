@@ -32,6 +32,7 @@ namespace VKiPT.Utilities
             Selected=hc?SystemColors.HighlightBrush:B(p.Sel);
             OnAccent=hc?SystemColors.HighlightTextBrush:B(p.OnAccent);
             Alternate=hc?SystemColors.WindowBrush:B(p.Alt);
+            FluentTable.ApplyDialogResources(this);
             Title=title;Width=width;Height=height;MinWidth=minWidth;MinHeight=minHeight;
             ShowInTaskbar=false;WindowStartupLocation=owner==IntPtr.Zero?WindowStartupLocation.CenterScreen:WindowStartupLocation.CenterOwner;
             if(owner!=IntPtr.Zero)new WindowInteropHelper(this).Owner=owner;
@@ -83,7 +84,7 @@ namespace VKiPT.Utilities
         internal TextBox Edit(string text,int limit)
         {
             var tb=new TextBox{Text=text??"",MaxLength=limit,MinHeight=30,VerticalContentAlignment=VerticalAlignment.Center};
-            StripFluentStyle.StyleSearch(tb,Card,Ink,BorderBrushSoft,Accent);return tb;
+            tb.Style=FluentTable.TextBoxStyle(this);return tb;
         }
         internal Border Panel(UIElement child)=>new Border{Child=child,Background=Card,BorderBrush=BorderBrushSoft,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(8),Padding=new Thickness(10),Margin=new Thickness(3)};
         internal ScrollViewer Scroll(UIElement child)=>FluentScroll.Create(child,Card,BorderBrushSoft,Accent);
