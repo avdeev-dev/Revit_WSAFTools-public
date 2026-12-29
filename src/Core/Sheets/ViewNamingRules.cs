@@ -22,13 +22,33 @@ namespace VKiPT.Utilities
     internal static class ViewNamingRules
     {
         internal static readonly string[] Defaults = {
-            "1_{owner}_{type}_{floor}_{detail}",
-            "2_{recipient}_{assignment}_{type}_{floor}_{detail}",
+            "1_[Владелец]_[Тип]_[Этаж]_[Уточнение]",
+            "2_[Отправитель-Получатель]_[Задание]_[Тип]_[Этаж]_[Уточнение]",
             "", ""
         };
         static readonly Regex Floor = new Regex(@"(?<![\p{L}\p{N}])(?:Этаж\s*([ПP]?\s*-?\d+)\s*(\(\s*(?:Подвал|Техпространство|Антресоль)\s*\))?|Кровля)(?![\p{L}\p{N}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex Mark = new Regex(@"(?<![\p{L}\p{N}])[-+]?\d+[,.]\d{3}(?![\d])", RegexOptions.CultureInvariant);
-        static readonly Regex Token = new Regex(@"\{[^{}]+\}");
+        static readonly Regex Token = new Regex(@"\{[^{}]+\}|\[[^\[\]]+\]");
+        // Russian display fields, with the original syntax accepted for compatibility.
+        internal static readonly string[] TokenLabels = {"Владелец","Этаж","Тип","Уточнение","Отметка","Номер","Отправитель-Получатель","Задание","Старое имя","Уровень","Лист","Масштаб"};
+        static readonly string[] TokenKeys = {"{owner}","{floor}","{type}","{detail}","{elevation}","{n}","{recipient}","{assignment}","{name}","{level}","{sheet}","{scale}"};
+        static string Canonical(string token)
+        {
+            for(int i=0;i<TokenLabels.Length;i++)
+                if(string.Equals(token,"["+TokenLabels[i]+"]",StringComparison.OrdinalIgnoreCase))return TokenKeys[i];
+            return token;
+        }
+        internal static string InsertToken(string formula,int start,int length,string label,out int caret)
+        {
+            formula=formula??"";
+            start=Math.Max(0,Math.Min(start,formula.Length));
+            length=Math.Max(0,Math.Min(length,formula.Length-start));
+            caret=start;
+            if(!TokenLabels.Contains(label))return formula;
+            string token="["+label+"]";
+            caret=start+token.Length;
+            return formula.Remove(start,length).Insert(start,token);
+        }
         static readonly Regex Prefix = new Regex(@"^[1-4]_([^_]+)_");
         static readonly Regex Number = new Regex(@"(?:^|[_\s])(?:Разрез|Узел|Фасад|Схема)\s*(?:№\s*)?([\d]+(?:[.-][\d]+)?)(?![\d])",RegexOptions.IgnoreCase);
         static readonly string[] Assignments = {"Отверстия в перекрытиях","Отверстия в стенах","Точки подключения","Шахты","Ниши","Потолок","Штробы","Оборудование","ШПК","Фундаменты","Спринклеры","Сигналы"};
@@ -117,9 +137,10 @@ namespace VKiPT.Utilities
             };
             string raw=formula.Replace("***","{floor}").Replace("+++","{detail}");
             string result=Token.Replace(raw,m=>{
-                if(!values.TryGetValue(m.Value,out var value))return m.Value;
+                string key=Canonical(m.Value);
+                if(!values.TryGetValue(key,out var value))return m.Value;
                 // Optional detail, elevation, sheet and scale may legitimately be absent.
-                bool optional=m.Value.Equals("{detail}",StringComparison.OrdinalIgnoreCase)||m.Value.Equals("{elevation}",StringComparison.OrdinalIgnoreCase)||m.Value.Equals("{sheet}",StringComparison.OrdinalIgnoreCase)||m.Value.Equals("{scale}",StringComparison.OrdinalIgnoreCase);
+                bool optional=key.Equals("{detail}",StringComparison.OrdinalIgnoreCase)||key.Equals("{elevation}",StringComparison.OrdinalIgnoreCase)||key.Equals("{sheet}",StringComparison.OrdinalIgnoreCase)||key.Equals("{scale}",StringComparison.OrdinalIgnoreCase);
                 return !string.IsNullOrWhiteSpace(value)||optional?value??"":m.Value;
             });
             result=Regex.Replace(result,@"_{2,}","_").Trim(' ','_');

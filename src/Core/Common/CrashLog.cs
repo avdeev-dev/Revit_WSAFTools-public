@@ -38,7 +38,7 @@ namespace VKiPT.Utilities
                            .Append(" TargetSite=").Append(e.Exception?.TargetSite?.ToString() ?? "<null>")
                            .Append(" Inner=").Append(e.Exception?.InnerException?.GetType().FullName ?? "<null>");
                     Write(e.Exception,
-                        structural ? "нативная компоновка WPF/Revit (только запись; мультилента отключена)" :
+                        structural ? "нативная компоновка WPF/Revit (только запись; закрепление отключено)" :
                         ours ? "интерфейс плагина (исключение погашено)" :
                         "интерфейс (не плагин, только запись)",
                         details.ToString());

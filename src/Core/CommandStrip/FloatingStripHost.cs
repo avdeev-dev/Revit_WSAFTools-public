@@ -16,6 +16,7 @@ namespace VKiPT.Utilities
         private readonly List<StripWindow> windows=new List<StripWindow>();
         private bool disposed;
         internal IntPtr Owner=>owner;
+        internal bool IsPresented=>!disposed&&windows.Count>0&&windows.All(w=>!w.IsClosed&&w.IsVisible);
         internal FloatingStripHost(AdaptiveNativeGuard.FloatingDocument doc,Func<IntPtr,bool,bool,StripView[]> factory)
         {
             owner=doc.Handle;root=doc.Root;
@@ -50,7 +51,7 @@ namespace VKiPT.Utilities
             foreach(var v in contents)v.SetAdaptiveCompact(compact);
             int reserved=contents.Sum(v=>v.StripHeight+24);
             if(!StripPlacementGate.TryFit(doc.Bounds,doc.Bounds,doc.Bounds,dpi,reserved,out var bounds))
-            {Suspend();return false;}
+            {SetActive(false);return false;}
             foreach(var w in windows)w.Place(bounds.Left,bounds.Top,bounds.Right,bounds.Bottom,dpi);
             return true;
         }

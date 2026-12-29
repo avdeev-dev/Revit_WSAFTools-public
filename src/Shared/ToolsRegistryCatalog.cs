@@ -13,7 +13,7 @@ namespace VKiPT.Utilities.Shared
             "LinkSettings", "NetworkAnalysis", "GwsLength", "RiserNumbering", "AutoInsulation", "MultiBuild", "MultiBuildSettings",
             "Opening", "OpeningCheck", "BoxCorrect", "BoxCorrectSettings", "DocumentationAudit", "AutoTag", "AutoDim",
             "TagAlignStack", "TagAlignRow", "TagAlignTogether", "TagAlignUpdate", "TagAlignSettings",
-            "ViewsToSheet", "RenameViews", "Fish", "PlanRegionTest"
+            "ViewsToSheet", "Fish", "PlanRegionTest"
         };
 
         private static readonly HashSet<string> Retired = new HashSet<string>(StringComparer.OrdinalIgnoreCase)

@@ -26,6 +26,7 @@ namespace VKiPT.Utilities
         private bool changedRow,changedSpan;
         private int assignedDocRow,assignedSpan;
         internal FrameworkElement Pane=>pane;
+        internal bool IsPresented=>views.Length>0&&views.All(v=>v.IsLoaded&&v.IsVisible);
         internal double Width=>pane.ActualWidth;
         internal string HostStamp=>System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(nativeHost)+":"+nativeHandle;
         internal string OuterLayoutStamp()
@@ -47,9 +48,14 @@ namespace VKiPT.Utilities
             originalSpan=ReadRestorable(background,Grid.RowSpanProperty);
         }
 
-        internal static FrameworkElement[] FindPanes(FrameworkElement root)=>
-            Walk(root).OfType<FrameworkElement>()
-                .Where(x=>x.GetType().FullName==PaneType&&x.IsLoaded&&x.IsVisible).ToArray();
+        internal static bool TryFindPanes(FrameworkElement root,out FrameworkElement[] panes)
+        {
+            bool complete=AdaptiveLayoutPolicy.TryCollect<DependencyObject>(root,
+                x=>x is FrameworkElement f&&f.GetType().FullName==PaneType&&f.IsLoaded&&f.IsVisible,
+                x=>!ReferenceEquals(x,root)&&(x.GetType().FullName==PaneType||Irrelevant(x)),Children,12000,out var nodes);
+            panes=nodes.OfType<FrameworkElement>().ToArray();
+            return complete;
+        }
 
         // Read only: a floating document may use a different template than
         // the main tab pane. Never add rows to that unknown template.
@@ -60,7 +66,7 @@ namespace VKiPT.Utilities
             if(root==null||!root.IsLoaded||!root.IsVisible||!root.Dispatcher.CheckAccess()||
                !StripNative.GetWindowRect(hwnd,out var outer))return false;
             var exact=AdaptiveLayoutPolicy.FloatingRootType(root.GetType().FullName);
-            var hosts=Walk(root).OfType<HwndHost>().Where(h=>h.IsVisible&&h.GetType().FullName==HostType).ToArray();
+            if(!TryFindHosts(root,out var hosts))return false;
             if(hosts.Length>1)return false;
             StripScreenRect native=default(StripScreenRect);
             if(hosts.Length==1)
@@ -178,24 +184,32 @@ namespace VKiPT.Utilities
                 throw new InvalidOperationException("Свойство компоновки имеет динамическое значение.");
             return local;
         }
-        private static IEnumerable<DependencyObject> Walk(DependencyObject root)
+        private static bool Irrelevant(DependencyObject node)
         {
-            var queue=new Queue<DependencyObject>();
-            queue.Enqueue(root);
-            int visited=0;
-            while(queue.Count>0)
-            {
-                if(++visited>6000)throw new InvalidOperationException("Превышен предел обхода UI.");
-                var node=queue.Dequeue();
-                yield return node;
-                if(!(node is Visual)&&!(node is System.Windows.Media.Media3D.Visual3D))continue;
-                int count=VisualTreeHelper.GetChildrenCount(node);
-                for(int i=0;i<count;i++)queue.Enqueue(VisualTreeHelper.GetChild(node,i));
-            }
+            // Menus, browser lists and ribbon item templates cannot contain a
+            // Revit document pane. Do not traverse them at every idle sample.
+            return node is UIElement element&&!element.IsVisible||
+                node is StripView||node is HwndHost||node is TreeView||node is ListBox||
+                node is DataGrid||node is Menu||node is ToolBar||
+                (node.GetType().FullName??"").StartsWith("Autodesk.Windows.Ribbon",StringComparison.Ordinal);
+        }
+        private static IEnumerable<DependencyObject> Children(DependencyObject node)
+        {
+            if(!(node is Visual)&&!(node is System.Windows.Media.Media3D.Visual3D))yield break;
+            int count=VisualTreeHelper.GetChildrenCount(node);
+            for(int i=0;i<count;i++)yield return VisualTreeHelper.GetChild(node,i);
+        }
+        private static bool TryFindHosts(DependencyObject root,out HwndHost[] hosts)
+        {
+            bool complete=AdaptiveLayoutPolicy.TryCollect(root,
+                x=>x is HwndHost h&&h.IsVisible&&h.GetType().FullName==HostType,
+                x=>!ReferenceEquals(x,root)&&Irrelevant(x),Children,6000,out var nodes);
+            hosts=nodes.OfType<HwndHost>().ToArray();
+            return complete;
         }
         private static HwndHost FindValidHost(DependencyObject root)
         {
-            var hosts=Walk(root).OfType<HwndHost>().Where(x=>x.GetType().FullName==HostType&&x.IsVisible).ToArray();
+            if(!TryFindHosts(root,out var hosts))return null;
             return hosts.Length==1&&hosts[0].Handle!=IntPtr.Zero&&StripNative.IsWindow(hosts[0].Handle)?hosts[0]:null;
         }
 

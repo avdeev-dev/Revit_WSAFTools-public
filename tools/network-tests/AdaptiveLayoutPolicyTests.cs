@@ -5,8 +5,34 @@ using VKiPT.Utilities.Shared;
 
 internal static class AdaptiveLayoutPolicyTests
 {
+    private sealed class Node
+    {
+        internal bool Match,Prune;
+        internal Node[] Children=Array.Empty<Node>();
+    }
     internal static void Run(Action<bool,string> check)
     {
+        var wanted=new Node{Match=true};
+        var hidden=new Node{Prune=true,Children=Enumerable.Range(0,20000).Select(_=>new Node{Match=true}).ToArray()};
+        var root=new Node{Children=new[]{hidden,wanted}};
+        check(AdaptiveLayoutPolicy.TryCollect(root,n=>n.Match,n=>n.Prune,n=>n.Children,4,out var found)&&found.SequenceEqual(new[]{wanted}),
+            "pane search ignores large irrelevant subtree");
+        hidden.Prune=false;
+        check(!AdaptiveLayoutPolicy.TryCollect(root,n=>n.Match,n=>n.Prune,n=>n.Children,100,out found)&&found.Length==0,
+            "pane budget exhaustion returns incomplete, never partial removal");
+        check(AdaptiveLayoutPolicy.UseFallback(false,false)&&AdaptiveLayoutPolicy.UseFallback(false,true)&&
+            AdaptiveLayoutPolicy.UseFallback(true,false)&&!AdaptiveLayoutPolicy.UseFallback(true,true),"fault or unfinished native placement retains fallback");
+        var oldLog=new[]{
+            "2026-12-29T10:25:00 | START command strip; attached=True; Core=4.8.34;",
+            "2026-12-29T10:26:05 | ADAPTIVE detach complete: inspection/attachment",
+            "2026-12-29T10:26:05 | ADAPTIVE disabled for session: inspection/attachment (InvalidOperationException)",
+            "2026-12-29T10:26:05 | STOP",
+            "2026-12-29T10:26:05 | ADAPTIVE quarantined; restart required; attached preference disabled"};
+        const string oldError="==== 2026-12-29 10:26:05 | v4.8.34 | System.InvalidOperationException: Превышен предел обхода UI. at AdaptivePaneHost.<Walk>";
+        check(AdaptiveLayoutPolicy.OldTraversalQuarantine(oldLog,oldError)&&
+            !AdaptiveLayoutPolicy.OldTraversalQuarantine(oldLog,oldError.Replace("10:26:05","10:26:04"))&&
+            !AdaptiveLayoutPolicy.OldTraversalQuarantine(oldLog.Concat(new[]{"new session"}),oldError),
+            "restore attachment preference only after the diagnosed previous clean traversal quarantine");
         check(AdaptiveLayoutPolicy.DefaultAttached("")&&AdaptiveLayoutPolicy.DefaultAttached("1")&&
             !AdaptiveLayoutPolicy.DefaultAttached("0")&&!AdaptiveLayoutPolicy.DefaultAttached("invalid"),"adaptive normal default and explicit recovery opt-out");
         check(AdaptiveLayoutPolicy.TryParseAttachmentMarker("command-strip-attached-123-456.guard",out var pid,out var ticks)&&pid==123&&ticks==456,

@@ -107,6 +107,23 @@ namespace VKiPT.Utilities
                     }
                     catch{ /* Leave deliberate or unverified opt-out unchanged. */ }
                 }
+                if(Read(AttachedFile)=="0"&&Read("command-strip-recovery-436.txt")!="1")
+                {
+                    Save("command-strip-recovery-436.txt","1");
+                    try
+                    {
+                        var log=Path.Combine(Folder,"command-strip.log");
+                        var errors=Path.Combine(Folder,"errors.log");
+                        if(File.Exists(log)&&File.Exists(errors)&&
+                            AdaptiveLayoutPolicy.OldTraversalQuarantine(File.ReadLines(log),File.ReadAllText(errors)))
+                        {
+                            Save(AttachedFile,"1");
+                            Log("ADAPTIVE restored preference after verified UI traversal limit");
+                            return true;
+                        }
+                    }
+                    catch{ /* Deliberate opt-out remains unchanged. */ }
+                }
 #endif
                 return AdaptiveLayoutPolicy.DefaultAttached(Read(AttachedFile));
             }
@@ -169,6 +186,7 @@ namespace VKiPT.Utilities
 #endif
         }
         private static bool restoreAttempted,faultNoted;
+        private static DateTime nextRestoreAttempt;
         private const string FaultKey="VKiPT.CommandStrip.Faulted";
         private static bool? adaptiveRequested;
         private static bool RequestedPreference
@@ -177,9 +195,9 @@ namespace VKiPT.Utilities
         }
         internal static bool AdaptiveAllowed=>!(AppDomain.CurrentDomain.GetData(FaultKey) is bool faulted&&faulted);
         internal static bool AdaptiveRequested=>AdaptiveAllowed&&RequestedPreference;
+        internal static bool AttachedPreference=>RequestedPreference;
         internal static void SetAdaptiveRequested(bool value)
         {
-            if(!AdaptiveAllowed)return; // A restart is required after a layout/rollback fault.
             if(!value&&!SuspendAdaptiveForNativeOperation())return;
             adaptiveRequested=value;
             StripLocal.Save(StripLocal.AttachedFile,value?"1":"0");
@@ -194,7 +212,6 @@ namespace VKiPT.Utilities
         }
         internal static bool SuspendAdaptiveForNativeOperation()
         {
-            if(!AdaptiveAllowed)return false;
             return !(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession session)||session.adaptive==null||session.adaptive.Suspend("native command");
         }
         internal static bool MainMode
@@ -218,6 +235,10 @@ namespace VKiPT.Utilities
         private bool showTasks,showVisibility;
         private readonly List<StripWindow> windows=new List<StripWindow>();
         private AdaptiveStripSession adaptive;
+        private FloatingStripHost overlay;
+        private readonly StripPlacementGate overlayGate=new StripPlacementGate();
+        private bool overlayPending;
+        private bool overlayEvents;
         private bool dirty, rebuilding, dark;
         private readonly Stopwatch clock=Stopwatch.StartNew();
         private long next;
@@ -232,11 +253,6 @@ namespace VKiPT.Utilities
         internal static void Show(UIApplication app,bool tasksSection)
         {
             if(!Enabled||!MainMode)return;
-            if(!AdaptiveAllowed)
-            {
-                TaskDialog.Show("ВКиПТ","Мультилента остановлена после ошибки компоновки. Перезапустите Revit.");
-                return;
-            }
             if(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession existing&&!existing.disposed)
             {existing.ToggleSection(tasksSection,app);return;}
             if(AppDomain.CurrentDomain.GetData(Key) is IDisposable old)old.Dispose();
@@ -246,7 +262,7 @@ namespace VKiPT.Utilities
         }
         internal static void Restore(UIApplication app)
         {
-            if(!Enabled||!MainMode||!AdaptiveAllowed||app==null||app.ActiveUIDocument==null)return;
+            if(!Enabled||app==null||app.ActiveUIDocument==null)return;
 #if REVIT2024
             // Do not automatically reattach a saved recovery-era panel on the first launch.
             if(StripLocal.Read(StripLocal.ActivatedFile)!="1")return;
@@ -261,25 +277,17 @@ namespace VKiPT.Utilities
         internal static void OnIdling(UIApplication app)
         {
             if(app==null)return;
-            if(!Enabled||!MainMode)
+            if(!Enabled)
             {
                 if(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession inactive&&!inactive.disposed)
                     inactive.Dispose();
                 restoreAttempted=false;
                 return;
             }
-            if(!AdaptiveAllowed)
+            if(!AdaptiveAllowed&&!faultNoted)
             {
-                // In particular, do not reopen after closing or changing documents.
-                if(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession faulted&&!faulted.disposed)faulted.Dispose();
-                if(!faultNoted)
-                {
-                    faultNoted=true;
-                    StripLocal.Save(StripLocal.AttachedFile,"0");
-                    StripLocal.Log("ADAPTIVE quarantined; restart required; attached preference disabled");
-                }
-                restoreAttempted=true;
-                return;
+                faultNoted=true;
+                StripLocal.Log("ADAPTIVE native attachment quarantined; owned-window fallback; preference unchanged");
             }
             if(app.ActiveUIDocument==null)
             {
@@ -294,8 +302,9 @@ namespace VKiPT.Utilities
                 current.Tick(app);
                 return;
             }
-            if(restoreAttempted)return;
+            if(restoreAttempted&&DateTime.UtcNow<nextRestoreAttempt)return;
             restoreAttempted=true;
+            nextRestoreAttempt=DateTime.UtcNow.AddSeconds(3);
             Restore(app);
         }
         private static void OpenSession(UIApplication app,bool tasksSection,bool visibilitySection,bool persist)
@@ -320,7 +329,7 @@ namespace VKiPT.Utilities
             {
                 session?.Dispose();
                 CrashLog.Write(ex,"командная строка: открытие");
-                TaskDialog.Show("ВКиПТ","Не удалось открыть командную строку. См. журнал.");
+                if(persist)TaskDialog.Show("ВКиПТ","Не удалось открыть командную строку. См. журнал.");
             }
         }
         internal static void ReloadSettings()
@@ -331,7 +340,7 @@ namespace VKiPT.Utilities
         private void ToggleSection(bool tasksSection,UIApplication app)
         {
 #if REVIT2024
-            if((tasksSection?showTasks:showVisibility)&&adaptive!=null&&adaptive.PendingFirstPresentation)
+            if((tasksSection?showTasks:showVisibility)&&!(overlay?.IsPresented??false)&&adaptive!=null&&adaptive.PendingFirstPresentation)
             {
                 string block=adaptive.PendingBlockReason;
                 if(string.IsNullOrEmpty(block))
@@ -351,8 +360,15 @@ namespace VKiPT.Utilities
                 dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,"Повторить подключение");
                 dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2,"Отменить открытие этой ленты");
                 if(dialog.Show()!=TaskDialogResult.CommandLink2){adaptive?.RequestProgress();return;}
+                RequestClose(tasksSection,!tasksSection);return;
             }
 #endif
+            if((tasksSection?showTasks:showVisibility)&&!(overlay?.IsPresented??false)&&!(adaptive?.AnyPresentation??false)&&
+                !windows.Any(w=>!w.IsClosed&&w.IsVisible))
+            {
+                next=0;RequestAdaptiveIdle();
+                return;
+            }
             if(tasksSection&&tasks!=null)showTasks=!showTasks;
             if(!tasksSection&&visibility!=null)showVisibility=!showVisibility;
             dirty=true;
@@ -408,7 +424,36 @@ namespace VKiPT.Utilities
         {
             StripLocal.Log("START command strip; attached="+AdaptiveRequested+"; Core="+VersionInfo.Version+"; Loader="+(AppDomain.CurrentDomain.GetData("VKiPT.LoaderVersion")??"unknown")+"; Revit="+ui.Application.VersionNumber+" "+ui.Application.VersionBuild);
             Rebuild(ui);
+#if REVIT2024
+            overlayEvents=true;
+            ui.ViewActivating+=OnOverlayActivating;
+            ui.ViewActivated+=OnOverlayActivated;
+            ui.DialogBoxShowing+=OnOverlayDialog;
+#endif
         }
+#if REVIT2024
+        // Keep the fallback visible during context transitions, but never let
+        // it issue commands for a view that is being closed or switched.
+        private void OnOverlayActivating(object sender,Autodesk.Revit.UI.Events.ViewActivatingEventArgs e)
+        {PauseOverlay();RequestAdaptiveIdle();}
+        private void OnOverlayActivated(object sender,Autodesk.Revit.UI.Events.ViewActivatedEventArgs e)
+        {PauseOverlay();RequestAdaptiveIdle();}
+        private void OnOverlayDialog(object sender,Autodesk.Revit.UI.Events.DialogBoxShowingEventArgs e)
+        {PauseOverlay();}
+        private void PauseOverlay()
+        {
+            try{overlay?.SetActive(false);}
+            catch(Exception ex){CrashLog.Write(ex,"мультилента: резервный контекст");}
+        }
+        private void UnsubscribeOverlay()
+        {
+            if(!overlayEvents)return;
+            overlayEvents=false;
+            ui.ViewActivating-=OnOverlayActivating;
+            ui.ViewActivated-=OnOverlayActivated;
+            ui.DialogBoxShowing-=OnOverlayDialog;
+        }
+#endif
         private void CloseHosts()
         {
             if(adaptive!=null)
@@ -416,6 +461,7 @@ namespace VKiPT.Utilities
                 try{adaptive.Dispose();}catch(Exception ex){MarkAdaptiveFaulted();CrashLog.Write(ex,"мультилента: снятие адаптивной панели");}
                 adaptive=null;
             }
+            overlay?.Dispose();overlay=null;overlayGate.Reset();overlayPending=false;
             placementGate.Reset();
             placementStatus="";
             foreach(var w in windows.ToArray())
@@ -431,7 +477,6 @@ namespace VKiPT.Utilities
             try
             {
                 CloseHosts();
-                if(!AdaptiveAllowed){Dispose();return;}
                 dark=FluentTheme.RevitDark();
                 if(showTasks)tasks?.RefreshStripTasks();
                 if(showVisibility)visibility?.PrepareStrip(app);
@@ -440,22 +485,28 @@ namespace VKiPT.Utilities
                 // no fallback on an unverified native context.
                 if(AdaptiveRequested&&AdaptiveLayoutPolicy.Supported(app.Application.VersionNumber,app.Application.VersionBuild))
                 {
-                    try{adaptive=new AdaptiveStripSession(app,CreateAdaptiveContents);}
-                    catch(Exception ex){MarkAdaptiveFaulted();CrashLog.Write(ex,"мультилента: запуск адаптивного режима");Dispose();}
+                    try{adaptive=new AdaptiveStripSession(app,CreateAdaptiveContents,FallbackOwner);}
+                    catch(Exception ex){MarkAdaptiveFaulted();CrashLog.Write(ex,"мультилента: запуск адаптивного режима");}
                     dirty=false;
                     return;
                 }
                 StripLocal.Log("ADAPTIVE not requested or unsupported build; owned-window mode");
+#if REVIT2024
+                // The fallback owns only its own windows, follows the active
+                // view, and is recreated after a native window disappears.
+                dirty=false;
+                return;
+#else
                 CreateContents(false);
                 foreach(var v in contents)
                 {
                     var w=new StripWindow(app.MainWindowHandle,v,false);
                     new WindowInteropHelper(w).Owner=app.MainWindowHandle;
                     windows.Add(w);
-                    w.Closed+=(sender,e)=>RequestClose(v.HasTasks,v.HasVisibility);
                 }
                 // Place only after two valid, identical Idling layout samples.
                 dirty=false;
+#endif
             }
             finally{rebuilding=false;}
         }
@@ -470,11 +521,8 @@ namespace VKiPT.Utilities
                 if(adaptive!=null&&!AdaptiveRequested)
                 {
                     adaptive.Dispose();adaptive=null;
-                    placementGate.Reset();
-                    // A fault stays fail-closed for this session; no automatic replacement
-                    // WPF windows during the same native layout transition.
-                    if(!AdaptiveAllowed){Dispose();return;}
-                    dirty=true;
+                    // A native fault must not discard the enabled sections.
+                    // Reuse the same services and display the independent fallback.
                 }
                 if(showVisibility)visibility?.PrepareStrip(app);
                 if(dirty||dark!=FluentTheme.RevitDark())
@@ -486,13 +534,105 @@ namespace VKiPT.Utilities
                 if(adaptive!=null)
                 {
                     adaptive.Tick(app);
+                    if(!AdaptiveAllowed){adaptive.Dispose();adaptive=null;}
+                }
+#if REVIT2024
+                PlaceFallback(app);
+#else
+                if(adaptive==null&&windows.Count>0)Place(app);
+#endif
+            }
+            catch(Exception ex)
+            {
+                // A failed sample is not a request to close the tool. A later
+                // idle can recreate an unexpectedly closed owned window.
+                next=clock.ElapsedMilliseconds+1000;
+                StripLocal.Log("Check failed; retry: "+ex.GetType().Name);
+                CrashLog.Write(ex,"командная строка: проверка");
+            }
+        }
+        private IntPtr FallbackOwner(IntPtr hwnd)=>
+            overlay!=null&&overlay.OwnsWindow(hwnd)?overlay.Owner:IntPtr.Zero;
+
+#if REVIT2024
+        private void PlaceFallback(UIApplication app)
+        {
+            if(adaptive?.HasValidatedActivePresentation??false)
+            {
+                overlay?.Dispose();overlay=null;overlayGate.Reset();overlayPending=false;
+                return;
+            }
+            var uidoc=app.ActiveUIDocument;
+            var main=app.MainWindowHandle;
+            if(uidoc==null||!StripNative.IsWindow(main))return;
+            var active=uidoc.ActiveGraphicalView;
+            if(active==null){overlay?.SetActive(false);return;}
+            var views=uidoc.GetOpenUIViews();
+            StripScreenRect rect=default(StripScreenRect);
+            try
+            {
+                var matches=views.Where(v=>v.ViewId==active.Id).ToArray();
+                if(matches.Length!=1){overlay?.SetActive(false);return;}
+                using(var r=matches[0].GetWindowRectangle())rect=new StripScreenRect(r.Left,r.Top,r.Right,r.Bottom);
+            }
+            finally{foreach(var v in views)v.Dispose();}
+            var docs=AdaptiveNativeGuard.FindFloatingDocuments(main,new[]{rect});
+            bool Own(IntPtr h)=>FallbackOwner(h)!=IntPtr.Zero;
+            bool IsDocument(IntPtr h)=>docs.Any(d=>d.Handle==h);
+            // Menus, unrelated foreground windows, and incomplete geometry
+            // pause placement, never close the previously visible strip.
+            if(!AdaptiveNativeGuard.CanInspectAttached(main,Own,out _,IsDocument))
+            {overlay?.SetActive(false);return;}
+            if(AdaptiveNativeGuard.PointerPressed())return;
+            var fg=StripNative.GetForegroundWindow();
+            var detached=docs.FirstOrDefault(d=>d.Handle==fg||d.Handle==FallbackOwner(fg));
+            if(detached==null&&docs.Length==1&&AdaptiveLayoutPolicy.SameViewArea(rect,docs[0].Bounds))detached=docs[0];
+            var owner=detached?.Handle??main;
+            if(!AdaptiveLayoutPolicy.UseFallback(AdaptiveAllowed,adaptive?.Covers(owner)??false))
+            {
+                overlay?.Dispose();overlay=null;overlayGate.Reset();overlayPending=false;return;
+            }
+            AdaptiveNativeGuard.FloatingDocument target=detached;
+            if(target==null)
+            {
+                if(!StripNative.GetWindowRect(main,out var outer))return;
+                var window=new StripScreenRect(outer.Left,outer.Top,outer.Right,outer.Bottom);
+                var root=HwndSource.FromHwnd(main)?.RootVisual as System.Windows.FrameworkElement;
+                if(root==null||!root.IsLoaded)return;
+                using(var draw=app.DrawingAreaExtents)
+                {
+                    var drawing=new StripScreenRect(draw.Left,draw.Top,draw.Right,draw.Bottom);
+                    if(!StripPlacementGate.TryFit(window,drawing,rect,StripNative.GetDpiForWindow(main),100,out var bounds))
+                    {overlay?.SetActive(false);return;}
+                    target=new AdaptiveNativeGuard.FloatingDocument{Handle=main,Root=root,Bounds=bounds};
+                }
+            }
+            // An unchanged owner can move with the view without closing.
+            // New/reparented owners require two matching geometry samples.
+            if(overlay==null||!overlay.Matches(target))
+            {
+                if(!overlayGate.Observe(target.Handle+"|"+target.Bounds))
+                {
+                    if(!overlayPending){overlayPending=true;RequestAdaptiveIdle();}
                     return;
                 }
-                if(windows.Count>0)Place(app);
-                else Dispose();
+                var replacement=new FloatingStripHost(target,CreateAdaptiveContents);
+                try
+                {
+                    replacement.SetActive(true);
+                    if(!replacement.Place(target)){replacement.Dispose();return;}
+                }
+                catch{replacement.Dispose();throw;}
+                var old=overlay;overlay=replacement;old?.Dispose();overlayPending=false;
+                StripLocal.Log("OWNED persistent fallback presented");
             }
-            catch(Exception ex){MarkAdaptiveFaulted();StripLocal.Log("Check failed: "+ex.GetType().Name);CrashLog.Write(ex,"командная строка: проверка");Dispose();}
+            else
+            {
+                overlay.SetActive(true);
+                overlay.Place(target);
+            }
         }
+#endif
         private void ReportPlacement(string status)
         {
             if(placementStatus==status)return;
@@ -570,6 +710,9 @@ namespace VKiPT.Utilities
             StopAdaptiveIdle();
             try
             {
+#if REVIT2024
+                UnsubscribeOverlay();
+#endif
                 CloseHosts();
                 visibility?.InvalidateStrip();
             }

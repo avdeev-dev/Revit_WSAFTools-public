@@ -76,11 +76,25 @@ namespace VKiPT.Utilities
             var topCard=window.Panel(top);DockPanel.SetDock(topCard,Dock.Top);root.Children.Add(topCard);
             var bottom=new StackPanel();
             formula=Field(bottom,"Формула наименования");
-            tokenHelp=window.Text("{owner} владелец · {recipient} получатель · {assignment} задание · {type} тип · {floor} этаж/номер · {detail} уточнение · {elevation} отметка · {n} номер · {name} старое имя · {level} уровень · {sheet} лист · {scale} масштаб",11,window.Muted);
+            var tokens=new WrapPanel{Margin=new Thickness(2,0,2,0)};
+            foreach(string label in ViewNamingRules.TokenLabels)
+            {
+                var chip=window.MakeButton(label);
+                chip.Margin=new Thickness(2,2,2,2);
+                chip.Padding=new Thickness(8,3,8,3);
+                chip.ToolTip="Вставить ["+label+"] в формулу";
+                chip.Click+=(s,e)=>{
+                    var value=ViewNamingRules.InsertToken(formula.Text,formula.SelectionStart,formula.SelectionLength,label,out int caret);
+                    formula.Text=value;formula.Focus();formula.Select(caret,0);
+                };
+                tokens.Children.Add(chip);
+            }
+            bottom.Children.Add(tokens);
+            tokenHelp=window.Text(Help,11,window.Muted);
             tokenHelp.Margin=new Thickness(4);bottom.Children.Add(tokenHelp);
             status=window.Text("",12,window.Muted);status.Margin=new Thickness(4);bottom.Children.Add(status);
             var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
-            legacy=window.MakeButton("Прежний инструмент по маске");refresh=window.MakeButton("Обновить выделение");
+            legacy=window.MakeButton("Прежний инструмент");refresh=window.MakeButton("Обновить выделение");
             analyze=window.MakeButton("Анализ задания");reset=window.MakeButton("Сбросить правки строк");
             apply=window.MakeButton("Переименовать",true);var close=window.MakeButton("Закрыть");
             foreach(var button in new[]{legacy,refresh,analyze,reset,apply,close})actions.Children.Add(button);
@@ -130,14 +144,14 @@ namespace VKiPT.Utilities
             }
             finally{building=false;}
         }
-        const string Help="{owner} владелец · {recipient} отправитель-получатель · {assignment} задание · {type} тип · {floor} этаж/номер · {detail} уточнение · {elevation} отметка · {n} номер · {name} старое имя · {level} уровень · {sheet} лист · {scale} масштаб. *** = этаж, +++ = уточнение.";
+        const string Help="Нажмите на нужное поле, чтобы вставить его в позицию курсора. Разделители, например _ или пробел, вводятся вручную. Поля в квадратных скобках заменяются значениями вида.";
 
         void OnIdle(object sender,IdlingEventArgs e)
         {
             try
             {
                 if(closed){if(!busy)DisposeInApi();return;}
-                if(!ExperimentalMode.Enabled||!document.IsValidObject){window.Close();if(!busy)DisposeInApi();return;}
+                if(!document.IsValidObject){window.Close();if(!busy)DisposeInApi();return;}
                 if(busy||DateTime.UtcNow<next)return;
                 next=DateTime.UtcNow.AddMilliseconds(350);
                 var ui=sender as UIApplication??app;
@@ -152,7 +166,7 @@ namespace VKiPT.Utilities
         bool IsDocument(UIApplication ui)=>document.IsValidObject&&ui.ActiveUIDocument?.Document!=null&&ui.ActiveUIDocument.Document.Equals(document);
         void RequireDocument(UIApplication ui)
         {
-            if(closed||!ExperimentalMode.Enabled||!IsDocument(ui))throw new InvalidOperationException("Исходный документ или режим «Тест» недоступен.");
+            if(closed||!IsDocument(ui))throw new InvalidOperationException("Исходный документ недоступен.");
         }
         void DisposeInApi()
         {

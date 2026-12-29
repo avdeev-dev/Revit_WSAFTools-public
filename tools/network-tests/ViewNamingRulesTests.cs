@@ -25,6 +25,15 @@ internal static class ViewNamingRulesTests
         fact.ContentLimited=false;fact.AssignmentEvidence="Шахты|Ниши";
         check(ViewNamingRules.NameError(Assignment(fact).Name).Length>0,"ambiguous evidence unresolved");
         check(ViewNamingRules.NameError(Assignment(F("Этаж П1")).Name).Length>0,"missing recipient unresolved");
+        var example=F("1_Авдеев_Этаж П1", "АР_Этаж П1", "-0,700");
+        check(Work(example).Name==ViewNamingRules.Propose(example,0,"1_{owner}_{type}_{floor}_{detail}","","","",1).Name,
+            "Russian formula equals legacy formula");
+        var inserted=ViewNamingRules.InsertToken("1_OLD_план",2,3,"Этаж",out int caret);
+        check(inserted=="1_[Этаж]_план"&&caret==8,"insert Russian field at selection and retain caret");
+        check(ViewNamingRules.Propose(example,2,"[Тип] ([Этаж])_[Лист]","","","",1).Name=="План (Этаж П1)",
+            "ordinary parentheses preserved; missing optional field removed");
+        check(ViewNamingRules.NameError(ViewNamingRules.Propose(F("A"),0,"[Владелец]","","","",1).Name).Length>0,
+            "unresolved Russian field blocks rename");
         var d=new ViewNameDraft{Source="A",Manual="ручное"};
         check(d.Result("авто 1")=="ручное"&&d.Result("авто 2")=="ручное","manual edit retained across formula changes");
         d.Manual=null;check(d.Result("авто 3")=="авто 3","explicit reset regenerates");

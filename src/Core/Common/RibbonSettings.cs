@@ -40,7 +40,7 @@ namespace VKiPT.Utilities
         public Result Execute(ExternalCommandData data,ref string message,ElementSet elements)
         {
             List<Autodesk.Revit.UI.RibbonPanel> panels;
-            try{panels=data.Application.GetRibbonPanels(Tab).Where(p=>p.Name!=SettingsPanel&&p.Name!="Виды — тест").ToList();}
+            try{panels=data.Application.GetRibbonPanels(Tab).Where(p=>p.Name!=SettingsPanel&&p.Name!="Виды").ToList();}
             catch(Exception ex){TaskDialog.Show("Настройка ленты","Вкладка плагина не найдена: "+ex.Message);return Result.Failed;}
             var savedPanels=ReadHidden(FilePath);
             var savedItems=ReadHidden(ItemsPath);

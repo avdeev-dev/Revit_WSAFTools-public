@@ -77,7 +77,7 @@ namespace VKiPT.Utilities.Shared
             ["TagAlignUpdate"] = "Обновить марки",
             ["TagAlignSettings"] = "Настройки выравнивания",
             ["ViewsToSheet"] = "Виды на новый лист",
-            ["RenameViews"] = "Переименовать по маске",
+            ["RenameViews"] = "Переименовать виды",
             ["FindSelected"] = "Найти выбранное",
             ["RotateAxis"] = "Поворот по оси",
             ["Fish"] = "Рыба для схем",

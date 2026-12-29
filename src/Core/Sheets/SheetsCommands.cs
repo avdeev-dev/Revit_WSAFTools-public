@@ -74,7 +74,7 @@ namespace VKiPT.Utilities
     {
         public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
         {
-            if(data.Application.ActiveUIDocument?.Document==null||data.Application.ActiveUIDocument.Document.IsFamilyDocument||!ExperimentalMode.Enabled)return Result.Cancelled;
+            if(data.Application.ActiveUIDocument?.Document==null||data.Application.ActiveUIDocument.Document.IsFamilyDocument)return Result.Cancelled;
             try{ViewNamingWindow.Open(data.Application);return Result.Succeeded;}
             catch(Exception ex){message=ex.Message;CrashLog.Write(ex,"наименование видов: открытие");return Result.Failed;}
         }

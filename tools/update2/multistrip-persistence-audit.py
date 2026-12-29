@@ -170,7 +170,7 @@ print("PASS: GWS room-height retry, unique fixture assignment, compact leader-ba
 window=read("src/Core/CommandStrip/StripWindow.cs")
 gate=read("src/Core/CommandStrip/StripPlacementGate.cs")
 core_project=read("src/Core/VKiPT.Utilities.Core.csproj")
-assert "EmbeddedStrip" not in session and "HwndSource" not in session
+assert "EmbeddedStrip" not in session and "HwndSource.FromHwnd(main)?.RootVisual" in session and "Grid.SetRow(" not in session and "SetParent(" not in session
 assert "CreateContents(false)" in session and "CreateContents(true)" not in session
 assert 'Compile Remove="CommandStrip/EmbeddedStrip.cs"' in core_project
 assert "new WindowInteropHelper(w).Owner=app.MainWindowHandle" in session
@@ -192,8 +192,8 @@ settings=read("src/Core/CommandStrip/MultiStripSettingsCommand.cs")
 assert 'if(AdaptiveRequested&&AdaptiveLayoutPolicy.Supported(' in session
 assert 'private static bool? adaptiveRequested;' in session and 'FaultKey=' in session
 assert 'VKiPT.Ribbon.TestMode' in session and 'VKiPT.Ribbon.ExperimentalReady' not in session
-assert 'if(!Enabled||!MainMode)return;' in session and 'if(!Enabled||!MainMode||!AdaptiveAllowed' in session
-assert 'if(!Enabled||!MainMode)' in session and 'inactive.Dispose();' in session
+assert 'if(!Enabled||!MainMode)return;' in session and 'if(!Enabled||app==null' in session
+assert 'if(!Enabled)' in session and 'inactive.Dispose();' in session
 assert 'if(TestMode&&MainOnlyMultiribbonControl(id))return false;' in loader
 assert 'it.Visible=!items.Contains(it.Name)&&(!TestMode||!MainOnlyMultiribbonControl(it.Name));' in loader
 assert 'return id=="VKiPT_Tasks"||id=="VKiPT_VisPane"||id=="VKiPT_MultiStripSettings";' in loader
@@ -222,8 +222,8 @@ assert "AdaptiveNativeGuard.Safe(owner" in adaptive and "AdaptiveNativeGuard.Poi
 assert "EnumWindows(" in native and "GetAncestor(" in native and "GetAsyncKeyState(" in native
 assert "SetWindowPos(" not in native and "SetParent(" not in native and "EnableWindow(" not in native
 assert "AdaptiveNativeGuard.RootedIn(host.Handle,owner)" in pane and "OwnsPopup" in strip
-assert session.index("adaptive=new AdaptiveStripSession")<session.index("CreateContents(false)") and "adaptive.Tick(app);\n                    return;" in session
-assert "if(!AdaptiveAllowed){Dispose();return;}" in session
+assert session.index("adaptive=new AdaptiveStripSession")<session.index("CreateContents(false)") and "adaptive.Tick(app);" in session and "PlaceFallback(app);" in session
+assert "if(!AdaptiveAllowed){Dispose();return;}" not in session and "UseFallback(AdaptiveAllowed" in session
 print("PASS: active native guard and layout validation")
 
 tags=read("src/Core/TagAlign/TagAlignService.cs")
@@ -268,7 +268,7 @@ assert "#if !REVIT2024\n    // Session-pinned services:" not in session
 assert 'command-strip-attached-v2.txt' in session and 'command-strip-attachment-v2-ack.txt' in session
 assert 'if(StripLocal.Read(StripLocal.ActivatedFile)!="1")return;' in session
 assert 'StripLocal.Save(StripLocal.ActivatedFile,"1");' in session
-assert 'if(!CommandStripSession.MainMode){Suspend("test mode");return false;}' in adaptive
+assert 'if(!CommandStripSession.MainMode){Suspend("test mode");return false;}' not in adaptive
 assert adaptive.index('if(!committed){Suspend(')<adaptive.index('HookInput();')
 assert 'Remove(UnhookInput);' in adaptive and 'try{UnhookInput();}' in adaptive
 assert 'attached.Count==0' in adaptive and 'out string guardReason' in adaptive
@@ -354,5 +354,14 @@ assert "SameOpening(sourceFootprint,section,ar)" in gws and "BlockingAt(start,ra
 assert "EndpointOptions(end,endSamples" in gws and "EndpointAllowanceMm" in gws
 assert "GwsRoutePlanner.NearestDiagnostics(" in gws and "routes.AddRange(analysis.DiagnosticAssignments)" in gws_renderer
 assert "analysis.FixtureDecisions" in gws_command and "analysis.FixtureExclusions" in gws_command
-assert "VKiPT.Ribbon.ViewNamingStatus" in loader and '_viewNamingFallback.Visible=TestMode' in loader
+assert "VKiPT.Ribbon.ViewNamingStatus" in loader and '_viewNamingFallback.Visible=!TestMode' in loader
 print("PASS: GWS physical opening qualification, all fixture decisions, local alternatives; managed view-naming ribbon and fallback")
+
+# 4.8.36: no global shutdown from incomplete pane inspection or native quarantine.
+assert 'TryFindPanes(root,out var panes)' in adaptive and 'waiting for complete pane discovery' in adaptive
+assert 'Превышен предел обхода UI.' not in pane and 'AdaptiveLayoutPolicy.TryCollect' in pane
+assert 'preference unchanged' in session and 'w.Closed+=(sender,e)=>RequestClose' not in session
+assert 'IsPresented' in floating and 'new FloatingStripHost(target,CreateAdaptiveContents)' in session
+assert 'button.Visible=true;button.Enabled=true' in loader and 'p.Visible=!TestMode;' in loader
+assert '[Владелец]' in read("src/Core/Sheets/ViewNamingRules.cs") and 'InsertToken' in read("src/Core/Sheets/ViewNamingWindow.cs")
+print("PASS: incomplete scan, persistent presentation fallback, Russian formula and Work ribbon")

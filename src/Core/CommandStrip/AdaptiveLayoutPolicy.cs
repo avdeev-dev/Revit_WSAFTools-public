@@ -6,6 +6,35 @@ namespace VKiPT.Utilities
     // Geometry only; independent of Revit/WPF. Rectangles are screen pixels.
     internal static class AdaptiveLayoutPolicy
     {
+        // A bounded scan is an observation, not an attachment failure. Never
+        // publish a partial set of panes: it could imply a false pane removal.
+        internal static bool TryCollect<T>(T root,Func<T,bool> match,Func<T,bool> prune,
+            Func<T,IEnumerable<T>> children,int budget,out T[] result) where T:class
+        {
+            result=Array.Empty<T>();
+            if(root==null||budget<1)return false;
+            var queue=new Queue<T>();
+            var found=new List<T>();
+            queue.Enqueue(root);
+            int visited=0;
+            while(queue.Count>0)
+            {
+                if(++visited>budget)return false;
+                var node=queue.Dequeue();
+                if(match(node))found.Add(node);
+                if(prune(node))continue;
+                foreach(var child in children(node))
+                {
+                    if(child==null)continue;
+                    if(queue.Count>=budget-visited)return false;
+                    queue.Enqueue(child);
+                }
+            }
+            result=found.ToArray();
+            return true;
+        }
+
+        internal static bool UseFallback(bool nativeHealthy,bool nativePresented)=>!nativeHealthy||!nativePresented;
         internal static bool DefaultAttached(string stored)=>string.IsNullOrEmpty(stored)||stored=="1";
         internal static bool TryParseAttachmentMarker(string name,out int pid,out long ticks)
         {
@@ -95,6 +124,34 @@ namespace VKiPT.Utilities
                         l.Contains("ADAPTIVE rollback failed")||l.Contains("ADAPTIVE restored preference")){eligible=false;step=0;}
             }
             return eligible&&step==3;
+        }
+        internal static bool OldTraversalQuarantine(IEnumerable<string> lines,string errors)
+        {
+            bool eligible=false,detached=false;
+            string failureSecond=null,last="";
+            foreach(var l in lines)
+            {
+                if(string.IsNullOrWhiteSpace(l))continue;
+                last=l;
+                if(l.Contains("START command strip;"))
+                {
+                    eligible=l.Contains("attached=True; Core=4.8.34;")||l.Contains("attached=True; Core=4.8.35;");
+                    detached=false;failureSecond=null;
+                }
+                else if(eligible&&l.Contains("ADAPTIVE detach complete:"))
+                    detached=l.EndsWith("ADAPTIVE detach complete: inspection/attachment",StringComparison.Ordinal);
+                else if(eligible&&detached&&l.EndsWith("ADAPTIVE disabled for session: inspection/attachment (InvalidOperationException)",StringComparison.Ordinal)&&l.Length>=19)
+                    failureSecond=l.Substring(0,19).Replace('T',' ');
+                else if(l.Contains("rollback failed")||l.Contains("outstanding attachment")||l.Contains("restored preference"))
+                    eligible=false;
+            }
+            if(!eligible||failureSecond==null||!last.EndsWith("ADAPTIVE quarantined; restart required; attached preference disabled",StringComparison.Ordinal))return false;
+            if(string.IsNullOrEmpty(errors))return false;
+            // Require the very same exception second, not an old unrelated error.
+            var sections=errors.Split(new[]{"==== "},StringSplitOptions.RemoveEmptyEntries);
+            foreach(var block in sections)
+                if(block.StartsWith(failureSecond,StringComparison.Ordinal)&&block.Contains("Превышен предел обхода UI.")&&block.Contains("AdaptivePaneHost.<Walk>"))return true;
+            return false;
         }
         internal static bool HoverEnabled(string stored)=>stored!="0";
 

@@ -18,6 +18,7 @@ namespace VKiPT.Utilities
         private readonly IntPtr mainOwner;
         private readonly Func<IntPtr,bool,bool,StripView[]> factory;
         private readonly InputManager input;
+        private readonly Func<IntPtr,IntPtr> fallbackOwner;
         private readonly Stopwatch clock=Stopwatch.StartNew();
         private readonly AdaptiveAttachGate gate=new AdaptiveAttachGate();
         private readonly List<AdaptivePaneHost> attached=new List<AdaptivePaneHost>();
@@ -40,9 +41,9 @@ namespace VKiPT.Utilities
         private long statusSince;
         private int activeIndex=-1;
 
-        internal AdaptiveStripSession(UIApplication app,Func<IntPtr,bool,bool,StripView[]> factory)
+        internal AdaptiveStripSession(UIApplication app,Func<IntPtr,bool,bool,StripView[]> factory,Func<IntPtr,IntPtr> fallbackOwner=null)
         {
-            ui=app;mainOwner=app.MainWindowHandle;this.factory=factory;
+            ui=app;mainOwner=app.MainWindowHandle;this.factory=factory;this.fallbackOwner=fallbackOwner;
             input=InputManager.Current;
             try
             {
@@ -76,6 +77,12 @@ namespace VKiPT.Utilities
 
         // A second click on an invisible, blocked section should explain the
         // blockage instead of silently turning off a request the user cannot see.
+        internal bool Covers(IntPtr owner)=>!disposed&&!failed&&
+            (owner==mainOwner?attached.Count>0&&attached.All(h=>h.IsIntact()&&h.IsPresented):floating.Any(f=>f.Owner==owner&&f.IsPresented));
+        internal bool HasValidatedActivePresentation=>!disposed&&!failed&&
+            ((activeIndex>=0&&activeIndex<attached.Count&&attached[activeIndex].IsPresented)||
+             (activeFloating!=IntPtr.Zero&&floating.Any(f=>f.Owner==activeFloating&&f.IsPresented)));
+        internal bool AnyPresentation=>!disposed&&!failed&&(attached.Any(h=>h.IsPresented)||floating.Any(f=>f.IsPresented));
         internal bool PendingFirstPresentation=>!presented&&!disposed&&!failed;
         internal void RequestProgress()=>CommandStripSession.RequestAdaptiveIdle();
         internal string PendingBlockReason => !disposed&&!failed&&activeIndex<0&&
@@ -253,7 +260,7 @@ namespace VKiPT.Utilities
             CloseFloating();
             CommandStripSession.MarkAdaptiveFaulted();
             Suspend(reason);
-            Report("disabled for session: "+reason+(ex==null?"":" ("+ex.GetType().Name+")"));
+            Report("native attachment disabled; owned-window fallback: "+reason+(ex==null?"":" ("+ex.GetType().Name+")"));
             if(ex!=null)CrashLog.Write(ex,"мультилента: адаптивный режим");
         }
 
@@ -297,10 +304,12 @@ namespace VKiPT.Utilities
         }
 
         private bool OwnsPopup(IntPtr hwnd)=>
-            attached.Any(p=>p.OwnsPopup(hwnd))||floating.Any(p=>p.OwnsWindow(hwnd));
+            attached.Any(p=>p.OwnsPopup(hwnd))||floating.Any(p=>p.OwnsWindow(hwnd))||(fallbackOwner?.Invoke(hwnd)??IntPtr.Zero)!=IntPtr.Zero;
         private IntPtr ForegroundOwner(IntPtr owner,AdaptiveNativeGuard.FloatingDocument[] docs)
         {
             var fg=StripNative.GetForegroundWindow();
+            var fallback=fallbackOwner?.Invoke(fg)??IntPtr.Zero;
+            if(fallback!=IntPtr.Zero)return fallback;
             if(fg==owner||attached.Any(h=>h.OwnsPopup(fg)))return owner;
             var f=floating.FirstOrDefault(h=>h.OwnsWindow(fg));
             if(f!=null)return f.Owner;
@@ -354,7 +363,6 @@ namespace VKiPT.Utilities
         internal bool Tick(UIApplication app)
         {
             if(disposed||failed||changing||!CommandStripSession.AdaptiveAllowed)return false;
-            if(!CommandStripSession.MainMode){Suspend("test mode");return false;}
             if(!AdaptiveLayoutPolicy.Supported(app.Application.VersionNumber,app.Application.VersionBuild))
             {Suspend();Report("unsupported Revit build; suspended");return false;}
             try
@@ -400,7 +408,14 @@ namespace VKiPT.Utilities
                 var root=HwndSource.FromHwnd(owner)?.RootVisual as FrameworkElement;
                 if(root==null||root.GetType().FullName!="UIFramework.MainWindow"||!root.Dispatcher.CheckAccess())
                 {Report("waiting for main WPF root");return attached.Count>0||floating.Count>0;}
-                var panes=AdaptivePaneHost.FindPanes(root);
+                if(!AdaptivePaneHost.TryFindPanes(root,out var panes))
+                {
+                    // Incomplete discovery is not evidence that a pane closed.
+                    // Keep the last proven attachment; retry on a subsequent idle.
+                    Report("waiting for complete pane discovery");
+                    if(attached.Count==0)return floating.Count>0;
+                    panes=attached.Select(h=>h.Pane).ToArray();
+                }
                 var foreground=ForegroundOwner(owner,docs);
                 foreach(var f in floating.ToArray())
                     if(!docs.Any(f.Matches))

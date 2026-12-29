@@ -52,8 +52,8 @@ namespace VKiPT.Utilities.Loader
             managementMenu.AddPushButton(Button("VKiPT_RibbonSettings", "Настройка ленты", asm, typeof(RibbonSettingsCommand), "ribbon", "Выбор видимых блоков и функций."));
             managementMenu.AddPushButton(Button("VKiPT_QatSettings", "Панель быстрого доступа", asm, typeof(QatSettingsCommand), "qat", "Выбор функций для панели быстрого доступа."));
             managementMenu.AddPushButton(Button("VKiPT_LogSend", "Диагностика", asm, typeof(LogSendCommand), "logs", "Создать локальный отчёт."));
-            _viewNamingFallback = managementMenu.AddPushButton(Button("VKiPT_ViewNamingMenu", "Переименовать по маске", asm, typeof(RenameViewsCommand), "rename",
-                "Тест: анализ и редактирование предлагаемых имён видов. Резервный вход, если панель свёрнута."));
+            _viewNamingFallback = managementMenu.AddPushButton(Button("VKiPT_ViewNamingMenu", "Переименовать виды", asm, typeof(RenameViewsCommand), "rename",
+                "Анализ и редактирование предлагаемых имён видов. Резервный вход, если панель свёрнута."));
             if (!Update2Boundary.Active)
             {
                 managementMenu.AddPushButton(Button("VKiPT_About", "О версии", asm, typeof(AboutCommand), "about", "Активное ядро и сеансовые службы."));
@@ -83,7 +83,7 @@ namespace VKiPT.Utilities.Loader
             // Dedicated early panel, independent of legacy hidden item IDs and the
             // crowded documentation panel. Both entry points use the same proxy.
             RibbonPanel viewNaming = app.CreateRibbonPanel(TabName, ViewNamingPanel);
-            viewNaming.AddItem(Button(ViewNamingButton, "Переименовать\nпо маске", asm, typeof(RenameViewsCommand), "rename",
+            viewNaming.AddItem(Button(ViewNamingButton, "Переименовать\nвиды", asm, typeof(RenameViewsCommand), "rename",
                 "Анализ видов с редактируемым предлагаемым именем, предпросмотром и пакетным переименованием. Предварительное выделение не обязательно."));
             RibbonPanel links = app.CreateRibbonPanel(TabName, "Связанные файлы");
             links.AddItem(Button("VKiPT_Links", "Связанные\nфайлы", asm, typeof(LinkSettingsCommand), "links",
@@ -350,7 +350,7 @@ namespace VKiPT.Utilities.Loader
         }
 
         public const string SettingsPanel = "Настройки";
-        const string ViewNamingPanel = "Виды — тест";
+        const string ViewNamingPanel = "Виды";
         const string ViewNamingButton = "VKiPT_ViewNamingV2";
         static PushButton _viewNamingFallback;
 
@@ -498,7 +498,7 @@ namespace VKiPT.Utilities.Loader
         internal static bool TestMode => AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.TestMode") is bool test && test;
         static bool _stopExperimental;
         static readonly HashSet<string> TestPanels = new HashSet<string>(StringComparer.Ordinal)
-        { ViewNamingPanel, "Связанные файлы", "Сети — тест", "Расстановка отверстий", "Оформление", "Рыба для схем" };
+        { "Связанные файлы", "Сети — тест", "Расстановка отверстий", "Оформление", "Рыба для схем" };
         static ToolRegistry _toolsRegistry;
 
         static void InitializeToolsRegistry()
@@ -571,7 +571,7 @@ namespace VKiPT.Utilities.Loader
             if(hidden.Contains("Найти выбранное"))items.Add("VKiPT_FindSelected");
             if(hidden.Contains("Поворот элемента по оси"))items.Add("VKiPT_RotateAxis");
             string namingState="Панель не найдена";
-            try { if(_viewNamingFallback!=null)_viewNamingFallback.Visible=TestMode; }
+            try { if(_viewNamingFallback!=null)_viewNamingFallback.Visible=!TestMode; }
             catch(Exception ex){System.Diagnostics.Trace.WriteLine("WFAS naming fallback: "+ex);}
             foreach(var p in app.GetRibbonPanels(TabName))
             {
@@ -580,7 +580,7 @@ namespace VKiPT.Utilities.Loader
                 {
                     try
                     {
-                        p.Visible=TestMode;
+                        p.Visible=!TestMode;
                         var button=p.GetItems().FirstOrDefault(i=>i.Name==ViewNamingButton);
                         if(button!=null){button.Visible=true;button.Enabled=true;}
                         namingState=$"Тест={TestMode}; панель={p.Visible}; кнопка={button?.Visible}; доступна={button?.Enabled}; меню={_viewNamingFallback?.Visible}";
@@ -1036,10 +1036,10 @@ namespace VKiPT.Utilities.Loader
             a.SetAvailabilityClassName(typeof(ViewsSelectedAvailability).FullName);
             a.SetToolTip("Разместить выделенные виды на новом листе (рамка, формат, параметры листа)");
             if (App.TestMode && App.CanUse("ViewsToSheet")) menu.AddItem(a);
-            var b = new CommandMenuItem("ВКиПТ: переименовать по маске…", typeof(RenameViewsCommand).FullName, asm);
+            var b = new CommandMenuItem("ВКиПТ: переименовать виды…", typeof(RenameViewsCommand).FullName, asm);
             b.SetAvailabilityClassName(typeof(ViewsSelectedAvailability).FullName);
             b.SetToolTip("Пакетное переименование выделенных видов по маске");
-            if (App.TestMode && App.CanUse("RenameViews")) menu.AddItem(b);
+            if (!App.TestMode && App.CanUse("RenameViews")) menu.AddItem(b);
         }
     }
 #endif

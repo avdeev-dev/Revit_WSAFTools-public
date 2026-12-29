@@ -38,9 +38,9 @@ namespace VKiPT.Utilities
             C.CheckBox adaptive=null;
             if(AdaptiveLayoutPolicy.Supported(data.Application.Application.VersionNumber,data.Application.Application.VersionBuild))
             {
-                adaptive=d.Check("Закреплять мультиленту в каждом окне вида",CommandStripSession.AdaptiveRequested);
+                adaptive=d.Check("Закреплять мультиленту в каждом окне вида",CommandStripSession.AttachedPreference);
                 stack.Children.Add(adaptive);
-                var safety=d.Text("Обычные клики, наведение и смена фокуса не снимают ленту. Защита действует при перестройке окон, смене вида и сбое компоновки. Внутренний интерфейс Revit не является публичным API; возможен сбой Revit.",12,d.Muted);
+                var safety=d.Text("При сбое закрепления включённые ленты сохраняются: используется резервное плавающее окно. Закрепление использует внутренний интерфейс Revit; возможен сбой Revit.",12,d.Muted);
                 safety.TextWrapping=W.TextWrapping.Wrap;
                 safety.Margin=new W.Thickness(5);stack.Children.Add(safety);
             }
