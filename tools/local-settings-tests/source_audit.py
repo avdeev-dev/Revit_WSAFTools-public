@@ -15,3 +15,32 @@ assert 'Переименование видов доступно в режиме
 assert 'ScrollSection(top,root' in r and 'ScrollSection(top,root' in q
 assert 'File.Replace' in h and 'IsCurrent()' in h and 'PreserveBackup' in h and 'stream.Flush(true)' in h
 print("PASS: canonical tooltip setting, legacy migration, scrollable headers and guarded persistent settings before UI apply")
+strip=read("src/Core/CommandStrip/StripView.cs")
+session=read("src/Core/CommandStrip/CommandStripSession.cs")
+pref=read("src/Core/CommandStrip/StripPreferenceEdit.cs")
+dialog=read("src/Core/CommandStrip/MultiStripSettingsCommand.cs")
+check=read("src/Core/CommandStrip/StripCheckBoxStyle.cs")
+assert 'StripPreferenceEdit.EffectiveHidden' in session
+assert 'pair.Key=="quick-commands"||pair.Key=="quick-links"' in pref and 'changes[FavoritesFile]' in pref
+assert 'snapshots.Where(pair=>!changes.ContainsKey(pair.Key))' in pref and 'VerifyGuards()' in h
+assert 'PrepareAdaptivePreference(requested)' in dialog and dialog.index('PrepareAdaptivePreference(requested)')<dialog.index('TrySaveUserPreferences(changes,edit,d)')<dialog.index('ApplySavedAdaptivePreference(requested)')
+assert 'SuspendAdaptiveForNativeOperation()' in session and 'if(value.HasValue)adaptiveRequested=value.Value;' in session
+assert 'SaveMenuPreferences(changes,edit)' in strip and 'if(!SaveMenuPreferences(new Dictionary' in strip and 'if(StripLocal.TrySaveUserPreferences(changes,owner:' in session
+assert 'new CheckBox{' not in strip and strip.count('MenuCheck(')>=9 and 'StripCheckFrame' in check and 'StripCheckMark' in check and 'TextWrapping.Wrap' in check
+assert 'SystemParameters.HighContrast?SystemColors.HighlightBrush:Accent' in strip and 'SystemColors.HighlightTextBrush' in strip
+assert 'Application.Current.Resources' not in check
+print("PASS: multiribbon snapshots, exact read-only guards, verified write before session preference, shared local theme checkboxes")
+
+# Source shared with an immutable Loader pin: explicitly gate the Loader-only
+# projection. A future intentional Loader change requires a new component pin.
+import hashlib,re
+styles=read("src/Core/CommandStrip/StripFluentStyle.cs")
+out=[];active=True
+for line in styles.splitlines():
+    if line.strip()=="#if WFAS_LOADER": active=True
+    elif line.strip()=="#else": active=False
+    elif line.strip()=="#endif": active=True
+    elif active: out.append(line.split("//",1)[0])
+loader=re.sub(r"\s+","","\n".join(out))
+assert hashlib.sha256(loader.encode()).hexdigest()=="daf4650990afd6308a1f3fee49e206cddefe96548e78b4ec87b6d639f479f38f", "shared style Loader projection changed; re-evaluate immutable Loader pin"
+print("PASS: shared style preserves pinned Loader source projection; Core focus visuals separately targeted")

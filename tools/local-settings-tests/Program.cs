@@ -56,6 +56,7 @@ internal static class Program
             var after=new SettingsSnapshot(i);
             Check(Fails(()=>LocalSettingsFiles.Save(new[]{W(after,"newer"),W(new SettingsSnapshot(p),"also newer")},n=>{if(n==1){File.WriteAllText(i,"other session");throw new IOException("external edit");}})),"concurrent modification on rollback reported");
             Check(File.ReadAllText(i)=="other session"&&Directory.EnumerateFiles(temp).Any(x=>x.EndsWith(".rollback")),"foreign changes untouched and recovery copy retained");
+            StripPreferencesTests.Run(Check);
         }
         finally {Directory.Delete(temp,true);}
     }

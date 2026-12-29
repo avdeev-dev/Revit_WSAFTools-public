@@ -253,7 +253,8 @@ assert "CanInspectAttached(owner" in adaptive and "if(attached.Count==0)" in ada
 assert "pauseForDialog&&adaptiveCopy&&!CommandStripSession.PauseAdaptiveForContext()" in strip
 assert "if (ours && !structural) e.Handled = true;" in crash and "IsStructuralWpfFault(txt)" in crash
 assert "if(!AdaptiveAllowed)" in session and "restoreAttempted=true;" in session
-assert 'hidden.Add("quick-commands");' in session and 'Add("quick-commands",' not in strip
+preferences=read("src/Core/CommandStrip/StripPreferenceEdit.cs")
+assert 'hidden.Add("quick-commands");' in preferences and 'Add("quick-commands",' not in strip and 'StripPreferenceEdit.EffectiveHidden' in session
 assert 'choices["quick-commands"]' not in strip and 'new[]{"quick-commands",' not in settings
 print("PASS: active attachment and crash markers; native fault logging and hidden search")
 
@@ -302,8 +303,8 @@ assert 'waiting for resized layout' in adaptive and 'Suspend("suspended: outer p
 assert 'PendingFirstPresentation' in adaptive and 'ADAPTIVE open request still pending' in session
 assert 'e.SetRaiseWithoutDelay();' in loader and 'CommandStripIdlePolicy.NeedsIdle(now,due,System.Diagnostics.Stopwatch.Frequency)' in loader
 assert 'StopAdaptiveIdle();' in adaptive and 'CommandStripIdlePolicy.Deadline(Stopwatch.GetTimestamp(),Stopwatch.Frequency)' in session and 'deadline-now<=frequency*4' in state
-assert 'LoadHoverMenus()=>AdaptiveLayoutPolicy.HoverEnabled' in session and 'SaveHoverMenus(hover.IsChecked==true)' in settings
-assert 'SaveHoverMenus(hoverChoice.IsChecked==true)' in strip and 'if(!hoverMenus||pinned||closed||!IsEnabled)return;' in strip
+assert 'LoadHoverMenus()=>AdaptiveLayoutPolicy.HoverEnabled' in session and 'changes[StripPreferenceEdit.HoverFile]=StripPreferenceEdit.Flag(hover.IsChecked==true)' in settings
+assert 'changes[StripPreferenceEdit.HoverFile]=StripPreferenceEdit.Flag(hoverChoice.IsChecked==true)' in strip and 'if(!hoverMenus||pinned||closed||!IsEnabled)return;' in strip
 assert 'CornerRadius=transparent?StripFluentStyle.FlyoutRadius:new CornerRadius(0)' in strip
 assert 'if(!adaptiveCopy&&!recoveryWindow&&flyout.AllowsTransparency' in strip
 print("PASS: targeted docking protection, bounded idle, idempotent pending opening, configurable hover and transparent rounded popups")

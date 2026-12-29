@@ -14,7 +14,7 @@ namespace VKiPT.Utilities
     internal sealed class StripView : UserControl, IDisposable
     {
         private static Brush B(string hex) => (Brush)new BrushConverter().ConvertFromString(hex);
-        private readonly Brush PopupSurface;
+        private readonly Brush PopupSurface, CheckOnAccent;
         private readonly ControlTemplate buttonTemplate;
         private Brush Surface=B("#E5E8EB"), ButtonFill;
         private readonly bool darkTheme,adaptiveCopy,recoveryWindow;
@@ -79,7 +79,8 @@ namespace VKiPT.Utilities
             var palette=FluentTheme.Make(dark);
             Surface=SystemParameters.HighContrast?SystemColors.ControlBrush:B(dark?"#414D5E":"#E5E8EB");
             ButtonFill=StripFluentStyle.SubtleFill(Surface,dark);
-            PopupSurface=StripFluentStyle.BrushOf(palette.Card);
+            PopupSurface=SystemParameters.HighContrast?SystemColors.ControlBrush:StripFluentStyle.BrushOf(palette.Card);
+            CheckOnAccent=SystemParameters.HighContrast?SystemColors.HighlightTextBrush:StripFluentStyle.BrushOf(palette.OnAccent);
             Ink=StripFluentStyle.BrushOf(palette.Text);
             Muted=StripFluentStyle.BrushOf(palette.Text2);
             BorderBrushSoft=StripFluentStyle.BrushOf(palette.CtlBorder);
@@ -112,16 +113,18 @@ namespace VKiPT.Utilities
             service=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
             Grid.SetColumn(service,2); topGrid.Children.Add(service);
             var move=Button("⇅",Muted,Surface);move.ToolTip="Переместить вверх / вниз";
-            move.Click+=(s,e)=>{CloseMenu();if(MoveRequested!=null)MoveRequested(!top);else{top=!top;StripLocal.SaveTop(top);LayoutChanged?.Invoke();}};
+            move.Click+=(s,e)=>{CloseMenu();if(MoveRequested!=null)MoveRequested(!top);else if(SaveMenuPreferences(
+                new Dictionary<string,string>{{StripPreferenceEdit.LegacyPositionFile,StripPreferenceEdit.Position(!top)}}))
+                {top=!top;LayoutChanged?.Invoke();}};
             move.ToolTip=showTasks&&showVisibility?"Переместить обе ленты; раздельное положение — в настройках":"Переместить эту ленту вверх / вниз";
             if(!recoveryWindow)service.Children.Add(move);
             densityButton=Button("Размер",Muted,Surface);
             densityButton.Click+=(s,e)=>{
                 CloseMenu();
-                density=density==StripDensity.Standard?StripDensity.Compact:
+                var nextDensity=density==StripDensity.Standard?StripDensity.Compact:
                     density==StripDensity.Compact?StripDensity.Minimal:StripDensity.Standard;
-                StripLocal.SaveDensity(density);
-                ApplyDensity();
+                if(!SaveMenuPreferences(new Dictionary<string,string>{{StripPreferenceEdit.DensityFile,nextDensity.ToString()}}))return;
+                density=nextDensity;ApplyDensity();
                 CommandStripSession.ReloadSettings();
                 StripLocal.Log("Density "+density);
             };
@@ -470,27 +473,39 @@ namespace VKiPT.Utilities
             if(all.Count>50)stack.Children.Add(Label("Ещё "+(all.Count-50)+" — в полном списке",Muted));
             return FluentScroll.Create(stack,PopupSurface,BorderBrushSoft,Accent,380);
         }
+        private CheckBox MenuCheck(string text,bool value,Thickness margin)=>
+            StripCheckBoxStyle.Create(text,value,PopupSurface,Ink,BorderBrushSoft,
+                SystemParameters.HighContrast?SystemColors.HighlightBrush:Accent,CheckOnAccent,margin);
+        private bool SaveMenuPreferences(Dictionary<string,string> changes,StripPreferenceEdit edit=null)=>
+            StripLocal.TrySaveUserPreferences(changes,edit,Window.GetWindow(this));
         private FrameworkElement SettingsMenu()
         {
-            var stack=MenuHeader("Настройки командной строки");
+            var stack=MenuHeader("Настройки мультиленты");
+            StripPreferenceEdit edit;
+            try{edit=StripLocal.EditPreferences();}
+            catch(Exception ex){stack.Children.Add(Label("Не удалось прочитать настройки: "+ex.Message,Red));return stack;}
+            var storedHidden=edit.Hidden;
             void PositionChoice(bool taskSection,string label)
             {
-                bool position=StripLocal.LoadTop(taskSection);
+                bool position=edit.Top(taskSection);
                 var choice=Button(label+": "+(position?"сверху":"снизу"),Ink,Surface);
                 choice.ToolTip="Изменить положение этой ленты";
-                choice.Click+=(s,e)=>{StripLocal.SaveTop(taskSection,!position);CloseMenu();CommandStripSession.ReloadSettings();};
+                choice.Click+=(s,e)=>{
+                    var name=taskSection?StripPreferenceEdit.TaskPositionFile:StripPreferenceEdit.VisibilityPositionFile;
+                    if(SaveMenuPreferences(new Dictionary<string,string>{{name,StripPreferenceEdit.Position(!position)}},edit))
+                    {CloseMenu();CommandStripSession.ReloadSettings();}
+                };
                 stack.Children.Add(choice);
             }
             if(!recoveryWindow&&showTasks)PositionChoice(true,"Задачи");
             if(!recoveryWindow&&showVisibility)PositionChoice(false,"Видимость");
-            var mode=Button(fullLists?"Список: полный":"Список: компактный",Accent,Surface);
+            var mode=Button(edit.FullLists?"Список: полный":"Список: компактный",Accent,Surface);
             mode.Click+=(s,e)=>{
-                fullLists=!fullLists;StripLocal.Save("command-strip-list.txt",fullLists?"full":"compact");
-                mode.Content=fullLists?"Список: полный":"Список: компактный";
+                if(SaveMenuPreferences(new Dictionary<string,string>{{StripPreferenceEdit.ListFile,edit.FullLists?"compact":"full"}},edit))
+                {CloseMenu();CommandStripSession.ReloadSettings();}
             };
             if(showVisibility)stack.Children.Add(mode);
-            var hoverChoice=new CheckBox{Content="Открывать меню при наведении",Foreground=Ink,
-                IsChecked=StripLocal.LoadHoverMenus(),Margin=new Thickness(5,3,5,3)};
+            var hoverChoice=MenuCheck("Открывать меню при наведении",edit.Hover,new Thickness(5,3,5,3));
             stack.Children.Add(hoverChoice);
             stack.Children.Add(Label("Показывать на ленте",Ink,true));
             var choices=new Dictionary<string,string>();
@@ -506,7 +521,7 @@ namespace VKiPT.Utilities
                 choices["temporary-view"]="Временный вид";
                 choices["vis-settings"]="Настройки видимости";
             }
-            var draft=new HashSet<string>(hiddenButtons,StringComparer.Ordinal);
+            var draft=new HashSet<string>(storedHidden,StringComparer.Ordinal);
             var choicesBoxes=new List<CheckBox>();
             var bulkChoices=new WrapPanel();
             var chooseAll=Button("ВКЛ все",Accent,Surface);
@@ -518,18 +533,16 @@ namespace VKiPT.Utilities
             foreach(var entry in choices)
             {
                 var key=entry.Key;
-                var box=new CheckBox{Content=entry.Value,Foreground=Ink,IsChecked=!hiddenButtons.Contains(key),Margin=new Thickness(5,3,5,3)};
+                var box=MenuCheck(entry.Value,!storedHidden.Contains(key),new Thickness(5,3,5,3));
                 box.Checked+=(s,e)=>draft.Remove(key);
                 box.Unchecked+=(s,e)=>draft.Add(key);
                 choicesBoxes.Add(box);stack.Children.Add(box);
             }
             var apply=Button("Применить",Accent,BlueBg);
             apply.Click+=(s,e)=>{
-                var saved=StripLocal.LoadHiddenButtons();
-                foreach(var key in choices.Keys){if(draft.Contains(key))saved.Add(key);else saved.Remove(key);}
-                StripLocal.SaveHiddenButtons(saved,choices.ContainsKey("quick-favorites"));
-                StripLocal.SaveHoverMenus(hoverChoice.IsChecked==true);
-                CloseMenu();CommandStripSession.ReloadSettings();
+                var changes=edit.HiddenChanges(choices.Keys.Select(key=>new KeyValuePair<string,bool>(key,!draft.Contains(key))));
+                changes[StripPreferenceEdit.HoverFile]=StripPreferenceEdit.Flag(hoverChoice.IsChecked==true);
+                if(SaveMenuPreferences(changes,edit)){CloseMenu();CommandStripSession.ReloadSettings();}
             };
             stack.Children.Add(apply);
             return FluentScroll.Create(stack,PopupSurface,BorderBrushSoft,Accent,600);
@@ -579,7 +592,7 @@ namespace VKiPT.Utilities
             var all=Button("Выбрать найденные",Ink,Surface);
             var clear=Button("Снять выбор",Ink,Surface);
             var refresh=Button("Обновить",Accent,Surface);
-            var onlyFavorites=new CheckBox{Content="Только избранное",Foreground=Ink,Margin=new Thickness(4),VerticalAlignment=VerticalAlignment.Center};
+            var onlyFavorites=MenuCheck("Только избранное",false,new Thickness(4));
             tools.Children.Add(all);tools.Children.Add(clear);tools.Children.Add(refresh);
             if(systems)tools.Children.Add(onlyFavorites);
             var list=new StackPanel();
@@ -608,9 +621,9 @@ namespace VKiPT.Utilities
             var presetActions=new WrapPanel();
             var saveGroup=Button("Сохранить группу",Ink,Surface);
             var saveProfile=Button("Сохранить профиль",Accent,Surface);
-            var extendedProfile=new CheckBox{Content=Label("В профиль добавить категории и фильтры",Ink),Foreground=Ink,Margin=new Thickness(3)};
+            var extendedProfile=MenuCheck("В профиль добавить категории и фильтры",false,new Thickness(3));
             extendedProfile.ToolTip="Сохраняются флажки видимости категорий и назначенных фильтров; не графика и не шаблоны.";
-            var includeWorksets=new CheckBox{Content=Label("В профиль добавить рабочие наборы",Ink),Foreground=Ink,Margin=new Thickness(3)};
+            var includeWorksets=MenuCheck("В профиль добавить рабочие наборы",false,new Thickness(3));
             includeWorksets.ToolTip="Сохраняется состояние на этом виде: видимый, скрытый или «Использовать глобальную настройку». Открытие и закрытие рабочих наборов не меняется.";
             var removePreset=Button("Удалить",Muted,Surface);
             var applyProfile=Button("Применить профиль",Accent,BlueBg);
@@ -823,8 +836,8 @@ namespace VKiPT.Utilities
             StripFluentStyle.StyleSearch(search,PopupSurface,Ink,BorderBrushSoft,Accent);
             stack.Children.Add(search);
             var modes=new WrapPanel();stack.Children.Add(modes);
-            var only=new CheckBox{Content="Избранное",Foreground=Ink,IsChecked=favoritesOnly,Margin=new Thickness(4)};
-            var recentOnly=new CheckBox{Content="Недавние запросы",Foreground=Ink,Margin=new Thickness(4)};
+            var only=MenuCheck("Избранное",favoritesOnly,new Thickness(4));
+            var recentOnly=MenuCheck("Недавние запросы",false,new Thickness(4));
             var refresh=Button("Обновить",Accent,Surface);
             modes.Children.Add(only);modes.Children.Add(recentOnly);modes.Children.Add(refresh);
             var status=Label("Чтение команд…",Muted);stack.Children.Add(status);
@@ -950,7 +963,7 @@ namespace VKiPT.Utilities
             StripFluentStyle.StyleSearch(search,PopupSurface,Ink,BorderBrushSoft,Accent);
             stack.Children.Add(search);
             var tools=new WrapPanel();stack.Children.Add(tools);
-            var only=new CheckBox{Content="Только избранное",Foreground=Ink,IsChecked=true,Margin=new Thickness(4)};
+            var only=MenuCheck("Только избранное",true,new Thickness(4));
             var refresh=Button("Обновить",Accent,Surface);
             tools.Children.Add(only);tools.Children.Add(refresh);
             var status=Label("Чтение видов…",Muted);stack.Children.Add(status);

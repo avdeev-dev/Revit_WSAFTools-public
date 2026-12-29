@@ -33,6 +33,23 @@ namespace VKiPT.Utilities
         }
         internal static string Read(string name){try{return File.ReadAllText(Path.Combine(Folder,name)).Trim();}catch{return "";}}
         internal static void Save(string name,string value){try{Directory.CreateDirectory(Folder);File.WriteAllText(Path.Combine(Folder,name),value);}catch(Exception ex){Log("Settings: "+ex.GetType().Name);}}
+        internal static StripPreferenceEdit EditPreferences()=>new StripPreferenceEdit(Folder,AttachedFile);
+        internal static bool TrySaveUserPreferences(Dictionary<string,string> changes,StripPreferenceEdit edit=null,System.Windows.Window owner=null)
+        {
+            try{(edit??EditPreferences()).Save(changes);return true;}
+            catch(Exception ex)
+            {
+                Log("User settings not saved: "+ex.Message);
+                string error="Не удалось сохранить выбранные настройки. "+ex.Message;
+                try
+                {
+                    if(owner!=null)System.Windows.MessageBox.Show(owner,error,"Настройки мультиленты",System.Windows.MessageBoxButton.OK,System.Windows.MessageBoxImage.Warning);
+                    else System.Windows.MessageBox.Show(error,"Настройки мультиленты",System.Windows.MessageBoxButton.OK,System.Windows.MessageBoxImage.Warning);
+                }
+                catch(Exception notificationError){Log("Settings notification: "+notificationError.GetType().Name);}
+                return false;
+            }
+        }
         // A per-process marker survives a crash while Revit's internal grid is modified.
         // Another concurrently running Revit instance must never have its marker deleted.
         private static string CurrentAttachmentMarker
@@ -133,19 +150,16 @@ namespace VKiPT.Utilities
         internal static bool InitialAttached=>RecoverAttachedPreference();
         internal static HashSet<string> LoadHiddenButtons()
         {
-            var hidden=QuickCommandPreferences.HiddenButtons(Read("command-strip-hidden.txt"),Read("command-strip-search-enabled.txt")=="1");
-            // Do not change the stored preference: search can be restored in a future version.
-            hidden.Add("quick-commands");
-            if(Read("command-strip-favorites-enabled.txt")!="1")hidden.Add("quick-favorites");
-            hidden.Add("quick-links");return hidden;
+            return StripPreferenceEdit.EffectiveHidden(Read("command-strip-hidden.txt"),Read("command-strip-favorites-enabled.txt")=="1");
         }
         internal static void SaveHiddenButtons(HashSet<string> hidden,bool favoritesEdited=false)
         {
-            var stored=new HashSet<string>(hidden,StringComparer.Ordinal);
-            // The disabled search control is not a user setting in this version.
-            if(!Read("command-strip-hidden.txt").Split('|').Contains("quick-commands"))stored.Remove("quick-commands");
-            Save("command-strip-hidden.txt",string.Join("|",stored.OrderBy(x=>x)));
-            if(favoritesEdited)Save("command-strip-favorites-enabled.txt",hidden.Contains("quick-favorites")?"0":"1");
+            // Compatibility for any older internal caller. Do not write forced
+            // unavailable controls into persistent preferences.
+            var edit=EditPreferences();
+            var visible=edit.Hidden.Union(hidden).Where(k=>k!="quick-favorites"||favoritesEdited)
+                .Select(k=>new KeyValuePair<string,bool>(k,!hidden.Contains(k)));
+            TrySaveUserPreferences(edit.HiddenChanges(visible),edit);
         }
         internal static bool LoadHoverMenus()=>AdaptiveLayoutPolicy.HoverEnabled(Read("command-strip-hover-menus.txt"));
         internal static void SaveHoverMenus(bool value)=>Save("command-strip-hover-menus.txt",value?"1":"0");
@@ -197,12 +211,23 @@ namespace VKiPT.Utilities
         internal static bool AdaptiveAllowed=>!(AppDomain.CurrentDomain.GetData(FaultKey) is bool faulted&&faulted);
         internal static bool AdaptiveRequested=>AdaptiveAllowed&&RequestedPreference;
         internal static bool AttachedPreference=>RequestedPreference;
+        internal static bool PrepareAdaptivePreference(bool? value)
+        {
+            // Do not touch the native document host if the preference is unchanged.
+            // Turning off attachment must first confirm safe native restoration.
+            return !value.HasValue||value.Value||!RequestedPreference||SuspendAdaptiveForNativeOperation();
+        }
+        internal static void ApplySavedAdaptivePreference(bool? value)
+        {
+            if(value.HasValue)adaptiveRequested=value.Value;
+            ReloadSettings();
+        }
         internal static void SetAdaptiveRequested(bool value)
         {
-            if(!value&&!SuspendAdaptiveForNativeOperation())return;
-            adaptiveRequested=value;
-            StripLocal.Save(StripLocal.AttachedFile,value?"1":"0");
-            ReloadSettings();
+            if(!PrepareAdaptivePreference(value))return;
+            if(StripLocal.TrySaveUserPreferences(new Dictionary<string,string>{{StripLocal.AttachedFile,StripPreferenceEdit.Flag(value)}}))
+                ApplySavedAdaptivePreference(value);
+            else if(!value)RequestAdaptiveIdle();
         }
         // May be called from a dispatcher exception handler: set a flag only, never touch WPF here.
         internal static void MarkAdaptiveFaulted()=>AppDomain.CurrentDomain.SetData(FaultKey,true);
@@ -395,9 +420,11 @@ namespace VKiPT.Utilities
             var v=new StripView(owner==IntPtr.Zero?ui.MainWindowHandle:owner,dark,native,tasks,visibility,taskSection,visibilitySection,atTop,adaptiveCompact,adaptiveCopy);
             v.CloseRequested+=()=>RequestClose(taskSection,visibilitySection);
             v.MoveRequested+=position=>{
-                if(taskSection)StripLocal.SaveTop(true,position);
-                if(visibilitySection)StripLocal.SaveTop(false,position);
-                dirty=true;
+                var changes=new Dictionary<string,string>();
+                if(taskSection)changes[StripPreferenceEdit.TaskPositionFile]=StripPreferenceEdit.Position(position);
+                if(visibilitySection)changes[StripPreferenceEdit.VisibilityPositionFile]=StripPreferenceEdit.Position(position);
+                var settingsOwner=System.Windows.Window.GetWindow(v);
+                if(StripLocal.TrySaveUserPreferences(changes,owner:settingsOwner))dirty=true;
             };
             return v;
         }

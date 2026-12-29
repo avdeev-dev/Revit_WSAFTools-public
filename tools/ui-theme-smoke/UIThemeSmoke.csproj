@@ -16,5 +16,6 @@
     <Compile Include="../../src/Core/Common/FluentTable.cs" Link="FluentTable.cs"/>
     <Compile Include="../../src/Core/Common/FluentScroll.cs" Link="FluentScroll.cs"/>
     <Compile Include="../../src/Core/CommandStrip/StripFluentStyle.cs" Link="StripFluentStyle.cs"/>
+    <Compile Include="../../src/Core/CommandStrip/StripCheckBoxStyle.cs" Link="StripCheckBoxStyle.cs"/>
   </ItemGroup>
 </Project>

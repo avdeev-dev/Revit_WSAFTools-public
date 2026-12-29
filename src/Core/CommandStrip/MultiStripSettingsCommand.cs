@@ -15,13 +15,23 @@ namespace VKiPT.Utilities
         public Result Execute(ExternalCommandData data,ref string message,ElementSet elements)
         {
             if(!CommandStripSession.Enabled||!CommandStripSession.MainMode||!CommandStripSession.PauseAdaptiveForContext())return Result.Cancelled;
+            try{return Show(data);}
+            catch(Exception ex){message=ex.Message;TaskDialog.Show("Настройки мультиленты — ошибка",ex.Message);return Result.Failed;}
+        }
+        private Result Show(ExternalCommandData data)
+        {
             var options=new[]{
                 new[]{"mine","Мои задачи"},new[]{"late","Просрочено"},new[]{"today","Сегодня"},new[]{"chips","Карточки со сроками"},
                 new[]{"new","Новая задача"},new[]{"all","Все задачи"},new[]{"refresh","Обновить задачи"},
                 new[]{"Аннотации","Аннотации"},new[]{"Элементы","Элементы"},new[]{"Связи","Связанные файлы"},new[]{"РН связей","Рабочие наборы"},new[]{"Фильтры","Фильтры"},new[]{"temporary-view","Временный вид"},new[]{"vis-settings","Настройки видимости"}
             };
             options=options.Concat(new[]{new[]{"quick-systems","Системы"},new[]{"quick-favorites","Избранные команды"},new[]{"quick-views","Избранные виды"},new[]{"quick-context","Контекст выделения"}}).ToArray();
-            var hidden=StripLocal.LoadHiddenButtons();
+            bool supported=AdaptiveLayoutPolicy.Supported(data.Application.Application.VersionNumber,data.Application.Application.VersionBuild);
+            // Reading the initial attached preference may perform crash recovery.
+            // Capture the files only after that existing lifecycle step.
+            bool attached=supported&&CommandStripSession.AttachedPreference;
+            var edit=StripLocal.EditPreferences();
+            var hidden=edit.Hidden;
             var d=new FluentDialog(data.Application.MainWindowHandle,"Мультилента — настройки",650,650,470,380);
             var stack=new C.StackPanel();
             FluentChoice Choice(string label,string[] values,int index)
@@ -29,16 +39,16 @@ namespace VKiPT.Utilities
                 var heading=d.Text(label,13,d.Muted);heading.Margin=new W.Thickness(4,5,4,0);stack.Children.Add(heading);
                 var choice=new FluentChoice(d,values,index);stack.Children.Add(choice);return choice;
             }
-            var density=Choice("Высота",new[]{"Стандартный","Компактный","Минимальный"},(int)StripLocal.LoadDensity());
-            var taskPosition=Choice("Лента задач",new[]{"Сверху","Снизу"},StripLocal.LoadTop(true)?0:1);
-            var visPosition=Choice("Лента видимости",new[]{"Сверху","Снизу"},StripLocal.LoadTop(false)?0:1);
-            var lists=Choice("Списки видимости",new[]{"Полный","Компактный"},StripLocal.Read("command-strip-list.txt")=="compact"?1:0);
-            var hover=d.Check("Открывать меню при наведении курсора",StripLocal.LoadHoverMenus());
+            var density=Choice("Высота",new[]{"Стандартный","Компактный","Минимальный"},edit.DensityIndex);
+            var taskPosition=Choice("Лента задач",new[]{"Сверху","Снизу"},edit.Top(true)?0:1);
+            var visPosition=Choice("Лента видимости",new[]{"Сверху","Снизу"},edit.Top(false)?0:1);
+            var lists=Choice("Списки видимости",new[]{"Полный","Компактный"},edit.FullLists?0:1);
+            var hover=d.Check("Открывать меню при наведении курсора",edit.Hover);
             stack.Children.Add(hover);
             C.CheckBox adaptive=null;
-            if(AdaptiveLayoutPolicy.Supported(data.Application.Application.VersionNumber,data.Application.Application.VersionBuild))
+            if(supported)
             {
-                adaptive=d.Check("Закреплять мультиленту в каждом окне вида",CommandStripSession.AttachedPreference);
+                adaptive=d.Check("Закреплять мультиленту в каждом окне вида",attached);
                 stack.Children.Add(adaptive);
                 var safety=d.Text("При сбое закрепления включённые ленты сохраняются: используется резервное плавающее окно. Закрепление использует внутренний интерфейс Revit; возможен сбой Revit.",12,d.Muted);
                 safety.TextWrapping=W.TextWrapping.Wrap;
@@ -59,14 +69,34 @@ namespace VKiPT.Utilities
             var hint=d.Text("Изменения применяются к открытым лентам. Закрытые ленты не открываются автоматически.",12,d.Muted);hint.Margin=new W.Thickness(5);stack.Children.Add(hint);
             d.SetBody(d.Scroll(stack));
             d.SetActions("Применить",()=>{
-                foreach(var entry in checks)if(entry.Value.IsChecked==true)hidden.Remove(entry.Key);else hidden.Add(entry.Key);
-                StripLocal.SaveDensity((StripDensity)density.SelectedIndex);
-                StripLocal.SaveHoverMenus(hover.IsChecked==true);
-                StripLocal.SaveTop(true,taskPosition.SelectedIndex==0);StripLocal.SaveTop(false,visPosition.SelectedIndex==0);
-                StripLocal.Save("command-strip-list.txt",lists.SelectedIndex==0?"full":"compact");
-                StripLocal.SaveHiddenButtons(hidden,checks.ContainsKey("quick-favorites"));
-                if(adaptive!=null)CommandStripSession.SetAdaptiveRequested(adaptive.IsChecked==true);
-                CommandStripSession.ReloadSettings();return true;
+                if(!CommandStripSession.Enabled||!CommandStripSession.MainMode)return false;
+                var changes=edit.HiddenChanges(checks.Select(entry=>new KeyValuePair<string,bool>(entry.Key,entry.Value.IsChecked==true)));
+                changes[StripPreferenceEdit.DensityFile]=StripPreferenceEdit.DensityText(density.SelectedIndex);
+                changes[StripPreferenceEdit.HoverFile]=StripPreferenceEdit.Flag(hover.IsChecked==true);
+                changes[StripPreferenceEdit.TaskPositionFile]=StripPreferenceEdit.Position(taskPosition.SelectedIndex==0);
+                changes[StripPreferenceEdit.VisibilityPositionFile]=StripPreferenceEdit.Position(visPosition.SelectedIndex==0);
+                changes[StripPreferenceEdit.ListFile]=lists.SelectedIndex==0?"full":"compact";
+                bool? requested=adaptive==null||adaptive.IsChecked==attached?(bool?)null:adaptive.IsChecked==true;
+                if(requested.HasValue)changes[edit.AttachedFile]=StripPreferenceEdit.Flag(requested.Value);
+                try
+                {
+                    if(!CommandStripSession.PrepareAdaptivePreference(requested))
+                        throw new InvalidOperationException("Revit не подтвердил снятие закрепления. Настройки не изменены.");
+                    if(!StripLocal.TrySaveUserPreferences(changes,edit,d))
+                    {
+                        // Do not reload possibly partial files from an unverified
+                        // rollback. The previous request remains in memory.
+                        if(requested==false)CommandStripSession.RequestAdaptiveIdle();
+                        return false;
+                    }
+                    CommandStripSession.ApplySavedAdaptivePreference(requested);
+                    return true;
+                }
+                catch(Exception ex)
+                {
+                    System.Windows.MessageBox.Show(d,ex.Message,"Настройки мультиленты",W.MessageBoxButton.OK,W.MessageBoxImage.Warning);
+                    return false;
+                }
             });
             return d.ShowDialog()==true?Result.Succeeded:Result.Cancelled;
         }

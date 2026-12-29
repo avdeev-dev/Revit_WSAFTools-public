@@ -93,7 +93,9 @@ assert "if($CompileOnly)" in build and build.index("if($CompileOnly)") < build.i
 print("PASS: ordinary pushes remain compile-only; package candidates require explicit dispatch or commit marker")
 
 assert 'new Dictionary<uint,RevitCommandId>()' in app
-assert 'LoadHiddenButtons()' in strip and 'SaveHiddenButtons(saved,choices.ContainsKey("quick-favorites"))' in strip
+preferences=read("src/Core/CommandStrip/StripPreferenceEdit.cs")
+assert 'LoadHiddenButtons()' in strip and 'edit.HiddenChanges(choices.Keys.Select' in strip and 'SaveMenuPreferences(changes,edit)' in strip
+assert 'pair.Key=="quick-commands"||pair.Key=="quick-links"' in preferences and 'changes[FavoritesFile]' in preferences
 assert 'if(!searchEnabled)hidden.Add("quick-commands")' in read("src/Core/CommandStrip/QuickCommandPreferences.cs")
 assert 'profile.Scope!=doc.ProjectInformation?.UniqueId' in app
 assert 'if(!v.IsTemporaryViewPropertiesModeEnabled())' in app

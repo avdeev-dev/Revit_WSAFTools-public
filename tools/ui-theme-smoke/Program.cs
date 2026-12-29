@@ -11,7 +11,7 @@ namespace VKiPT.Utilities
     // Tests explicitly inject the palette; this stub never contacts Revit.
     internal static class FluentTheme { internal static bool RevitDark()=>false; }
 }
-internal static class Program
+internal static partial class Program
 {
     private static void Require(bool result,string name)
     {
@@ -129,6 +129,12 @@ internal static class Program
                 d.Close();
                 Console.WriteLine("PASS "+(dark?"dark":"light")+" — native WPF templates, selection, editing, popup and disabled states");
                 CheckLayout(dark);
+                CheckInteractionMatrix(dark);
+                CheckStripCheckbox(dark);
+                CheckDataGridEditing(dark);
+                CheckNativeScroll(dark);
+                foreach(double scale in new[]{1.0,1.25,1.5,2.0})CheckDialogLayoutMatrix(dark,scale);
+                CheckModalFooter(dark);
             }
             app.Shutdown();return 0;
         }

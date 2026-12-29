@@ -70,16 +70,19 @@ namespace VKiPT.Utilities
         // All WFAS settings windows using this helper serialize their writes.
         // Old Loader reads individual files, not a transactional manifest; a
         // process termination between replacements is not globally atomic.
-        internal static void Save(IEnumerable<SettingsWrite> writes, Action<int> beforeCommit = null)
+        internal static void Save(IEnumerable<SettingsWrite> writes, Action<int> beforeCommit = null, IEnumerable<SettingsSnapshot> readChecks = null)
         {
             var list = writes.ToList();
+            var guards=(readChecks??Enumerable.Empty<SettingsSnapshot>()).ToList();
             if(list.Select(w=>w.Snapshot.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=list.Count)
                 throw new InvalidOperationException("Повторяющийся файл настроек.");
+            if(guards.Any(g=>list.Any(w=>string.Equals(g.Path,w.Snapshot.Path,StringComparison.OrdinalIgnoreCase))))
+                throw new InvalidOperationException("Файл одновременно указан для записи и контрольного чтения.");
             if(list.Count==0)return;
             // Ribbon settings use the canonical directory, QAT its independent
             // legacy directory. Hold a same-directory lock for this batch.
             var folder=System.IO.Path.GetDirectoryName(list[0].Snapshot.Path);
-            if(list.Any(w=>!string.Equals(System.IO.Path.GetDirectoryName(w.Snapshot.Path),folder,StringComparison.OrdinalIgnoreCase)))
+            if(list.Select(w=>w.Snapshot).Concat(guards).Any(w=>!string.Equals(System.IO.Path.GetDirectoryName(w.Path),folder,StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException("Файлы одного набора должны находиться в одном каталоге.");
             Directory.CreateDirectory(folder);
             var lockPath=System.IO.Path.Combine(folder,".wfas-settings-write.lock");
@@ -90,14 +93,19 @@ namespace VKiPT.Utilities
                 catch(IOException) when(attempt<24){Thread.Sleep(40);}
             }
             if(gate==null)throw new IOException("Настройки сохраняются в другом окне. Повторите попытку.");
-            using(gate)SaveLocked(list,beforeCommit);
+            using(gate)SaveLocked(list,beforeCommit,guards);
         }
 
-        private static void SaveLocked(List<SettingsWrite> writes, Action<int> beforeCommit)
+        private static void SaveLocked(List<SettingsWrite> writes, Action<int> beforeCommit,List<SettingsSnapshot> guards)
         {
             var stages = new List<Stage>();
+            void VerifyGuards()
+            {
+                if(guards.Any(g=>!g.IsCurrent()))throw new IOException("Связанные настройки изменились после открытия окна. Откройте настройки заново.");
+            }
             try
             {
+                VerifyGuards();
                 foreach(var w in writes)
                 {
                     if(!w.Snapshot.IsCurrent())throw new IOException("Настройки изменились после открытия окна. Откройте настройки заново.");
@@ -109,11 +117,13 @@ namespace VKiPT.Utilities
                     using(var stream=new FileStream(s.Temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
                     {stream.Write(w.Bytes,0,w.Bytes.Length);stream.Flush(true);}
                 }
+                VerifyGuards();
                 foreach(var w in writes)if(!w.Snapshot.IsCurrent())throw new IOException("Настройки изменились после открытия окна.");
                 for(int i=0;i<stages.Count;i++)
                 {
                     var s=stages[i];var w=s.Write;
                     beforeCommit?.Invoke(i);
+                    VerifyGuards();
                     if(!w.Snapshot.IsCurrent())throw new IOException("Настройки были изменены другой программой.");
                     if(w.Snapshot.Original!=null)File.Replace(s.Temp,w.Snapshot.Path,s.Backup);
                     else File.Move(s.Temp,w.Snapshot.Path);
@@ -123,6 +133,7 @@ namespace VKiPT.Utilities
                     if(!SettingsSnapshot.Same(w.Bytes,SettingsSnapshot.ReadOptional(w.Snapshot.Path)))
                         throw new IOException("Не удалось подтвердить сохранение "+System.IO.Path.GetFileName(w.Snapshot.Path)+".");
                 }
+                VerifyGuards();
             }
             catch(Exception original)
             {

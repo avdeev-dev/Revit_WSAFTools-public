@@ -26,7 +26,11 @@ namespace VKiPT.Utilities
         private static Binding Parent(string name)=>new Binding(name){RelativeSource=new RelativeSource(RelativeSourceMode.TemplatedParent)};
         internal static ControlTemplate ButtonTemplate(Brush accent)
         {
+#if WFAS_LOADER
             var frame=new FrameworkElementFactory(typeof(Border));
+#else
+            var frame=new FrameworkElementFactory(typeof(Border),"ButtonSurface");
+#endif
             frame.SetValue(Border.CornerRadiusProperty,ControlRadius);
             frame.SetBinding(Border.BackgroundProperty,Parent("Background"));
             frame.SetBinding(Border.BorderBrushProperty,Parent("BorderBrush"));
@@ -40,7 +44,13 @@ namespace VKiPT.Utilities
             var hover=new Trigger{Property=UIElement.IsMouseOverProperty,Value=true};
             hover.Setters.Add(new Setter(UIElement.OpacityProperty,0.86));template.Triggers.Add(hover);
             var focus=new Trigger{Property=UIElement.IsKeyboardFocusedProperty,Value=true};
-            focus.Setters.Add(new Setter(Control.BorderBrushProperty,accent));template.Triggers.Add(focus);
+#if WFAS_LOADER
+            focus.Setters.Add(new Setter(Control.BorderBrushProperty,accent));
+#else
+            // Surface setter wins even when the button itself has a local BorderBrush.
+            focus.Setters.Add(new Setter(Border.BorderBrushProperty,accent,"ButtonSurface"));
+#endif
+            template.Triggers.Add(focus);
             var press=new Trigger{Property=ButtonBase.IsPressedProperty,Value=true};press.Setters.Add(new Setter(UIElement.OpacityProperty,0.82));template.Triggers.Add(press);
             var disabled=new Trigger{Property=UIElement.IsEnabledProperty,Value=false};disabled.Setters.Add(new Setter(UIElement.OpacityProperty,0.5));template.Triggers.Add(disabled);
             return template;
@@ -70,7 +80,14 @@ namespace VKiPT.Utilities
             frame.AppendChild(content);
             var template=new ControlTemplate(typeof(TextBox)){VisualTree=frame};
             var focus=new Trigger{Property=UIElement.IsKeyboardFocusWithinProperty,Value=true};
-            focus.Setters.Add(new Setter(Control.BorderBrushProperty,accent));template.Triggers.Add(focus);
+#if WFAS_LOADER
+            focus.Setters.Add(new Setter(Control.BorderBrushProperty,accent));
+#else
+            // StyleSearch sets BorderBrush locally; painting the surface avoids
+            // the local-value precedence that hid the keyboard focus indicator.
+            focus.Setters.Add(new Setter(Border.BorderBrushProperty,accent,"InputSurface"));
+#endif
+            template.Triggers.Add(focus);
             var disabled=new Trigger{Property=UIElement.IsEnabledProperty,Value=false};
             disabled.Setters.Add(new Setter(UIElement.OpacityProperty,0.55));template.Triggers.Add(disabled);
             return template;
