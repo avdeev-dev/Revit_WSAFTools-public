@@ -21,6 +21,22 @@ registry_source = (root / "src/Shared/ToolsRegistryCatalog.cs").read_text(encodi
 experimental = re.search(r'Experimental\s*=\s*new HashSet<string>[^;]*;', registry_source, re.S)
 if not experimental or '"SystemLegend"' in experimental.group(0):
     raise SystemExit("SystemLegend must be a working tool, not Experimental")
+# Retired Fish must not register in either mode, even through stale shortcuts.
+assert 'CreateRibbonPanel(TabName, "Рыба для схем")' not in app_source
+assert 'Button("VKiPT_Fish"' not in app_source
+assert '"Рыба для схем"' not in test_panels.group(0)
+assert '"Fish"' not in experimental.group(0)
+retired = re.search(r'Retired\s*=\s*new HashSet<string>[^;]*;', registry_source, re.S)
+assert retired and '"Fish"' in retired.group(0)
+assert 'TargetType=="VKiPT.Utilities.FishCommand"||App.IsRetiredFeature(TargetType)' in app_source
+assert '!string.Equals(id,"VKiPT_Fish",StringComparison.OrdinalIgnoreCase)' in app_source
+fish = (root / "src/Core/Fish/FishCommand.cs").read_text(encoding="utf-8-sig")
+entry = fish.split("public Result Execute(", 1)[1].split("private Result ExecuteEnabled(", 1)[0]
+assert "return Result.Cancelled;" in entry and "FishService.Build" not in entry and "new FishForm" not in entry
+assert "FishService.Build" in fish and "new FishForm" in fish
+assert '"VKiPT.Utilities.FishCommand"' in (root / "src/Loader/CoreLoader.cs").read_text(encoding="utf-8-sig")
+assert '!string.Equals(name,"VKiPT_Fish",StringComparison.OrdinalIgnoreCase)' in (root / "src/Core/Security/Permissions.cs").read_text(encoding="utf-8-sig")
+print("PASS retired Fish registration, stale shortcuts and compatible Core cancellation")
 for category in ("OST_PipeCurves", "OST_PipeFitting", "OST_PipeAccessory"):
     if category not in insulation_source:
         raise SystemExit("Auto-insulation system list is missing model category: " + category)

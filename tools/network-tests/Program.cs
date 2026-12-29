@@ -231,5 +231,6 @@ static class Program
         LegendPlacementGuardTests.Run(Check);
         OpeningBoxBoundsTests.Run(Check);
         VfScopePolicyTests.Run(Check);
+        RetiredFishTests.Run(Check);
     }
 }

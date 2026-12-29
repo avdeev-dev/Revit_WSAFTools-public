@@ -162,7 +162,7 @@ namespace VKiPT.Utilities
                 case "Зазоры": return "purple";
                 case "Вид": case "Фильтры видов": return "teal";
                 case "Условные обозначения": case "Оформление": case "Листы и виды": return "gold";
-                case "Расстановка отверстий": case "Рыба для схем": return "orange";
+                case "Расстановка отверстий": return "orange";
                 case "Инструменты": case "Связанные файлы": return "indigo";
                 default: return "";
             }

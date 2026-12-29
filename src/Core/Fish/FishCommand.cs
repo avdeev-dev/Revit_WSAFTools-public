@@ -16,6 +16,15 @@ namespace VKiPT.Utilities
 
         public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
         {
+            // Retain the public command type for older Loader compatibility, but
+            // never open the dialog or change the model while the tool is retired.
+            TaskDialog.Show(Title, "Инструмент временно отключён.");
+            return Result.Cancelled;
+        }
+
+        // Preserved implementation for a future, explicitly approved reactivation.
+        private Result ExecuteEnabled(ExternalCommandData data, ref string message, ElementSet elements)
+        {
             UIDocument uidoc = data.Application.ActiveUIDocument;
             Document doc = uidoc?.Document;
             if (doc == null || doc.IsFamilyDocument) { TaskDialog.Show(Title, "Откройте проект."); return Result.Cancelled; }

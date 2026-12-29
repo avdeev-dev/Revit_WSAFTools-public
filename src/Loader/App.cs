@@ -247,11 +247,7 @@ namespace VKiPT.Utilities.Loader
             app.Idling += RegisterContextMenuOnce;
 #endif
 
-            // ===== Рыба для схем: принципиальная схема ВК по помещениям связей АР
-            RibbonPanel fish = app.CreateRibbonPanel(TabName, "Рыба для схем");
-            fish.AddItem(Button("VKiPT_Fish", "Рыба\nдля схем", asm, typeof(FishCommand), "fish",
-                "Помещения из связей АР — по этажам, только уникальные наименования; отметьте нужные. Создаётся чертёжный вид: контур здания, " +
-                "корпусов и паркинга линиями (по координатам модели, упрощённо, с арками и проездами) и кубики помещений семейства SMNX_DC_ВК_т_Помещение."));
+            // Рыба для схем временно отключена; исходники и legacy proxy сохранены.
 
             // --- Блок 12: Фильтры видов (+ 10 быстрых кнопок)
             RibbonPanel vf = app.CreateRibbonPanel(TabName, "Фильтры видов");
@@ -369,7 +365,6 @@ namespace VKiPT.Utilities.Loader
             ["Условные обозначения"] = "Таблица условных обозначений трубопроводных систем выбранного вида: обозначение, наименование и линия цвета системы.",
             ["Инструменты"] = "Ленты задач и видимости, общие настройки мультиленты и приближение к выбранным элементам.",
             ["Зазоры"] = "Задание, автоматическое выставление и отображение межосевого расстояния труб.",
-            ["Рыба для схем"] = "Заготовка принципиальной схемы ВК: этажи, корпуса, паркинг и выбранные помещения из связей АР на чертёжном виде.",
             ["Фильтры видов"] = "Видимость связей и категорий, 10 быстрых кнопок с настройками вида, быстрое создание фильтров видов.",
             ["Задачи"] = "Личные и общие задачи со сроками и напоминаниями, с привязкой к видам, листам и элементам модели.",
             ["Настройки"] = "Настройки плагина: какие блоки показывать на ленте, подсказки при наведении курсора, сведения о версии, обновления и путь к папке обновлений."
@@ -498,7 +493,7 @@ namespace VKiPT.Utilities.Loader
         internal static bool TestMode => AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.TestMode") is bool test && test;
         static bool _stopExperimental;
         static readonly HashSet<string> TestPanels = new HashSet<string>(StringComparer.Ordinal)
-        { "Связанные файлы", "Сети — тест", "Расстановка отверстий", "Оформление", "Рыба для схем" };
+        { "Связанные файлы", "Сети — тест", "Расстановка отверстий", "Оформление" };
         static ToolRegistry _toolsRegistry;
 
         static void InitializeToolsRegistry()
@@ -650,7 +645,7 @@ namespace VKiPT.Utilities.Loader
         }
 
         internal static bool CanUse(string target) => _toolsRegistry == null || _toolsRegistry.CanExecute(FeatureKeys.Normalize(target), TestMode ? ToolMode.Test : ToolMode.Work, ExperimentalReady);
-        internal static bool ButtonAllowed(string id) => id!=null&&!id.StartsWith("VKiPT_Highlight",StringComparison.OrdinalIgnoreCase)&&id!="VKiPT_RibbonMode"&&id!="VKiPT_Check"&&id!="VKiPT_Clear"&&id!="VKiPT_CheckSplit"&&id!="VKiPT_LowHeight"&&id!="VKiPT_AboveCeiling"&&(!Update2Boundary.Active||(id!="VKiPT_About"&&id!="VKiPT_Rollback"));
+        internal static bool ButtonAllowed(string id) => id!=null&&!id.StartsWith("VKiPT_Highlight",StringComparison.OrdinalIgnoreCase)&&id!="VKiPT_RibbonMode"&&!string.Equals(id,"VKiPT_Fish",StringComparison.OrdinalIgnoreCase)&&id!="VKiPT_Check"&&id!="VKiPT_Clear"&&id!="VKiPT_CheckSplit"&&id!="VKiPT_LowHeight"&&id!="VKiPT_AboveCeiling"&&(!Update2Boundary.Active||(id!="VKiPT_About"&&id!="VKiPT_Rollback"));
 
         // ------------------------------------------------------------ значки под тему Revit (светлая / тёмная)
 
@@ -763,7 +758,7 @@ namespace VKiPT.Utilities.Loader
             if(TargetType=="VKiPT.Utilities.ClearHeightCommand"||TargetType=="VKiPT.Utilities.LowHeightCommand"||TargetType=="VKiPT.Utilities.AbCeilingCommand"){
                 TaskDialog.Show(App.TabName,"Проверки высот и запотолочного пространства перенесены в PBCord.");return Result.Cancelled;
             }
-            if(App.IsRetiredFeature(TargetType)){
+            if(TargetType=="VKiPT.Utilities.FishCommand"||App.IsRetiredFeature(TargetType)){
                 TaskDialog.Show(App.TabName,"Эта функция выведена из эксплуатации и недоступна в текущей версии WFAS_Tools.");
                 return Result.Cancelled;
             }

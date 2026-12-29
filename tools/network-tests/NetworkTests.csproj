@@ -6,4 +6,9 @@
   <ItemGroup><Compile Include="../../src/Core/Legend/LegendPlacementGuard.cs" Link="LegendPlacementGuard.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../src/Core/Openings/OpeningBoxBounds.cs" Link="OpeningBoxBounds.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../src/Core/ViewFilters/VfScopePolicy.cs" Link="VfScopePolicy.cs" /></ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Shared/ToolsRegistry.cs" Link="ToolsRegistry.cs" />
+    <Compile Include="../../src/Shared/ToolsRegistryCatalog.cs" Link="ToolsRegistryCatalog.cs" />
+    <Compile Include="../../src/Shared/FeatureKeys.cs" Link="FeatureKeys.cs" />
+  </ItemGroup>
 </Project>

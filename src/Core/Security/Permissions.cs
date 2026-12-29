@@ -23,8 +23,8 @@ namespace VKiPT.Utilities
         public static AccessRules Refresh() => Load();
         public static void Invalidate() { }
         public static string Key(string command) => FeatureKeys.Normalize(command);
-        public static bool Allowed(string command) => true;
-        internal static bool ButtonAllowed(string name) => name!=null&&!name.StartsWith("VKiPT_Highlight",StringComparison.OrdinalIgnoreCase)&&name!="VKiPT_RibbonMode";
+        public static bool Allowed(string command) => !string.Equals(FeatureKeys.Normalize(command), "Fish", StringComparison.OrdinalIgnoreCase);
+        internal static bool ButtonAllowed(string name) => name!=null&&!name.StartsWith("VKiPT_Highlight",StringComparison.OrdinalIgnoreCase)&&name!="VKiPT_RibbonMode"&&!string.Equals(name,"VKiPT_Fish",StringComparison.OrdinalIgnoreCase);
         public static string Describe() => "Доступны функции установленного релиза.";
         public static string WhoAmI() => "local";
         public static void WriteCache(string text) => throw new NotSupportedException("Правила доступа удалены.");
