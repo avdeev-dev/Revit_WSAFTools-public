@@ -32,7 +32,7 @@ namespace VKiPT.Utilities
         ComboBox _cmbFamily,_cmbType,_cmbVp,_cmbGroupVal,_cmbSetVal;
         TextBox _tbNumber,_tbName,_tbGroup,_tbSet,_nL,_nR,_nT,_nB,_nGap;
         FluentChoice _mode;
-        CheckBox _cbOpen;
+        CheckBox _cbOpen,_cbRepeat;
         bool closed;
         public SheetOptions Options{get;private set;}
         public ViewsToSheetForm(DB.Document doc,List<DB.View> views)
@@ -63,6 +63,9 @@ namespace VKiPT.Utilities
             _cmbType=SheetDialogFields.Combo(window,sheet,"Формат (типоразмер)",Array.Empty<string>());
             _cmbFamily.SelectionChanged+=(o,e)=>FillTypes(null);
             _mode=new FluentChoice(window,new[]{"Все на один лист","Каждый на свой лист","Автоматически по листам"},0);sheet.Children.Add(_mode);
+            _cbRepeat=window.Check("Разрешить повторное размещение легенд и спецификаций",false);
+            _cbRepeat.ToolTip="Только для выбранных легенд и спецификаций. Включите также для спецификаций с фильтрацией по листу: Revit создаёт производные виды. По умолчанию повтор не выполняется.";
+            sheet.Children.Add(_cbRepeat);
             _tbNumber=SheetDialogFields.Edit(window,sheet,"Номер первого листа",SheetsService.SuggestStart(_doc));
             _tbName=SheetDialogFields.Edit(window,sheet,"Имя листа",_views.Count==1?"{view}":_views[0].Name);
             SheetDialogFields.Label(window,sheet,"{view} — имя вида, {n} — номер.");
@@ -99,7 +102,8 @@ namespace VKiPT.Utilities
                 var vals = new SortedSet<string>(StringComparer.CurrentCultureIgnoreCase);
                 foreach (DB.ViewSheet s in new DB.FilteredElementCollector(_doc).OfClass(typeof(DB.ViewSheet)))
                 {
-                    string v = s.LookupParameter(tb.Text.Trim())?.AsString();
+                    var p=SheetsService.UniqueParameter(s,tb.Text);
+                    string v=p?.StorageType==DB.StorageType.String?p.AsString():null;
                     if (!string.IsNullOrWhiteSpace(v)) vals.Add(v);
                 }
                 cmb.Items.Clear();
@@ -117,6 +121,7 @@ namespace VKiPT.Utilities
             Options = new SheetOptions
             {
                 TitleBlockTypeId = tb.Id, NumberStart = _tbNumber.Text.Trim(), NameMask = _tbName.Text.Trim(), OnePerView = (_mode.SelectedIndex==1), AutoSplit = (_mode.SelectedIndex==2), Gap = gap,
+                RepeatMultiPlace = _cbRepeat.IsChecked==true,
                 GroupParam = _tbGroup.Text.Trim(), GroupValue = _cmbGroupVal.Text.Trim(), SetParam = _tbSet.Text.Trim(), SetValue = _cmbSetVal.Text.Trim(),
                 ViewportTypeId = _cmbVp.SelectedIndex > 0 ? _vpTypes[_cmbVp.SelectedIndex - 1].Id : DB.ElementId.InvalidElementId,
                 Open = (_cbOpen.IsChecked==true),

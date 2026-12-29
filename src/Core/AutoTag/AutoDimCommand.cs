@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
@@ -24,15 +25,20 @@ namespace VKiPT.Utilities
             }
             try
             {
+                var initialSelection = new HashSet<ElementId>(uidoc.Selection.GetElementIds());
+                var viewId = plan.Id;
+                var viewUniqueId = plan.UniqueId;
                 AtOptions options;
-                using (var f = new AutoTagForm(doc, plan, uidoc.Selection.GetElementIds().Count, dimensions: true))
+                using (var f = new AutoTagForm(doc, plan, initialSelection.Count, dimensions: true))
                 {
                     if (f.ShowDialog(new WindowWrapper(data.Application.MainWindowHandle)) != DialogResult.OK) return Result.Cancelled;
                     options = f.Options;
                 }
-                var log = AutoTagService.Run(uidoc, plan, options);
+                var current = AutoTagService.RequireContext(data.Application, doc, viewId, viewUniqueId,
+                    options.SelectedOnly ? initialSelection : null);
+                var log = AutoTagService.Run(current, (ViewPlan)current.ActiveView, options, out bool committed);
                 TaskDialog.Show(title, string.Join("\n", log));
-                return Result.Succeeded;
+                return committed ? Result.Succeeded : Result.Cancelled;
             }
             catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
             catch (Exception ex)

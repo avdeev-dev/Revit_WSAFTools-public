@@ -109,6 +109,15 @@ namespace VKiPT.Utilities
                 return s;
             }
 
+            static bool SamePoint(XYZ a,XYZ b)=>a==null?b==null:b!=null&&a.DistanceTo(b)<=U.Mm(0.1);
+
+            public void Verify(IndependentTag t)
+            {
+                var current=Save(t);
+                if(current.Has!=Has||(Has&&(current.Cond!=Cond||!SamePoint(current.End,End)||!SamePoint(current.Elbow,Elbow))))
+                    throw new InvalidOperationException("Revit не сохранил ожидаемое положение выноски марки.");
+            }
+
             public void Restore(IndependentTag t)
             {
                 t.HasLeader=Has;
@@ -125,21 +134,80 @@ namespace VKiPT.Utilities
 
         static void ValidateTags(Document doc,View view,List<IndependentTag> tags,bool completeGroups)
         {
-            if(tags.Any(t=>t==null||!t.IsValidObject||t.OwnerViewId!=view.Id||t.Pinned||t.IsOrphaned))
-                throw new InvalidOperationException("Выберите незакреплённые марки активного вида с действительными ссылками.");
+            if(doc==null||!doc.IsValidObject||doc.IsReadOnly||doc.IsLinked||doc.IsFamilyDocument||
+                view==null||!view.IsValidObject||view.Document!=doc||doc.ActiveView.Id!=view.Id||
+                tags==null||tags.Count==0||tags.Any(t=>t==null||!t.IsValidObject||t.Document!=doc||
+                    t.OwnerViewId!=view.Id||t.Pinned||t.IsOrphaned||t.GroupId!=ElementId.InvalidElementId))
+                throw new InvalidOperationException("Выберите незакреплённые марки активного вида вне групп Revit с действительными ссылками.");
             if(tags.Select(t=>t.Id).Distinct().Count()!=tags.Count||tags.Any(t=>t.TagOrientation!=tags[0].TagOrientation)||
                 (tags[0].TagOrientation!=TagOrientation.Horizontal&&tags[0].TagOrientation!=TagOrientation.Vertical))
                 throw new InvalidOperationException("Выберите разные марки одинаковой ориентации.");
-            if(!completeGroups)return;
-            var selected=new HashSet<ElementId>(tags.Select(t=>t.Id));
-            var groups=new HashSet<string>(tags.Select(GroupData.Read).Where(g=>g!=null).Select(g=>g.Group));
-            if(groups.Count==0)return;
-            foreach(var t in new FilteredElementCollector(doc,view.Id).OfClass(typeof(IndependentTag)).Cast<IndependentTag>())
+            foreach(var t in tags) TagReference(t);
+            if(completeGroups) CheckedGroups(doc,view,tags);
+        }
+
+        static string TagReference(IndependentTag t)
+        {
+            var refs=t.GetTaggedReferences();
+            if(refs==null||refs.Count!=1||refs[0]==null)
+                throw new InvalidOperationException("Выравнивание поддерживает марки с одной действительной ссылкой.");
+            var r=refs[0];
+            var el=t.Document.GetElement(r.ElementId);
+            if(el==null)throw new InvalidOperationException("Не найден элемент марки.");
+            if(el is RevitLinkInstance link)
             {
-                if(t.OwnerViewId!=view.Id||selected.Contains(t.Id))continue;
-                var g=GroupData.Read(t);
-                if(g!=null&&groups.Contains(g.Group))throw new InvalidOperationException("Выберите все марки ранее созданной группы. Частичная перестройка удалит общие линии.");
+                var linked=link.GetLinkDocument();
+                if(linked==null||linked.GetElement(r.LinkedElementId)==null)
+                    throw new InvalidOperationException("Связанный элемент марки недоступен.");
             }
+            return r.ConvertToStableRepresentation(t.Document);
+        }
+
+        static string Context(Document doc,View view)
+        {
+            // Records are stored inside the model, not in external settings. A Save As retains
+            // the complete model; copies of elements into another document cannot match exact UIDs.
+            var project=doc.ProjectInformation?.UniqueId;
+            if(string.IsNullOrEmpty(project)||string.IsNullOrEmpty(view.UniqueId))
+                throw new InvalidOperationException("Не удалось определить документ и вид группы марок.");
+            return project+"/"+view.UniqueId;
+        }
+
+        static List<IndependentTag> ViewTags(Document doc,View view) =>
+            new FilteredElementCollector(doc).OfClass(typeof(IndependentTag))
+                .WherePasses(new ElementOwnerViewFilter(view.Id)).Cast<IndependentTag>().ToList();
+
+        static List<GroupData> CheckedGroups(Document doc,View view,List<IndependentTag> selected)
+        {
+            var picked=selected.Select(t=>GroupData.Read(t)).Where(g=>g!=null).ToList();
+            var groups=new List<GroupData>();
+            if(picked.Count==0)return groups;
+            var all=ViewTags(doc,view).Select(t=>(Tag:t,Data:GroupData.Read(t))).Where(x=>x.Data!=null).ToList();
+            foreach(var g in picked.Select(x=>x.Group).Distinct())
+            {
+                var expected=picked.First(x=>x.Group==g);
+                if(!expected.Proven)
+                    throw new InvalidOperationException("Группа сохранена старой версией. Нельзя подтвердить состав и принадлежность линий; марки и линии оставлены без изменений. Эти марки нельзя автоматически перестроить. Для нового выравнивания нужны заново созданные марки; прежние марки и линии проверяйте вручную.");
+                var members=all.Where(x=>x.Data.Group==g).OrderBy(x=>x.Data.Index).ToList();
+                var actual=members.Select(x=>x.Tag.UniqueId).ToArray();
+                var context=Context(doc,view);
+                if(!TagAlignOwnershipPolicy.ExactOrder(expected.Members,actual)||
+                    !TagAlignOwnershipPolicy.FullSelection(actual,selected.Select(t=>t.UniqueId))||
+                    members.Select((x,i)=>x.Data.Proven && x.Data.Index==i && x.Data.Context==context &&
+                        x.Data.Self==x.Tag.UniqueId && x.Data.Reference==TagReference(x.Tag) &&
+                        x.Data.SettingsMatch(expected) && TagAlignOwnershipPolicy.ExactOrder(expected.Members,x.Data.Members) &&
+                        TagAlignOwnershipPolicy.Exact(expected.LineUids,x.Data.LineUids,0) &&
+                        (i==0||x.Data.Ref==null)).Any(ok=>!ok))
+                    throw new InvalidOperationException("Состав группы марок изменился или выбрана неполная группа. Выберите все исходные марки; неоднозначная группа оставлена без изменений.");
+                if(expected.LeaderMode!=0 && expected.LineUids.Length!=0)
+                    throw new InvalidOperationException("Данные линий группы противоречивы.");
+                foreach(var uid in expected.LineUids) RequireLine(doc,view,expected,uid);
+                groups.Add(members[0].Data);
+            }
+            var lineUids=groups.SelectMany(g=>g.LineUids).ToArray();
+            if(!TagAlignOwnershipPolicy.Exact(lineUids,lineUids,0))
+                throw new InvalidOperationException("Одна линия записана в нескольких группах.");
+            return groups;
         }
 
         public static List<IndependentTag> PickTags(UIDocument uidoc)
@@ -170,8 +238,16 @@ namespace VKiPT.Utilities
         public static string Align(Document doc, View view, List<IndependentTag> tags, bool stacked, TagAlignOptions o,
                                    List<IndependentTag> fixedOrder = null, string groupId = null)
         {
-            if (tags.Count < 2) return "Выберите не меньше двух марок.";
-            ValidateTags(doc,view,tags,true);
+            if (tags==null||tags.Count<2)throw new InvalidOperationException("Выберите не меньше двух марок.");
+            ValidateTags(doc,view,tags,false);
+            var priorGroups=CheckedGroups(doc,view,tags);
+            if(fixedOrder!=null && (!TagAlignOwnershipPolicy.ExactOrder(fixedOrder.Select(t=>t.UniqueId),tags.Select(t=>t.UniqueId))||
+                priorGroups.Count!=1||priorGroups[0].Group!=groupId))
+                throw new InvalidOperationException("Порядок обновления группы не подтверждён.");
+            if(o==null||double.IsNaN(o.StepMm)||double.IsInfinity(o.StepMm)||o.StepMm<=0||o.LeaderMode<0||o.LeaderMode>2)
+                throw new InvalidOperationException("Некорректные настройки выравнивания.");
+            var context=Context(doc,view);
+            var references=tags.ToDictionary(t=>t.Id,TagReference);
             bool vertical = tags[0].TagOrientation == TagOrientation.Vertical;
             XYZ u = vertical ? view.UpDirection : view.RightDirection;          // вдоль текста
             XYZ d = vertical ? view.RightDirection : view.UpDirection.Negate(); // «вниз» по столбику
@@ -180,15 +256,21 @@ namespace VKiPT.Utilities
             XYZ PV(double uu, double dd) => u * uu + d * dd + n * (w - Dot(u * uu + d * dd, n));   // точка в плоскости вида
 
             int moved = 0, leaders = 0, leaderFail = 0, lines = 0, noShelf = 0;
+            using (var tg = new TransactionGroup(doc,"Проверенное выравнивание марок"))
+            {
+                if(tg.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать проверку выравнивания.");
+                Action verify=null;
             using (var tr = new Transaction(doc, stacked ? "Марки друг под другом" : "Марки друг за другом"))
             {
                 if(tr.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать выравнивание.");
 
-                // 0. прежние линии групп этих марок — удалить (перерисуем)
-                DeleteGroupLines(doc, tags);
+                ModelEditSafety.Attach(tr);
+                // Only exact, locally owned, unchanged lines; reject cascade before committing.
+                var deleted=DeleteGroupLines(doc,view,priorGroups);
 
                 // 1. выноски — на время выключить: габарит марки нужен без выноски (иначе шаг становится длиной выноски)
                 var saved = tags.ToDictionary(t => t.Id, LeaderState.Save);
+                var expectedLeaders=new Dictionary<ElementId,LeaderState>(saved);
                 foreach (var t in tags) if(t.HasLeader)t.HasLeader=false;
                 doc.Regenerate();
 
@@ -217,6 +299,7 @@ namespace VKiPT.Utilities
                             else if (el.Location is LocationPoint lp) ti.ElemPt = lp.Point;
                         }
                     }
+                    catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
                     catch { }
                     MeasureShelf(ti,view,u,d,saved[t.Id]);
                     infos.Add(ti);
@@ -224,8 +307,7 @@ namespace VKiPT.Utilities
                 noShelf = infos.Count(x => !x.HasShelf);
                 if (infos.Count < 2)
                 {
-                    if(tr.RollBack()!=TransactionStatus.RolledBack)throw new InvalidOperationException("Не удалось отменить выравнивание.");
-                    return "У выбранных марок не удалось определить размеры на виде.";
+                    throw new InvalidOperationException("У выбранных марок не удалось определить размеры на виде.");
                 }
 
                 // 2. порядок и опорная марка
@@ -275,6 +357,7 @@ namespace VKiPT.Utilities
 
                 // 4. линии / выноски
                 var created = new List<ElementId>();
+                var expectedLines=new Dictionary<ElementId,(XYZ A,XYZ B,ElementId Style)>();
                 if (o.LeaderMode == 0)
                 {
                     var style = string.IsNullOrEmpty(o.LineStyle) ? null : SystemLegendService.LineStyles(doc).FirstOrDefault(g => g.Name == o.LineStyle);
@@ -286,6 +369,7 @@ namespace VKiPT.Utilities
                             var dc = doc.Create.NewDetailCurve(view, Line.CreateBound(a, b));
                             if (style != null) dc.LineStyle = style;
                             created.Add(dc.Id);
+                            expectedLines[dc.Id]=(a,b,style?.Id);
                             lines++;
                         }
                         catch (Exception ex) { throw new InvalidOperationException("Не удалось создать общую линию.",ex); }
@@ -330,6 +414,7 @@ namespace VKiPT.Utilities
                             XYZ elbow = target.DistanceTo(end) < U.Mm(1) ? end + (end + u * (lineU - Dot(end, u)) + d * (x.ShelfD - Dot(end, d)) - end) * 0.5 : target;
                             x.Tag.SetLeaderEnd(x.Ref, end);
                             x.Tag.SetLeaderElbow(x.Ref, elbow);
+                            expectedLeaders[x.Tag.Id]=new LeaderState{Has=true,Cond=LeaderEndCondition.Free,Ref=x.Ref,End=end,Elbow=elbow};
                             leaders++;
                         }
                         catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
@@ -341,20 +426,61 @@ namespace VKiPT.Utilities
                     foreach (var x in infos) saved[x.Tag.Id].Restore(x.Tag);   // выноски — как были
                 }
 
+                if(o.LeaderMode==0)
+                    foreach(var x in infos)expectedLeaders[x.Tag.Id]=new LeaderState{Has=false};
                 // 5. группа — в марки
                 XYZ anchorRef = first.ElemPt == null ? null : stacked ? EndOnElement(first, u, lineU) : EndOnElement(first, d, lineD);
                 string gid = groupId ?? Guid.NewGuid().ToString("N");
+                doc.Regenerate();
+                var memberUids=infos.Select(x=>x.Tag.UniqueId).ToArray();
+                var lineUids=created.Select(id=>doc.GetElement(id).UniqueId).ToArray();
+                void VerifyLines()
+                {
+                    foreach(var pair in expectedLines)
+                    {
+                        var dc=doc.GetElement(pair.Key) as DetailCurve;
+                        if(dc==null||!(dc.GeometryCurve is Line l)||!l.IsBound||dc.OwnerViewId!=view.Id||
+                            (pair.Value.Style!=null&&dc.LineStyle?.Id!=pair.Value.Style))
+                            throw new InvalidOperationException("Revit не подтвердил новую линию группы.");
+                        var a=l.GetEndPoint(0);var b=l.GetEndPoint(1);
+                        bool Near(XYZ x,XYZ y)=>x.DistanceTo(y)<=U.Mm(0.1);
+                        if(!((Near(a,pair.Value.A)&&Near(b,pair.Value.B))||(Near(a,pair.Value.B)&&Near(b,pair.Value.A))))
+                            throw new InvalidOperationException("Revit изменил геометрию новой линии группы.");
+                    }
+                }
+                VerifyLines();
+                foreach(var id in created)
+                    WriteLine((DetailCurve)doc.GetElement(id),context,gid);
                 for (int i = 0; i < infos.Count; i++)
                     try
                     {
                         GroupData.Write(infos[i].Tag, new GroupData
                         {
                             Group = gid, Stacked = stacked, Index = i, Gap = o.StepMm, Uniform = o.UniformStep, LeaderMode = o.LeaderMode,
-                            Ref = i == 0 ? anchorRef : null, Lines = i == 0 ? created : new List<ElementId>()
+                            Ref = i == 0 ? anchorRef : null, Context=context, Self=infos[i].Tag.UniqueId,
+                            Reference=references[infos[i].Tag.Id], Members=memberUids, LineUids=lineUids, Proven=true
                         });
                     }
                     catch (Exception ex) { throw new InvalidOperationException("Не удалось записать данные группы марок.",ex); }
+                verify=()=>{
+                    if(deleted.Any(id=>doc.GetElement(id)!=null))
+                        throw new InvalidOperationException("Revit не удалил прежние линии группы.");
+                    foreach(var x in infos)
+                        if(!x.Tag.IsValidObject||x.Tag.TagHeadPosition.DistanceTo(x.Head)>U.Mm(0.1)||
+                            TagReference(x.Tag)!=references[x.Tag.Id])
+                            throw new InvalidOperationException("Revit изменил положение или ссылку марки.");
+                    VerifyLines();
+                    foreach(var x in infos)expectedLeaders[x.Tag.Id].Verify(x.Tag);
+                    var actual=CheckedGroups(doc,view,tags);
+                    if(actual.Count!=1||actual[0].Group!=gid||!TagAlignOwnershipPolicy.ExactOrder(memberUids,actual[0].Members)||
+                        !TagAlignOwnershipPolicy.Exact(lineUids,actual[0].LineUids,0))
+                        throw new InvalidOperationException("Revit не сохранил точный состав группы.");
+                };
+                verify();
                 if(tr.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил выравнивание.");
+            }
+                verify();
+                if(tg.Assimilate()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил группу выравнивания.");
             }
             return $"Марок выровнено: {tags.Count} (передвинуто {moved}), шаг между полками {o.StepMm:0.#} мм." +
                    (noShelf > 0 ? $" У {noShelf} марок полка в семействе не найдена — начало полки оценено по габариту без выноски." : "") +
@@ -370,19 +496,52 @@ namespace VKiPT.Utilities
         public static string AlignTogether(Document doc, View view, List<IndependentTag> tags, IndependentTag reference,
                                            int tagMode, int leaderMode, double angleDeg)
         {
-            if (tags.Count == 0) return "Выберите марки.";
+            if(tags==null||tags.Count==0)throw new InvalidOperationException("Выберите марки.");
+            if(tagMode<0||tagMode>2||leaderMode<0||leaderMode>1||
+                ((tagMode!=0||angleDeg<0&&leaderMode!=0)&&reference==null))
+                throw new InvalidOperationException("Не задана действительная марка-образец.");
             bool vertical = (reference ?? tags[0]).TagOrientation == TagOrientation.Vertical;
             XYZ u = vertical ? view.UpDirection : view.RightDirection;
             XYZ d = vertical ? view.RightDirection : view.UpDirection.Negate();
             var all = tags.ToList();
             if (reference != null && all.All(t => t.Id != reference.Id)) all.Add(reference);
             ValidateTags(doc,view,all,false);
+            var verifiedGroups=new HashSet<string>();
+            foreach(var tag in tags)
+            {
+                bool sample=reference!=null&&tag.Id==reference.Id;
+                bool changesRequested=tagMode!=0||leaderMode!=0;
+                if(sample||!changesRequested)continue; // sample is measured and restored, never a target
+                var group=GroupData.Read(tag);
+                if(!TagAlignOwnershipPolicy.CanAlignIndividually(sample,changesRequested,group!=null,
+                    group?.Proven??false,group?.LineUids.Length??0))
+                    throw new InvalidOperationException("Марка входит в прежнюю или выровненную общими линиями группу. Отдельное выравнивание нарушит линии группы. Используйте «Обновить марки» для подтверждённой полной группы; старые марки и линии проверяйте вручную.");
+                // A seemingly line-free record alone is not proof: confirm the whole roster
+                // and all its matching records before allowing a member to move independently.
+                if(group!=null&&verifiedGroups.Add(group.Group))
+                {
+                    var roster=group.Members.Select(uid=>doc.GetElement(uid) as IndependentTag).ToList();
+                    if(roster.Any(t=>t==null))
+                        throw new InvalidOperationException("Не найден полный состав группы марок. Отдельное выравнивание отменено.");
+                    var checkedGroups=CheckedGroups(doc,view,roster);
+                    if(checkedGroups.Count!=1||checkedGroups[0].Group!=group.Group||checkedGroups[0].LineUids.Length!=0)
+                        throw new InvalidOperationException("Принадлежность марки группе без общих линий не подтверждена.");
+                }
+            }
+            if(tagMode==0&&leaderMode==0)return "Изменения не выбраны; марки оставлены без изменений.";
             int moved = 0, leaders = 0, leaderFail = 0, noShelf = 0;
 
+            var references=all.ToDictionary(t=>t.Id,TagReference);
+            using(var tg=new TransactionGroup(doc,"Проверенное выравнивание марок и выносок"))
+            {
+                if(tg.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать проверку выравнивания.");
+                Action verify=null;
             using (var tr = new Transaction(doc, "Выровнять марки и выноски"))
             {
                 if(tr.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать выравнивание.");
+                ModelEditSafety.Attach(tr);
                 var saved = all.ToDictionary(t => t.Id, LeaderState.Save);
+                var expectedLeaders=new Dictionary<ElementId,LeaderState>(saved);
                 foreach (var t in all) if(t.HasLeader)t.HasLeader=false;
                 doc.Regenerate();
 
@@ -410,6 +569,7 @@ namespace VKiPT.Utilities
                             else if (el.Location is LocationPoint lp) ti.ElemPt = lp.Point;
                         }
                     }
+                    catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
                     catch { }
                     MeasureShelf(ti,view,u,d,saved[t.Id]);
                     if(!ti.HasShelf)noShelf++;
@@ -466,7 +626,7 @@ namespace VKiPT.Utilities
                         if (leaderMode == 0) break;
                         if(reference!=null&&t.Id==reference.Id){saved[t.Id].Restore(t);continue;}
                         var x = infos[t.Id];
-                        if (x.Ref == null || x.ElemPt == null) { saved[t.Id].Restore(t); continue; }
+                        if (x.Ref == null || x.ElemPt == null) { saved[t.Id].Restore(t); leaderFail++; continue; }
                         try
                         {
                             t.HasLeader = true;
@@ -480,13 +640,27 @@ namespace VKiPT.Utilities
                             XYZ elbow = s0 + (end - s0) * 0.5;      // излом посередине — выноска прямая
                             t.SetLeaderEnd(x.Ref, end);
                             t.SetLeaderElbow(x.Ref, elbow);
+                            expectedLeaders[t.Id]=new LeaderState{Has=true,Cond=LeaderEndCondition.Free,Ref=x.Ref,End=end,Elbow=elbow};
                             leaders++;
                         }
                         catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
                         catch { saved[t.Id].Restore(t); leaderFail++; }
                     }
                 }
+                doc.Regenerate();
+                verify=()=>{
+                    foreach(var x in infos.Values)
+                    {
+                        if(!x.Tag.IsValidObject||x.Tag.TagHeadPosition.DistanceTo(x.Head)>U.Mm(0.1)||TagReference(x.Tag)!=references[x.Tag.Id])
+                            throw new InvalidOperationException("Revit не подтвердил положение или ссылку марки.");
+                        expectedLeaders[x.Tag.Id].Verify(x.Tag);
+                    }
+                };
+                verify();
                 if(tr.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил выравнивание.");
+            }
+                verify();
+                if(tg.Assimilate()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил группу выравнивания.");
             }
             return (tagMode != 0 ? $"Марок выровнено: {moved}. " : "") +
                    (leaderMode != 0 ? $"Выносок выровнено: {leaders}" + (leaderFail > 0 ? $", не удалось: {leaderFail}" : "") + ". " : "") +
@@ -606,76 +780,148 @@ namespace VKiPT.Utilities
             return x.ElemPt;
         }
 
-        static void DeleteGroupLines(Document doc, List<IndependentTag> tags)
+        static List<ElementId> DeleteGroupLines(Document doc,View view,List<GroupData> groups)
         {
-            var ids = new List<ElementId>();
-            foreach (var t in tags)
-            {
-                var g = GroupData.Read(t);
-                if (g?.Lines != null) ids.AddRange(g.Lines.Where(id => doc.GetElement(id) != null));
-            }
-            var own=ids.Distinct().Where(id=>doc.GetElement(id) is DetailCurve dc && dc.OwnerViewId==tags[0].OwnerViewId).ToList();
-            if(own.Count>0)doc.Delete(own);
+            var ids=groups.SelectMany(g=>g.LineUids.Select(uid=>RequireLine(doc,view,g,uid).Id)).ToList();
+            if(ids.Count==0)return ids;
+            var actual=doc.Delete(ids);
+            if(actual==null||!TagAlignOwnershipPolicy.Exact(ids.Select(x=>x.Value.ToString(CultureInfo.InvariantCulture)),
+                actual.Select(x=>x.Value.ToString(CultureInfo.InvariantCulture)),1))
+                throw new InvalidOperationException("Удаление линий повлияло на другие элементы. Операция отменена.");
+            return ids;
         }
 
-        /// <summary>Сведения о группе выровненных марок — в каждой марке (расширенное хранилище, одна строка).</summary>
+        static readonly Guid LineSchemaGuid=new Guid("1244D05A-C68E-4389-A759-597EE0E1E36B");
+
+        static Schema DataSchema(Guid guid,string name)
+        {
+            var s=Schema.Lookup(guid);
+            if(s!=null)return s;
+            var b=new SchemaBuilder(guid);
+            b.SetSchemaName(name);
+            b.SetReadAccessLevel(AccessLevel.Public);
+            b.SetWriteAccessLevel(AccessLevel.Public);
+            b.AddSimpleField("Data",typeof(string));
+            return b.Finish();
+        }
+
+        static string ReadData(Element el,Guid guid)
+        {
+            var s=Schema.Lookup(guid);
+            if(s==null)return null;
+            var e=el.GetEntity(s);
+            return e.IsValid()?e.Get<string>("Data"):null;
+        }
+
+        static void WriteData(Element el,Guid guid,string name,string value)
+        {
+            var e=new Entity(DataSchema(guid,name));
+            e.Set("Data",value);
+            el.SetEntity(e);
+        }
+
+        static string F(double v)=>v.ToString("R",CultureInfo.InvariantCulture);
+        static string Point(XYZ p)=>string.Join(",",F(p.X),F(p.Y),F(p.Z));
+
+        static string ColorKey(Autodesk.Revit.DB.Color c)=>c==null||!c.IsValid?"-":$"{c.Red},{c.Green},{c.Blue}";
+
+        static string Fingerprint(DetailCurve dc)
+        {
+            if(!(dc.GeometryCurve is Line l)||!l.IsBound||dc.Pinned||dc.GroupId!=ElementId.InvalidElementId||
+                dc.LineStyle==null||dc.GetDependentElements(null).Any(id=>id!=dc.Id))
+                throw new InvalidOperationException("Линия закреплена, изменена, сгруппирована или имеет зависимые элементы.");
+            var ends=new[]{Point(l.GetEndPoint(0)),Point(l.GetEndPoint(1))};
+            Array.Sort(ends,StringComparer.Ordinal);
+            var view=dc.Document.GetElement(dc.OwnerViewId) as View;
+            if(view==null||dc.IsHidden(view))
+                throw new InvalidOperationException("Линия скрыта или её вид недоступен.");
+            using(var ogs=view.GetElementOverrides(dc.Id))
+            {
+                // Capture all element-level Revit 2024 overrides, not just line style/geometry.
+                return string.Join(";",dc.LineStyle.UniqueId,ends[0],ends[1],
+                    ogs.ProjectionLinePatternId.Value,ColorKey(ogs.ProjectionLineColor),ogs.ProjectionLineWeight,
+                    ogs.CutLinePatternId.Value,ColorKey(ogs.CutLineColor),ogs.CutLineWeight,
+                    ogs.CutForegroundPatternId.Value,ColorKey(ogs.CutForegroundPatternColor),ogs.IsCutForegroundPatternVisible,
+                    ogs.CutBackgroundPatternId.Value,ColorKey(ogs.CutBackgroundPatternColor),ogs.IsCutBackgroundPatternVisible,
+                    ogs.SurfaceForegroundPatternId.Value,ColorKey(ogs.SurfaceForegroundPatternColor),ogs.IsSurfaceForegroundPatternVisible,
+                    ogs.SurfaceBackgroundPatternId.Value,ColorKey(ogs.SurfaceBackgroundPatternColor),ogs.IsSurfaceBackgroundPatternVisible,
+                    ogs.Transparency,ogs.DetailLevel,ogs.Halftone);
+            }
+        }
+
+        static void WriteLine(DetailCurve dc,string context,string group)
+        {
+            WriteData(dc,LineSchemaGuid,"WFAS_TagAlignLine",string.Join("|","v1",context,group,dc.UniqueId,Fingerprint(dc)));
+        }
+
+        static DetailCurve RequireLine(Document doc,View view,GroupData group,string uid)
+        {
+            var dc=doc.GetElement(uid) as DetailCurve;
+            if(dc==null||!dc.IsValidObject||dc.Document!=doc||dc.OwnerViewId!=view.Id||dc.UniqueId!=uid)
+                throw new InvalidOperationException("Не найдена исходная линия группы; обновление отменено.");
+            var p=(ReadData(dc,LineSchemaGuid)??"").Split('|');
+            if(p.Length!=5||p[0]!="v1"||!TagAlignOwnershipPolicy.OwnLine(Context(doc,view),group.Group,uid,Fingerprint(dc),
+                p[1],p[2],p[3],p[4]))
+                throw new InvalidOperationException("Линия группы не подтверждена или изменена вручную; обновление отменено.");
+            return dc;
+        }
+
+        /// <summary>v4: exact model/view, ordered original members, their references and owned line UIDs.
+        /// Older records are recognized, never silently promoted to ownership evidence.</summary>
         sealed class GroupData
         {
-            static readonly Guid SchemaGuid = new Guid("8B1E4D2C-6A37-4F0E-9C51-2D7A3E6F9B14");
-            public string Group = "";
-            public bool Stacked, Uniform;
-            public int Index, LeaderMode;
-            public double Gap, Step;
-            public XYZ Ref;                                     // только у опорной марки: точка на элементе при выравнивании
-            public List<ElementId> Lines = new List<ElementId>(); // только у опорной марки: линии группы
+            static readonly Guid SchemaGuid=new Guid("8B1E4D2C-6A37-4F0E-9C51-2D7A3E6F9B14");
+            public string Group="",Context="",Self="",Reference="";
+            public bool Stacked,Uniform,Proven;
+            public int Index,LeaderMode;
+            public double Gap,Step;
+            public XYZ Ref;
+            public string[] Members=Array.Empty<string>(),LineUids=Array.Empty<string>();
 
-            static Schema GetSchema()
+            public bool SettingsMatch(GroupData other)=>Stacked==other.Stacked&&Uniform==other.Uniform&&
+                Step==other.Step&&LeaderMode==other.LeaderMode;
+
+            static string Encode(string s)=>Convert.ToBase64String(Encoding.UTF8.GetBytes(s??""));
+            static string Decode(string s)=>Encoding.UTF8.GetString(Convert.FromBase64String(s));
+
+            public static void Write(IndependentTag t,GroupData g)
             {
-                var s = Schema.Lookup(SchemaGuid);
-                if (s != null) return s;
-                var b = new SchemaBuilder(SchemaGuid);
-                b.SetSchemaName("VKiPT_TagGroup");
-                b.SetReadAccessLevel(AccessLevel.Public);
-                b.SetWriteAccessLevel(AccessLevel.Public);
-                b.AddSimpleField("Data", typeof(string));
-                return b.Finish();
-            }
-
-            static string F(double v) => v.ToString("R", CultureInfo.InvariantCulture);
-
-            public static void Write(IndependentTag t, GroupData g)
-            {
-                var e = new Entity(GetSchema());
-                e.Set("Data", string.Join("|", "v3", g.Group, g.Stacked ? "1" : "0", g.Index.ToString(CultureInfo.InvariantCulture), F(g.Gap),
-                    g.Uniform ? "1" : "0", g.LeaderMode.ToString(CultureInfo.InvariantCulture),
-                    g.Ref == null ? "" : F(g.Ref.X), g.Ref == null ? "" : F(g.Ref.Y), g.Ref == null ? "" : F(g.Ref.Z),
-                    string.Join(",", g.Lines.Select(id => id.Value.ToString(CultureInfo.InvariantCulture)))));
-                t.SetEntity(e);
+                WriteData(t,SchemaGuid,"VKiPT_TagGroup",string.Join("|","v4",g.Group,g.Stacked?"1":"0",
+                    g.Index.ToString(CultureInfo.InvariantCulture),F(g.Gap),g.Uniform?"1":"0",
+                    g.LeaderMode.ToString(CultureInfo.InvariantCulture),g.Ref==null?"":F(g.Ref.X),
+                    g.Ref==null?"":F(g.Ref.Y),g.Ref==null?"":F(g.Ref.Z),Encode(g.Context),g.Self,
+                    Encode(g.Reference),string.Join(",",g.Members),string.Join(",",g.LineUids)));
             }
 
             public static GroupData Read(IndependentTag t)
             {
+                var raw=ReadData(t,SchemaGuid);
+                if(raw==null)return null;
+                var p=raw.Split('|');
+                // Even malformed records are marked unproven, not treated as fresh tags.
+                var g=new GroupData{Group=p.Length>1&&!string.IsNullOrWhiteSpace(p[1])?p[1]:"invalid:"+t.UniqueId};
+                if(p.Length!=15||p[0]!="v4")return g;
                 try
                 {
-                    var s = Schema.Lookup(SchemaGuid);
-                    if (s == null) return null;
-                    var e = t.GetEntity(s);
-                    if (!e.IsValid()) return null;
-                    var p = (e.Get<string>("Data") ?? "").Split('|');
-                    if (p.Length < 10 || (p[0] != "v1" && p[0] != "v2" && p[0] != "v3")) return null;
-                    var inv = CultureInfo.InvariantCulture;
-                    var g = new GroupData
+                    if(!Guid.TryParseExact(g.Group,"N",out _)||(p[2]!="0"&&p[2]!="1")||(p[5]!="0"&&p[5]!="1"))return g;
+                    var inv=CultureInfo.InvariantCulture;
+                    g.Stacked=p[2]=="1";g.Index=int.Parse(p[3],inv);g.Gap=g.Step=double.Parse(p[4],inv);
+                    g.Uniform=p[5]=="1";g.LeaderMode=int.Parse(p[6],inv);
+                    if(g.Index<0||g.Step<=0||double.IsNaN(g.Step)||double.IsInfinity(g.Step)||g.LeaderMode<0||g.LeaderMode>2)return g;
+                    if(p[7].Length>0||p[8].Length>0||p[9].Length>0)
                     {
-                        Group = p[1], Stacked = p[2] == "1", Index = int.Parse(p[3], inv), Gap = double.Parse(p[4], inv), Uniform = p[5] == "1",
-                        LeaderMode = p[0] == "v1" ? (p[6] == "1" ? 1 : 2) : int.Parse(p[6], inv)
-                    };
-                    g.Step = p[0] == "v3" ? g.Gap : 0;      // в v3 в этом поле — шаг между полками (мм модели)
-                    if (p[7].Length > 0) g.Ref = new XYZ(double.Parse(p[7], inv), double.Parse(p[8], inv), double.Parse(p[9], inv));
-                    if (p.Length > 10 && p[10].Length > 0)
-                        g.Lines = p[10].Split(',').Select(v => long.TryParse(v, out long l) ? new ElementId(l) : null).Where(x => x != null).ToList();
-                    return g;
+                        var xyz=p.Skip(7).Take(3).Select(v=>double.Parse(v,inv)).ToArray();
+                        if(xyz.Any(v=>double.IsNaN(v)||double.IsInfinity(v)))return g;
+                        g.Ref=new XYZ(xyz[0],xyz[1],xyz[2]);
+                    }
+                    g.Context=Decode(p[10]);g.Self=p[11];g.Reference=Decode(p[12]);
+                    g.Members=p[13].Split(',');g.LineUids=p[14].Length==0?Array.Empty<string>():p[14].Split(',');
+                    g.Proven=!string.IsNullOrEmpty(g.Context)&&!string.IsNullOrEmpty(g.Self)&&!string.IsNullOrEmpty(g.Reference)&&
+                        TagAlignOwnershipPolicy.Exact(g.Members,g.Members,2)&&TagAlignOwnershipPolicy.Exact(g.LineUids,g.LineUids,0);
                 }
-                catch { return null; }
+                catch(FormatException){}
+                catch(OverflowException){}
+                return g;
             }
         }
 
@@ -703,7 +949,7 @@ namespace VKiPT.Utilities
         {
             var doc = uidoc.Document;
             var view = uidoc.ActiveView;
-            var all = new FilteredElementCollector(doc, view.Id).OfClass(typeof(IndependentTag)).Cast<IndependentTag>()
+            var all = ViewTags(doc,view)
                 .Select(t => new KeyValuePair<IndependentTag, GroupData>(t, GroupData.Read(t))).Where(x => x.Value != null).ToList();
             if (all.Count == 0) return "На виде нет марок, выровненных плагином. Сначала выровняйте их кнопкой «Друг под другом» или «Друг за другом».";
             var sel = new HashSet<ElementId>(uidoc.Selection.GetElementIds());
@@ -711,19 +957,30 @@ namespace VKiPT.Utilities
             if (groups.Count == 0) return "Среди выделенных нет марок, выровненных плагином.";
             var current = TagAlignOptions.Load();
 
-            int done = 0, skipped = 0, movedAnchors = 0;
+            int done = 0, movedAnchors = 0;
+            var skipped=new List<string>();
+            var warnings=new List<string>();
             using (var tg = new TransactionGroup(doc, "Обновить марки"))
             {
                 if(tg.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать обновление марок.");
                 foreach (var g in groups)
                 {
                     var members = all.Where(x => x.Value.Group == g).OrderBy(x => x.Value.Index).ToList();
-                    if (members.Count < 2) { skipped++; continue; }
+                    var order=members.Select(x=>x.Key).ToList();
+                    try
+                    {
+                        // Selecting any saved member is an explicit request to update its entire group.
+                        // Validate the full actual roster, never the UI subset.
+                        if(members.Count<2)
+                            throw new InvalidOperationException("Не найден полный состав группы марок.");
+                        ValidateTags(doc,view,order,true);
+                    }
+                    catch(InvalidOperationException ex){skipped.Add(ex.Message);continue;}
                     var anchor = members[0];
                     if (anchor.Value.Ref != null)
                     {
                         var now = CurrentRef(doc, anchor.Key, anchor.Value.Ref);
-                        if (now != null)
+                        if(now==null){skipped.Add("Не найдена исходная точка привязки опорной марки.");continue;}
                         {
                             XYZ delta = now - anchor.Value.Ref;
                             XYZ dv = view.RightDirection * Dot(delta, view.RightDirection) + view.UpDirection * Dot(delta, view.UpDirection);
@@ -731,8 +988,11 @@ namespace VKiPT.Utilities
                                 using (var t = new Transaction(doc, "Сдвиг опорной марки"))
                                 {
                                     if(t.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать сдвиг марки.");
-                                    anchor.Key.TagHeadPosition = anchor.Key.TagHeadPosition + dv;
-                                    if(t.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил сдвиг марки.");
+                                    ModelEditSafety.Attach(t);
+                                    var target=anchor.Key.TagHeadPosition+dv;
+                                    anchor.Key.TagHeadPosition=target;
+                                    if(t.Commit()!=TransactionStatus.Committed||anchor.Key.TagHeadPosition.DistanceTo(target)>U.Mm(0.1))
+                                        throw new InvalidOperationException("Revit не подтвердил сдвиг марки.");
                                     movedAnchors++;
                                 }
                         }
@@ -742,15 +1002,15 @@ namespace VKiPT.Utilities
                         StepMm = anchor.Value.Step > 0 ? anchor.Value.Step : current.StepMm, UniformStep = anchor.Value.Uniform,
                         LeaderMode = anchor.Value.LeaderMode, LineStyle = current.LineStyle
                     };
-                    var order = members.Select(x => x.Key).ToList();
-                    var result=Align(doc, view, order, anchor.Value.Stacked, o, order, g);
-                    if(result.StartsWith("У выбранных")||result.StartsWith("Выберите"))throw new InvalidOperationException(result);
+                    string result=Align(doc,view,order,anchor.Value.Stacked,o,order,g);
+                    if(result.Contains("не удалось")||result.Contains("полка в семействе не найдена"))
+                        warnings.Add(result);
                     done++;
                 }
                 if(tg.Assimilate()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил обновление марок.");
             }
             return $"Обновлено групп марок: {done}" + (movedAnchors > 0 ? $" (сдвинуто вслед за элементами: {movedAnchors})" : "") +
-                   (skipped > 0 ? $"; пропущено (в группе осталась одна марка): {skipped}" : "") + ".";
+                   (skipped.Count>0?$"; пропущено групп: {skipped.Count}. Причины: "+string.Join(" ",skipped.Distinct()):".")+(warnings.Count>0?" Предупреждения: "+string.Join(" ",warnings.Distinct()):"");
         }
     }
 }

@@ -1,0 +1,62 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using VKiPT.Utilities;
+
+internal static class Program
+{
+    static void Check(bool ok,string name)
+    { if(!ok)throw new Exception("FAIL "+name);Console.WriteLine("PASS: "+name); }
+    static bool Fails(Action run) {try {run();return false;}catch(IOException){return true;}}
+    static SettingsWrite W(SettingsSnapshot snap,params string[] lines)=>new SettingsWrite(snap,lines);
+    static void Main()
+    {
+        var temp=Path.Combine(Path.GetTempPath(),"wfas-settings-tests-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try
+        {
+            string p=Path.Combine(temp,"ribbon_hidden.txt"), i=Path.Combine(temp,"ribbon_hidden_items.txt"),
+                tips=Path.Combine(temp,"ui.ini"), legacy=Path.Combine(temp,"legacy-ui.ini");
+            File.WriteAllText(legacy,"Tooltips\t0\nOther\tkeep\n");
+            var snapshot=new SettingsSnapshot(tips,legacy);
+            Check(!RibbonSettingsPolicy.TipsEnabled(snapshot.Lines()),"legacy preference recognized");
+            LocalSettingsFiles.Save(new[]{W(snapshot,RibbonSettingsPolicy.UpdateTips(snapshot.Lines(),false))});
+            Check(File.Exists(tips)&&!RibbonSettingsPolicy.TipsEnabled(new SettingsSnapshot(tips,legacy).Lines()),"canonical preference migrated");
+            Check(File.ReadAllLines(tips).Contains("Other\tkeep")&&File.ReadAllText(legacy).StartsWith("Tooltips\t0"),"unknown ini key and legacy bytes preserved");
+            File.WriteAllText(legacy,"Tooltips\t1\n");
+            Check(!RibbonSettingsPolicy.TipsEnabled(new SettingsSnapshot(tips,legacy).Lines()),"canonical wins over legacy");
+            Check(!RibbonSettingsPolicy.TipsEnabled(new[]{"Tooltips\t0","Tooltips\t1"}),"loader first matching prefix semantics preserved");
+            Check(RibbonSettingsPolicy.UpdateTips(new[]{"Tooltips\t0","Other","Tooltips\t1"},false).SequenceEqual(new[]{"Other","Tooltips\t0"}),"duplicate tooltip records normalized");
+            var panels=new HashSet<string>(new[]{"Мультилента","Найти выбранное","Поворот элемента по оси","Старая панель"});
+            var items=new HashSet<string>(new[]{"VKiPT_MultiStrip","Unknown"});
+            RibbonSettingsPolicy.Migrate(panels,items);
+            Check(panels.SetEquals(new[]{"Старая панель"})&&!items.Contains("VKiPT_MultiStrip"),"old aliases removed to allow re-enable");
+            Check(items.IsSupersetOf(new[]{"VKiPT_Tasks","VKiPT_VisPane","VKiPT_MultiStripSettings","VKiPT_FindSelected","VKiPT_RotateAxis"}),"all old Loader mappings retained");
+            var updated=RibbonSettingsPolicy.Updated(items,new[]{new KeyValuePair<string,bool>("VKiPT_FindSelected",true),new KeyValuePair<string,bool>("New",false)});
+            Check(!updated.Contains("VKiPT_FindSelected")&&updated.Contains("Unknown")&&updated.Contains("New"),"only displayed keys edited");
+            File.WriteAllText(p,"old panels");File.WriteAllText(i,"old items");
+            byte[] oldP=File.ReadAllBytes(p),oldI=File.ReadAllBytes(i);
+            Check(Fails(()=>LocalSettingsFiles.Save(new[]{W(new SettingsSnapshot(p),"new panels"),W(new SettingsSnapshot(i),"new items")},n=>{if(n==1)throw new IOException("injected failure");})),"second write failure surfaced");
+            Check(File.ReadAllBytes(p).SequenceEqual(oldP)&&File.ReadAllBytes(i).SequenceEqual(oldI),"second write rollback restores exact bytes");
+            Check(!Directory.EnumerateFiles(temp).Any(x=>x.EndsWith(".rollback")||x.EndsWith(".tmp")),"verified rollback cleans own staging");
+            string missing=Path.Combine(temp,"missing");
+            Check(Fails(()=>LocalSettingsFiles.Save(new[]{W(new SettingsSnapshot(missing),"new"),W(new SettingsSnapshot(i),"new")},n=>{if(n==1)throw new IOException("injected failure");})),"second failure with new first file surfaced");
+            Check(!File.Exists(missing)&&File.ReadAllBytes(i).SequenceEqual(oldI),"rollback removes only newly created file");
+            using(var gate=new FileStream(Path.Combine(temp,".wfas-settings-write.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None))
+                Check(Fails(()=>LocalSettingsFiles.Save(new[]{W(new SettingsSnapshot(p),"while locked")}))&&File.ReadAllBytes(p).SequenceEqual(oldP),"contended settings lock refuses overwrite");
+            var stale=new SettingsSnapshot(p);File.WriteAllText(p,"external");
+            Check(Fails(()=>LocalSettingsFiles.Save(new[]{W(stale,"new")}))&&File.ReadAllText(p)=="external","stale window rejected without overwrite");
+            var staleLegacy=new SettingsSnapshot(missing,legacy);File.WriteAllText(legacy,"new legacy");
+            Check(Fails(()=>LocalSettingsFiles.Save(new[]{W(staleLegacy,"stale migration")}))&&!File.Exists(missing),"stale legacy migration rejected");
+            LocalSettingsFiles.Save(new[]{W(new SettingsSnapshot(p),"new panels"),W(new SettingsSnapshot(i),"new items")});
+            Check(File.ReadAllLines(p).SequenceEqual(new[]{"new panels"})&&File.ReadAllLines(i).SequenceEqual(new[]{"new items"}),"successful batch verified");
+            LocalSettingsFiles.Save(new[]{W(new SettingsSnapshot(p))});
+            Check(File.ReadAllLines(p).Length==0,"empty hidden list stays canonical");
+            var after=new SettingsSnapshot(i);
+            Check(Fails(()=>LocalSettingsFiles.Save(new[]{W(after,"newer"),W(new SettingsSnapshot(p),"also newer")},n=>{if(n==1){File.WriteAllText(i,"other session");throw new IOException("external edit");}})),"concurrent modification on rollback reported");
+            Check(File.ReadAllText(i)=="other session"&&Directory.EnumerateFiles(temp).Any(x=>x.EndsWith(".rollback")),"foreign changes untouched and recovery copy retained");
+        }
+        finally {Directory.Delete(temp,true);}
+    }
+}

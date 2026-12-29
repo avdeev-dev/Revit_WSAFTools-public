@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>disable</ImplicitUsings></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Remove="Nice3point.Revit.Api.RevitAPI;Nice3point.Revit.Api.RevitAPIUI;Microsoft.NETFramework.ReferenceAssemblies" />
+    <Reference Remove="RevitAPI;RevitAPIUI;System.Windows.Forms;System.Drawing;System.IO.Compression" />
+    <Compile Include="../../src/Core/Common/LocalSettingsFiles.cs" Link="LocalSettingsFiles.cs" />
+    <Compile Include="../../src/Core/Common/RibbonSettingsPolicy.cs" Link="RibbonSettingsPolicy.cs" />
+  </ItemGroup>
+</Project>

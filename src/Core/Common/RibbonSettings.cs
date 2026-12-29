@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
@@ -21,11 +20,8 @@ namespace VKiPT.Utilities
 
         static string ItemsPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WFAS_Tools", "ribbon_hidden_items.txt");
 
-        static HashSet<string> ReadHidden(string path)
-        {
-            if(!File.Exists(path))path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"VKiPT_Utilities",Path.GetFileName(path));
-            return new HashSet<string>(File.Exists(path)?File.ReadAllLines(path):Array.Empty<string>(),StringComparer.Ordinal);
-        }
+        static SettingsSnapshot ReadHidden(string path) => new SettingsSnapshot(path,
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"VKiPT_Utilities",Path.GetFileName(path)));
 
         /// <summary>Служебные пункты, видимостью которых управляет сам плагин (списки задач и папок экспорта).</summary>
         static bool Skip(string name) => !Permissions.ButtonAllowed(name) || name.StartsWith("VKiPT_TaskSlot") || name.StartsWith("VKiPT_ExpFolder") && name != "VKiPT_ExpFolders";
@@ -39,26 +35,37 @@ namespace VKiPT.Utilities
 
         public Result Execute(ExternalCommandData data,ref string message,ElementSet elements)
         {
+            try { return Show(data); }
+            catch(Exception ex)
+            {
+                message=ex.Message;
+                TaskDialog.Show("Настройка ленты — ошибка",ex.Message);
+                return Result.Failed;
+            }
+        }
+
+        private Result Show(ExternalCommandData data)
+        {
             List<Autodesk.Revit.UI.RibbonPanel> panels;
             try{panels=data.Application.GetRibbonPanels(Tab).Where(p=>p.Name!=SettingsPanel&&p.Name!="Виды").ToList();}
             catch(Exception ex){TaskDialog.Show("Настройка ленты","Вкладка плагина не найдена: "+ex.Message);return Result.Failed;}
-            var savedPanels=ReadHidden(FilePath);
-            var savedItems=ReadHidden(ItemsPath);
-            if(savedPanels.Contains("Мультилента")||savedItems.Contains("VKiPT_MultiStrip"))
-                savedItems.UnionWith(new[]{"VKiPT_Tasks","VKiPT_VisPane","VKiPT_MultiStripSettings"});
-            if(savedPanels.Contains("Найти выбранное"))savedItems.Add("VKiPT_FindSelected");
+            var panelSnapshot=ReadHidden(FilePath);var itemSnapshot=ReadHidden(ItemsPath);
+            var tipsSnapshot=UiTips.Snapshot();
+            var savedPanels=new HashSet<string>(panelSnapshot.Lines(),StringComparer.Ordinal);
+            var savedItems=new HashSet<string>(itemSnapshot.Lines(),StringComparer.Ordinal);
+            RibbonSettingsPolicy.Migrate(savedPanels,savedItems);
             var d=new FluentDialog(data.Application.MainWindowHandle,"Настройка ленты — "+VersionInfo.Full,650,740,470,440);
             var root=new C.DockPanel{LastChildFill=true};
             var top=new C.StackPanel();
-            top.Children.Add(d.Text("Отмеченные блоки и функции отображаются на вкладке плагина. Скрытие блока не сбрасывает выбор его отдельных функций. Переименование видов доступно в режиме «Тест» независимо от этих настроек.",13,d.Muted));
+            top.Children.Add(d.Text("Отмеченные блоки и функции отображаются на вкладке плагина. Скрытие блока не сбрасывает выбор его отдельных функций. Переименование видов доступно в режиме «ВКиПТ» независимо от этих настроек.",13,d.Muted));
             var buttons=new C.WrapPanel();
             var all=d.MakeButton("Все");var expand=d.MakeButton("Развернуть всё");var collapse=d.MakeButton("Свернуть всё");
             buttons.Children.Add(all);buttons.Children.Add(expand);buttons.Children.Add(collapse);top.Children.Add(buttons);
             var search=d.Edit("",200);search.ToolTip="Поиск по названию блока или функции";
             top.Children.Add(d.Text("Поиск",12,d.Muted));top.Children.Add(search);
             var count=d.Text("",12,d.Muted);top.Children.Add(count);
-            C.DockPanel.SetDock(top,C.Dock.Top);root.Children.Add(top);
-            var tips=d.Check("",UiTips.Enabled);tips.Content=d.Text("Показывать описания функций и блоков при наведении");
+            var topScroll=d.ScrollSection(top,root,0.42);C.DockPanel.SetDock(topScroll,C.Dock.Top);root.Children.Add(topScroll);
+            var tips=d.Check("",RibbonSettingsPolicy.TipsEnabled(tipsSnapshot.Lines()));tips.Content=d.Text("Показывать описания функций и блоков при наведении");
             C.DockPanel.SetDock(tips,C.Dock.Bottom);root.Children.Add(tips);
             var list=new C.StackPanel();root.Children.Add(d.Scroll(list));
             var groups=new List<Group>();var rows=new List<Row>();
@@ -105,26 +112,23 @@ namespace VKiPT.Utilities
             UpdateCount();d.SetBody(root);d.SetActions("Применить",()=>true);
             if(d.ShowDialog()!=true)return Result.Cancelled;
             bool showTips=tips.IsChecked==true;
-            if(showTips!=UiTips.Enabled)UiTips.Set(showTips,data.Application);
-            var hiddenPanels=new List<string>();var hiddenItems=new List<string>();
-            bool refresh=AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.Refresh") is Action;
-            foreach(var g in groups)
+            var hiddenPanels=RibbonSettingsPolicy.Updated(savedPanels,groups.Select(g=>new KeyValuePair<string,bool>(g.Panel.Name,g.Box.IsChecked==true)));
+            var hiddenItems=RibbonSettingsPolicy.Updated(savedItems,rows.Select(r=>new KeyValuePair<string,bool>(r.Item.Name,r.Box.IsChecked==true)));
+            LocalSettingsFiles.Save(new[]{
+                new SettingsWrite(panelSnapshot,hiddenPanels),
+                new SettingsWrite(itemSnapshot,hiddenItems),
+                new SettingsWrite(tipsSnapshot,RibbonSettingsPolicy.UpdateTips(tipsSnapshot.Lines(),showTips))
+            });
+            UiTips.ApplySaved(showTips,data.Application);
+            // The pinned Loader owns ribbon mode/visibility. Don't bypass it in
+            // a fallback and accidentally expose Test or retired commands.
+            try
             {
-                bool on=g.Box.IsChecked==true;
-                if(!refresh)try{g.Panel.Visible=on;}catch{}
-                if(!on)hiddenPanels.Add(g.Panel.Name);
+                if(AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.Refresh") is Action refresh)refresh();
+                else TaskDialog.Show("Настройка ленты","Настройки сохранены. Изменения ленты вступят в силу при следующем запуске Revit.");
             }
-            foreach(var r in rows)
-            {
-                bool on=r.Box.IsChecked==true;
-                if(!refresh)try{r.Item.Visible=on;}catch{}
-                if(!on)hiddenItems.Add(r.Item.Name);
-            }
-            try{
-                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-                File.WriteAllLines(FilePath,hiddenPanels,Encoding.UTF8);File.WriteAllLines(ItemsPath,hiddenItems,Encoding.UTF8);
-                (AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.Refresh") as Action)?.Invoke();
-            }catch(Exception ex){message=ex.Message;}
+            catch(Exception ex)
+            {TaskDialog.Show("Настройка ленты","Настройки сохранены, но изменить текущую ленту не удалось. При следующем запуске Revit они будут применены. "+ex.Message);}
             return Result.Succeeded;
         }
         static void SetExpanded(Group group,bool open)

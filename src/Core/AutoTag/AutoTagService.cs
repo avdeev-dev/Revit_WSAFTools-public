@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Autodesk.Revit.DB;
-using Autodesk.Revit.DB.ExtensibleStorage;
 using Autodesk.Revit.DB.Plumbing;
 using Autodesk.Revit.UI;
 using VKiPT.Utilities.Documentation;
@@ -27,7 +26,7 @@ namespace VKiPT.Utilities
         public bool Leader = true;
         public bool Bundles = true;
         public double BundleGapMm = 600;
-        public bool SkipTagged = true, DeleteOld = true, SelectedOnly;
+        public bool SkipTagged = true, DeleteOld, SelectedOnly;
         public GraphicsStyle ShelfStyle;
         public bool AvoidModel = true;               // не накладывать марки на элементы основной модели
         public bool RiserStacks = true;              // группа стояков рядом — марки стопкой с полками и выносками
@@ -55,7 +54,6 @@ namespace VKiPT.Utilities
     /// </summary>
     public static class AutoTagService
     {
-        static readonly Guid SchemaGuid = new Guid("5D2B8E6A-1C47-4F93-A0B2-7E9C3D51F28A");
         const double CosPar = 0.9986;     // 3°
 
         struct Rect
@@ -81,6 +79,7 @@ namespace VKiPT.Utilities
             int _query;
             readonly List<int> _large = new List<int>();
             public int GroupFallbacks, SingleRejected, SingleUnresolved, SingleNoBounds;
+            public readonly List<List<ElementId>> CreatedGroups = new List<List<ElementId>>();
 
             (long, long) K(double x, double y) => ((long)Math.Floor(x / _cell), (long)Math.Floor(y / _cell));
 
@@ -211,9 +210,33 @@ namespace VKiPT.Utilities
 
         // ------------------------------------------------------------ основной сценарий
 
-        public static List<string> Run(UIDocument uidoc, ViewPlan view, AtOptions o)
+        internal static UIDocument RequireContext(UIApplication app, Document original, ElementId viewId,
+            string viewUniqueId, HashSet<ElementId> selection = null)
         {
+            var current = app?.ActiveUIDocument;
+            if (current == null || original == null || !original.IsValidObject ||
+                !Equals(current.Document, original) || !(current.ActiveView is ViewPlan plan) ||
+                plan.Id != viewId || plan.UniqueId != viewUniqueId || plan.IsTemplate)
+                throw new InvalidOperationException("Исходный документ или план изменились; оформление отменено.");
+            if (selection != null && !selection.SetEquals(current.Selection.GetElementIds()))
+                throw new InvalidOperationException("Выделение изменилось после открытия окна; оформление отменено.");
+            return current;
+        }
+
+        // Compatibility for code calling the previous public service signature.
+        public static List<string> Run(UIDocument uidoc, ViewPlan view, AtOptions o) =>
+            Run(uidoc, view, o, out _);
+
+        public static List<string> Run(UIDocument uidoc, ViewPlan view, AtOptions o, out bool committed)
+        {
+            committed = false;
             var doc = uidoc.Document;
+            if (!view.IsValidObject) throw new InvalidOperationException("Исходный план больше не активен.");
+            var viewId = view.Id;
+            var viewUid = view.UniqueId;
+            var selection = o.SelectedOnly ? new HashSet<ElementId>(uidoc.Selection.GetElementIds()) : null;
+            var app = uidoc.Application;
+            RequireContext(app, doc, viewId, viewUid, selection);
             var log = new List<string>();
             double sc = Math.Max(1, view.Scale);
             double P(double mm) => U.Mm(mm) * sc;       // мм на листе → модель
@@ -224,34 +247,75 @@ namespace VKiPT.Utilities
                 .OfType<FamilyInstance>().ToList();
             if (o.SelectedOnly)
             {
-                var sel = new HashSet<ElementId>(uidoc.Selection.GetElementIds());
-                visPipes = visPipes.Where(p => sel.Contains(p.Id)).ToList();
-                visAcc = visAcc.Where(a => sel.Contains(a.Id)).ToList();
+                visPipes = visPipes.Where(p => selection.Contains(p.Id)).ToList();
+                visAcc = visAcc.Where(a => selection.Contains(a.Id)).ToList();
             }
 
             if (o.DimOnly ? visPipes.Count == 0 : visPipes.Count == 0 && visAcc.Count == 0)
             { log.Add("В области нет подходящих элементов; прежнее оформление сохранено."); return log; }
             if (o.SelectedOnly) log.Add("Режим выделения: прежнее оформление всего вида сохранено.");
+            // Validate ownership and exact scope BEFORE showing approval or starting a write.
+            var ownership = AutoTagOwnership.Read(doc, view);
+            var prior = AutoTagOwnership.ViewIdentities(doc, view);
+            bool tagsOn = !o.DimOnly;
+            if (tagsOn && (o.DimRisers || o.DimHoriz))
+                throw new InvalidOperationException("Марки и размеры необходимо оформлять отдельными командами.");
+            var replaceGroups = o.DeleteOld && !o.SelectedOnly
+                ? ownership.Owned.Where(g => g.Dimension == o.DimOnly).ToList()
+                : new List<AutoTagOwnershipPolicy.Group>();
+            var deleteIds = new HashSet<ElementId>(replaceGroups.SelectMany(g => g.Entries.Select(e =>
+                doc.GetElement(e.UniqueId)?.Id ?? throw new InvalidOperationException("Прежнее оформление изменилось."))));
+            if (deleteIds.Any(id => !prior.ContainsKey(id)))
+                throw new InvalidOperationException("Часть прежнего оформления не относится к исходному виду.");
+            bool replacing = deleteIds.Count > 0;
+            if (o.DeleteOld && !o.SelectedOnly && !replacing)
+            {
+                log.Add("Нет прежнего оформления с подтверждённым владением для замены. Ручные, старые и изменённые элементы сохранены. Для добавления запустите команду без замены.");
+                return log;
+            }
+            if (replacing)
+            {
+                var confirm = new TaskDialog(o.DimOnly ? "Замена размеров" : "Замена марок")
+                {
+                    MainInstruction = "Заменить только подтверждённое оформление этого вида?",
+                    MainContent = $"Вид: {view.Name}. Групп: {replaceGroups.Count}, элементов (включая линии полок): {deleteIds.Count}. " +
+                        "Ручные, старые, изменённые элементы и остальные виды сохраняются. Если прежние назначения не будут полностью восстановлены, операция откатится.",
+                    CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No,
+                    DefaultButton = TaskDialogResult.No
+                };
+                if (confirm.Show() != TaskDialogResult.Yes) { log.Add("Замена отменена. Прежнее оформление сохранено."); return log; }
+                RequireContext(app, doc, viewId, viewUid, selection);
+                if (!AutoTagOwnershipPolicy.ExactIdentities(prior, AutoTagOwnership.ViewIdentities(doc, view)) ||
+                    replaceGroups.Any(g => !AutoTagOwnership.Verify(doc, view, g)))
+                    throw new InvalidOperationException("Состав прежнего оформления изменился после подтверждения.");
+                // Protected/manual annotations are never duplicated by a replacement.
+                o.SkipTagged = true; o.DimSkipExisting = true;
+            }
+            var keep = ownership.Owned.Except(replaceGroups).ToList();
+            var deletedCoverage = replaceGroups.SelectMany(g => g.Entries.Select(e => e.Coverage)).Where(x => x.Length > 0).ToList();
+            var protectedIds = prior.Where(p => !deleteIds.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value);
+            if (ownership.ProtectedGroups > 0) log.Add($"Сохранено групп без подтверждённого владения: {ownership.ProtectedGroups}.");
             _pending = null;
             try
             {
-            using (var t = new Transaction(doc, "Автомаркировка"))
+            using (var group = new TransactionGroup(doc, "Оформление вида"))
+            {
+            if (group.Start() != TransactionStatus.Started) throw new InvalidOperationException("Не удалось начать оформление.");
+            using (var t = new Transaction(doc, o.DimOnly ? "Размеры на виде" : "Автомаркировка"))
             {
                 if(t.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать оформление.");
-                // марки и размеры плагина хранятся вместе, но удаляются раздельно: маркировка заменяет только марки (и их полки),
-                // образмеривание — только размеры; остальное остаётся в списке вида
-                var stored = StoredIds(doc, view);
-                bool IsDim(ElementId id) => doc.GetElement(id) is Dimension;
-                var keep = stored.Where(id => o.DimOnly ? !IsDim(id) : IsDim(id)).ToList();
-                var keepSet = new HashSet<ElementId>(keep);
-                bool replacing = false;
-                if (o.DeleteOld && !o.SelectedOnly)
+                var guard = ModelEditSafety.Attach(t);
+                RequireContext(app, doc, viewId, viewUid, selection);
+                if (!AutoTagOwnershipPolicy.ExactIdentities(prior, AutoTagOwnership.ViewIdentities(doc, view)))
+                    throw new InvalidOperationException("Состав исходных аннотаций изменился; оформление отменено.");
+                if (replacing)
                 {
-                    var del = stored.Where(id => !keepSet.Contains(id)).ToList();
-                    if (del.Count > 0) { replacing = true; doc.Delete(del); }
+                    if (replaceGroups.Any(g => !AutoTagOwnership.Verify(doc, view, g)))
+                        throw new InvalidOperationException("Прежнее оформление изменилось; замена отменена.");
+                    var deleted = doc.Delete(deleteIds);
+                    if (!AutoTagOwnershipPolicy.ExactDelete(deleteIds, deleted))
+                        throw new InvalidOperationException("Замена затрагивает дополнительные элементы; весь результат отменён.");
                 }
-                else keep = stored;
-                bool tagsOn = !o.DimOnly;
                 doc.Regenerate();
 
                 // уже замаркированные элементы и препятствия (марки, тексты на виде)
@@ -259,7 +323,7 @@ namespace VKiPT.Utilities
                 var obstacles = new Obstacles();
                 foreach (var tag in new FilteredElementCollector(doc, view.Id).OfClass(typeof(IndependentTag)).Cast<IndependentTag>())
                 {
-                    try { foreach (var id in tag.GetTaggedLocalElementIds()) tagged.Add(id); } catch { }
+                    foreach (var id in tag.GetTaggedLocalElementIds()) tagged.Add(id);
                     var b = Box(tag, view); if (b.HasValue) obstacles.Add(b.Value);
                 }
                 foreach (var dm in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Dimension)))
@@ -437,18 +501,77 @@ namespace VKiPT.Utilities
                     if (obstacles.SingleRejected > 0) log.Add($"Revit не создал одиночных марок: {obstacles.SingleRejected}.");
                     return log;
                 }
-                // «только размеры»: прежние марки остаются на виде — сохраняем их в списке, чтобы обычный запуск мог их удалить
-                if(replacing && (obstacles.SingleRejected>0 || (o.DimOnly && (_stRejected>0 || _stNoSupport>0 || _stNoAxisRef>0))))
+                doc.Regenerate();
+                var createdSet = new HashSet<ElementId>(created);
+                var groupedIds = obstacles.CreatedGroups.SelectMany(ids => ids).ToList();
+                if (createdSet.Count != created.Count || groupedIds.Count != created.Count || !createdSet.SetEquals(groupedIds))
+                    throw new InvalidOperationException("Не подтверждён состав нового оформления.");
+                if (replacing && (obstacles.SingleRejected > 0 || obstacles.SingleUnresolved > 0 ||
+                    obstacles.SingleNoBounds > 0 || obstacles.GroupFallbacks > 0 ||
+                    (o.DimOnly && (_stRejected > 0 || _stNoSupport > 0 || _stNoAxisRef > 0))))
                 {
-                    if(t.RollBack()!=TransactionStatus.RolledBack)throw new InvalidOperationException("Не удалось отменить неполную замену.");
-                    log.Add("Замена не завершена: прежнее оформление восстановлено. Для частичного результата отключите удаление прежнего оформления.");
+                    if (t.RollBack() != TransactionStatus.RolledBack) throw new InvalidOperationException("Не удалось отменить неполную замену.");
+                    log.Add("Замена не завершена: прежнее оформление восстановлено. Не все ссылки, группы или свободные позиции подтверждены. Частичное оформление возможно только без замены.");
                     return log;
                 }
-                var createdSet=new HashSet<ElementId>(created);
-                created.InsertRange(0, keep.Where(id => doc.GetElement(id) != null && createdSet.Add(id)));
-                Save(view, created);
+                var createdIdentities = created.ToDictionary(id => id, id => doc.GetElement(id)?.UniqueId ??
+                    throw new InvalidOperationException("Новый элемент оформления отсутствует."));
                 if (t.Commit() != TransactionStatus.Committed)
-                    throw new InvalidOperationException("Revit не подтвердил запись оформления.");
+                    throw new InvalidOperationException("Revit не подтвердил запись оформления. " + guard.Reason);
+
+                // Revit may finalize geometry during Commit. Capture ownership from committed
+                // geometry, but retain the open transaction group so any failure still rolls back.
+                void VerifyIdentities()
+                {
+                    foreach (var priorElement in protectedIds.Concat(createdIdentities))
+                    {
+                        var element = doc.GetElement(priorElement.Key);
+                        if (element == null || element.UniqueId != priorElement.Value || element.OwnerViewId != view.Id)
+                            throw new InvalidOperationException("Не подтверждена сохранность прежнего или нового оформления; операция отменена.");
+                    }
+                    if (deleteIds.Any(id => doc.GetElement(id) != null))
+                        throw new InvalidOperationException("Состав удалённого оформления не подтверждён; операция отменена.");
+                    var expected = protectedIds.Concat(createdIdentities).ToDictionary(p => p.Key, p => p.Value);
+                    if (!AutoTagOwnershipPolicy.ExactIdentities(expected, AutoTagOwnership.ViewIdentities(doc, view)))
+                        throw new InvalidOperationException("Обнаружены незапланированные аннотации или их потеря; операция отменена.");
+                }
+                VerifyIdentities();
+                var newGroups = new List<AutoTagOwnershipPolicy.Group>();
+                int unverified = 0;
+                foreach (var ids in obstacles.CreatedGroups)
+                {
+                    var recorded = AutoTagOwnership.CaptureGroup(doc, view, ids, o.DimOnly);
+                    if (recorded == null) unverified++;
+                    else newGroups.Add(recorded);
+                }
+                var newCoverage = newGroups.SelectMany(g => g.Entries.Select(e => e.Coverage));
+                if (replacing && (unverified > 0 || !AutoTagOwnershipPolicy.Covers(deletedCoverage, newCoverage)))
+                {
+                    if (group.RollBack() != TransactionStatus.RolledBack)
+                        throw new InvalidOperationException("Не удалось отменить неполную замену.");
+                    log.Add("Замена не завершена: прежнее оформление восстановлено. Не все прежние назначения и направления подтверждены. Частичное оформление возможно только без замены.");
+                    return log;
+                }
+                if (unverified > 0)
+                    log.Add($"Новые группы без полного подтверждения владения ({unverified}) сохранены как защищённое оформление; автоматически удаляться не будут.");
+                var saved = keep.Concat(newGroups).ToList();
+                // Only freshly generated and previously positively verified groups enter the new schema.
+                using (var metadata = new Transaction(doc, "Запись владения оформлением ВКиПТ"))
+                {
+                    if (metadata.Start() != TransactionStatus.Started)
+                        throw new InvalidOperationException("Не удалось начать запись владения оформлением.");
+                    var metadataGuard = ModelEditSafety.Attach(metadata);
+                    AutoTagOwnership.Save(view, saved);
+                    if (metadata.Commit() != TransactionStatus.Committed)
+                        throw new InvalidOperationException("Revit не подтвердил запись владения. " + metadataGuard.Reason);
+                }
+                VerifyIdentities();
+                if (saved.Any(g => !AutoTagOwnership.Verify(doc, view, g)))
+                    throw new InvalidOperationException("Итоговый состав оформления не подтверждён; операция отменена.");
+                if (group.Assimilate() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Revit не подтвердил оформление вида.");
+                committed = true;
+                if (replacing) log.Add($"Заменено прежних групп: {replaceGroups.Count}; все прежние назначения подтверждены.");
                 if (o.AvoidModel) log.Add($"Учтено элементов модели на виде: {modelObs}.");
                 if (obstacles.GroupFallbacks > 0) log.Add($"Не удалось разместить групп: {obstacles.GroupFallbacks}; выполнен переход к одиночным маркам.");
                 if (obstacles.SingleRejected > 0) log.Add($"Revit не создал одиночных марок: {obstacles.SingleRejected}.");
@@ -458,6 +581,7 @@ namespace VKiPT.Utilities
                 if (o.DimRisers || o.DimHoriz) log.Add($"Размеров: {nDim}.");
                 log.Add($"Марок: стояки {nRiser}, подъёмы/опуски {nLift}, горизонтальные {nHoriz} (пучков «этажеркой»: {nBundle}), арматура {nAcc}." +
                         (skipped > 0 ? $" Пропущено (уже есть марка): {skipped}." : ""));
+            }
             }
             }
             finally { _pending = null; }
@@ -488,7 +612,9 @@ namespace VKiPT.Utilities
             catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
             catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
             catch { obstacles.SingleRejected++; return false; }
+            if (tag == null) { obstacles.SingleRejected++; return false; }
             created.Add(tag.Id);
+            obstacles.CreatedGroups.Add(new List<ElementId> { tag.Id });
             (_pending ?? (_pending = new List<PendingTag>())).Add(new PendingTag { Tag = tag, At = at, Leader = leader });
             return true;
         }
@@ -590,6 +716,7 @@ namespace VKiPT.Utilities
                 }
                 if (sub.Commit() != TransactionStatus.Committed) throw new InvalidOperationException("Revit не подтвердил размещение группы марок.");
                 created.AddRange(ids);
+                obstacles.CreatedGroups.Add(ids.ToList());
                 foreach (var r in actual) obstacles.Add(r);
                 return true;
             }
@@ -639,6 +766,7 @@ namespace VKiPT.Utilities
                     tags.Add(tag);
                 }
                 catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+                catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
                 catch { return false; }
             }
             if (tags.Count != g.Count) return false;
@@ -690,6 +818,7 @@ namespace VKiPT.Utilities
                 return true;
             }
             catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+            catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
             catch { return false; }
         }
 
@@ -729,6 +858,7 @@ namespace VKiPT.Utilities
                     tags.Add((t, pts[i]));
                 }
                 catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+                catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
                 catch { return false; }
             }
             if (tags.Count != cl.Count) return false;
@@ -1000,7 +1130,8 @@ namespace VKiPT.Utilities
                         foreach (long id in pipes) d._coverage.Add(id,axis.X,axis.Y,anchored);
                     }
                     catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
-                    catch { }
+                    catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
+                    catch (Exception ex) { throw new InvalidOperationException("Не удалось проверить существующий размер " + dim.Id.Value + ".", ex); }
                 }
                 return d;
             }
@@ -1017,7 +1148,9 @@ namespace VKiPT.Utilities
                         l0.Distance(l.Evaluate(0.5, true)) < U.Mm(2))
                         return l.Reference;
             }
-            catch { }
+            catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+            catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine("Не получена ссылка на ось: " + ex.Message); }
             return null;
         }
 
@@ -1060,6 +1193,7 @@ namespace VKiPT.Utilities
                     var id=dim.Id;
                     if(sub.Commit()!=TransactionStatus.Committed) throw new InvalidOperationException("Revit не подтвердил создание размера.");
                     created.Add(id);
+                    obstacles.CreatedGroups.Add(new List<ElementId> { id });
                     obstacles.Add(r);
                     return true;
                 }
@@ -1195,46 +1329,6 @@ namespace VKiPT.Utilities
             }
             _stRejected++;
             return 0;
-        }
-
-        // ------------------------------------------------------------ марки плагина на виде
-
-        static Schema GetSchema()
-        {
-            var s = Schema.Lookup(SchemaGuid);
-            if (s != null) return s;
-            var b = new SchemaBuilder(SchemaGuid);
-            b.SetSchemaName("VKiPT_AutoTags");
-            b.SetReadAccessLevel(AccessLevel.Public);
-            b.SetWriteAccessLevel(AccessLevel.Public);
-            b.AddArrayField("Ids", typeof(string));
-            return b.Finish();
-        }
-
-        static void Save(View v, List<ElementId> ids)
-        {
-            var e = new Entity(GetSchema());
-            e.Set<IList<string>>("Ids", ids.Select(i => i.Value.ToString(CultureInfo.InvariantCulture)).ToList());
-            v.SetEntity(e);
-        }
-
-        static List<ElementId> StoredIds(Document doc, View v)
-        {
-            var sch = Schema.Lookup(SchemaGuid);
-            if (sch == null) return new List<ElementId>();
-            try
-            {
-                var e = v.GetEntity(sch);
-                if (!e.IsValid()) return new List<ElementId>();
-                return e.Get<IList<string>>("Ids").Select(x => long.TryParse(x, out long l) ? new ElementId(l) : null)
-                    .Where(id => id != null).Distinct().Where(id =>
-                    {
-                        var item=doc.GetElement(id);
-                        return item!=null && item.OwnerViewId==v.Id && (item is IndependentTag || item is Dimension || item is DetailCurve);
-                    }).ToList();
-            }
-            catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
-            catch (Exception ex) { throw new InvalidOperationException("Не удалось прочитать сохранённое оформление; операция отменена.",ex); }
         }
 
     }

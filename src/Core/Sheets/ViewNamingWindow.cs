@@ -36,6 +36,7 @@ namespace VKiPT.Utilities
         bool closed,disposed,busy,building,activeDocument,ready;
         int tab;
         string signature=null;
+        DB.ElementId selectionView=DB.ElementId.InvalidElementId;
         DateTime next=DateTime.MinValue;
 
         internal static void Open(UIApplication app)
@@ -189,8 +190,10 @@ namespace VKiPT.Utilities
         {
             RequireDocument(ui);activeDocument=true;
             var ids=ui.ActiveUIDocument.Selection.GetElementIds();
-            string key=ids.Count>MaxViews?"over-limit":string.Join(",",ids.Select(i=>i.ToString()).OrderBy(x=>x,StringComparer.Ordinal));
+            var activeView=ui.ActiveUIDocument.ActiveView.Id;
+            string key=activeView.ToString()+":"+(ids.Count>MaxViews?"over-limit":string.Join(",",ids.Select(i=>i.ToString()).OrderBy(x=>x,StringComparer.Ordinal)));
             if(!force&&key==signature)return;
+            selectionView=activeView;
             signature=null;CommitEditor();
             if(ids.Count>MaxViews){facts=Array.Empty<ViewNameFacts>();occupied=Array.Empty<(string,string)>();signature=key;Rebuild();status.Text="Выберите не более "+MaxViews+" элементов.";return;}
             var views=SheetsService.SelectedViews(ui.ActiveUIDocument);
@@ -321,10 +324,13 @@ namespace VKiPT.Utilities
         {
             CommitEditor();ValidateRows();if(!apply.IsEnabled)return;
             var plan=rows.Where(r=>r.Included).Select(r=>(id:r.Facts.Id,source:r.Before,name:r.After)).ToArray();
+            var scope=facts.Select(f=>(f.Id,f.Name)).ToArray();
+            var activeView=selectionView;
             int changes=plan.Count(x=>x.source!=x.name);
             if(MessageBox.Show(window,$"Переименовать {changes} вид(ов)? Будут использованы ровно показанные имена, включая ручные правки.","Переименование видов",MessageBoxButton.OKCancel,MessageBoxImage.Question)!=MessageBoxResult.OK)return;
             Request(ui=>{
                 RequireDocument(ui);
+                SheetsService.RequireScope(ui,document,activeView,scope);
                 if(document.IsReadOnly)throw new InvalidOperationException("Документ доступен только для чтения.");
                 var resolved=new List<(DB.View v,string name)>();
                 foreach(var p in plan)
@@ -351,32 +357,22 @@ namespace VKiPT.Utilities
         static void RenameExact(DB.Document doc,List<(DB.View v,string name)> resolved)
         {
             if(resolved.Count==0)return;
-            using(var t=new DB.Transaction(doc,"Переименование видов"))
+            using(var group=new DB.TransactionGroup(doc,"Переименование видов"))
             {
-                if(t.Start()!=DB.TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать переименование.");
-                try
+                if(group.Start()!=DB.TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать переименование.");
+                using(var t=new DB.Transaction(doc,"Переименование видов"))
                 {
-                    var opts=t.GetFailureHandlingOptions();
-                    opts.SetFailuresPreprocessor(new RollbackErrors());
-                    opts.SetClearAfterRollback(true);
-                    opts.SetForcedModalHandling(true);
-                    t.SetFailureHandlingOptions(opts);
+                    if(t.Start()!=DB.TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать переименование.");
+                    ModelEditSafety.Attach(t);
                     foreach(var x in resolved)x.v.Name="WFAS_TMP_"+Guid.NewGuid().ToString("N");
                     foreach(var x in resolved)x.v.Name=x.name;
+                    if(resolved.Any(x=>x.v.Name!=x.name))throw new InvalidOperationException("Не подтверждены новые имена.");
                     if(t.Commit()!=DB.TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил переименование.");
                 }
-                catch
-                {
-                    if(t.GetStatus()==DB.TransactionStatus.Started)t.RollBack();
-                    throw;
-                }
+                if(resolved.Any(x=>!x.v.IsValidObject||x.v.Name!=x.name))
+                    throw new InvalidOperationException("Не подтверждены новые имена после транзакции.");
+                if(group.Assimilate()!=DB.TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил переименование.");
             }
-        }
-        sealed class RollbackErrors:DB.IFailuresPreprocessor
-        {
-            public DB.FailureProcessingResult PreprocessFailures(DB.FailuresAccessor failures)
-                => failures.GetFailureMessages().Any(f=>f.GetSeverity()!=DB.FailureSeverity.Warning)
-                    ?DB.FailureProcessingResult.ProceedWithRollBack:DB.FailureProcessingResult.Continue;
         }
 
         public sealed class Row:INotifyPropertyChanged

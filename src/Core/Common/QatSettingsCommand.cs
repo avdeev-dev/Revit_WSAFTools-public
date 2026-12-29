@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
@@ -33,7 +32,8 @@ namespace VKiPT.Utilities
         {
             try
             {
-                var current=new HashSet<string>(File.Exists(FilePath)?File.ReadAllLines(FilePath,Encoding.UTF8):Array.Empty<string>());
+                var snapshot=new SettingsSnapshot(FilePath);
+                var current=new HashSet<string>(snapshot.Lines(),StringComparer.OrdinalIgnoreCase);
                 var d=new FluentDialog(data.Application.MainWindowHandle,"Панель быстрого доступа — "+VersionInfo.Full,620,690,440,420);
                 var root=new C.DockPanel{LastChildFill=true};
                 var top=new C.StackPanel();
@@ -42,7 +42,7 @@ namespace VKiPT.Utilities
                 top.Children.Add(d.Text("Поиск",12,d.Muted));top.Children.Add(search);
                 var actions=new C.WrapPanel();var clear=d.MakeButton("Снять все");actions.Children.Add(clear);
                 var count=d.Text("",12,d.Muted);actions.Children.Add(count);top.Children.Add(actions);
-                C.DockPanel.SetDock(top,C.Dock.Top);root.Children.Add(top);
+                var topScroll=d.ScrollSection(top,root,0.42);C.DockPanel.SetDock(topScroll,C.Dock.Top);root.Children.Add(topScroll);
                 var panel=new C.StackPanel();root.Children.Add(d.Scroll(panel));
                 var groups=new List<Group>();bool busy=false;
                 void Count()=>count.Text="Выбрано: "+groups.Sum(g=>g.Rows.Count(r=>r.Box.IsChecked==true));
@@ -97,11 +97,14 @@ namespace VKiPT.Utilities
                 };
                 Count();d.SetBody(root);d.SetActions("Применить",()=>true);
                 if(d.ShowDialog()!=true)return Result.Cancelled;
-                var chosen=groups.SelectMany(g=>g.Rows).Where(r=>r.Box.IsChecked==true).Select(r=>r.Id).ToList();
-                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-                File.WriteAllLines(FilePath,chosen,Encoding.UTF8);
-                if(AppDomain.CurrentDomain.GetData("VKiPT.QatFunctions") is Action<string[]> apply)apply(chosen.ToArray());
-                else TaskDialog.Show("Панель быстрого доступа","Выбор сохранён — кнопки появятся после перезапуска Revit.");
+                var chosen=groups.SelectMany(g=>g.Rows).Where(r=>r.Box.IsChecked==true).Select(r=>r.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                LocalSettingsFiles.Save(new[]{new SettingsWrite(snapshot,chosen)});
+                try
+                {
+                    if(AppDomain.CurrentDomain.GetData("VKiPT.QatFunctions") is Action<string[]> apply)apply(chosen.ToArray());
+                    else TaskDialog.Show("Панель быстрого доступа","Выбор сохранён — кнопки появятся после перезапуска Revit.");
+                }
+                catch(Exception ex){TaskDialog.Show("Панель быстрого доступа","Выбор сохранён, но применить его в текущем сеансе не удалось. "+ex.Message);}
                 return Result.Succeeded;
             }
             catch(Exception ex){message=ex.Message;TaskDialog.Show("Панель быстрого доступа — ошибка",ex.ToString());return Result.Failed;}

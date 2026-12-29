@@ -11,13 +11,15 @@ namespace VKiPT.Utilities
 {
     /// <summary>
     /// Подсказки при наведении курсора — включаются и выключаются в «Настройке ленты». Действует на ленту (описание кнопки и блока)
-    /// и на подсказки внутри окон плагина. Настройка — %AppData%\VKiPT_Utilities\ui.ini (её же читает загрузчик при запуске).
+    /// и на подсказки внутри окон плагина. Настройка — %AppData%\WFAS_Tools\ui.ini (её же читает загрузчик при запуске).
     /// </summary>
     public static class UiTips
     {
         const string Tab = "ВКиПТ Утилиты";
         const string TipsKey = "VKiPT.RibbonTips", LongKey = "VKiPT.RibbonLong";
-        static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "ui.ini");
+        static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WFAS_Tools", "ui.ini");
+        static string LegacyFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "ui.ini");
+        internal static SettingsSnapshot Snapshot() => new SettingsSnapshot(FilePath, LegacyFilePath);
         static readonly List<WeakReference> _tips = new List<WeakReference>();
         static bool? _enabled;
 
@@ -28,12 +30,7 @@ namespace VKiPT.Utilities
                 if (_enabled == null)
                 {
                     _enabled = true;
-                    try
-                    {
-                        if (File.Exists(FilePath))
-                            foreach (var l in File.ReadAllLines(FilePath, Encoding.UTF8))
-                                if (l.StartsWith("Tooltips\t")) _enabled = !l.EndsWith("0");
-                    }
+                    try { _enabled = RibbonSettingsPolicy.TipsEnabled(Snapshot().Lines()); }
                     catch { }
                 }
                 return _enabled.Value;
@@ -55,13 +52,14 @@ namespace VKiPT.Utilities
         /// <summary>Включить/выключить подсказки: сохранить, применить к открытым окнам и к ленте.</summary>
         public static void Set(bool on, UIApplication app)
         {
+            var snapshot=Snapshot();
+            LocalSettingsFiles.Save(new[]{new SettingsWrite(snapshot,RibbonSettingsPolicy.UpdateTips(snapshot.Lines(),on))});
+            ApplySaved(on,app);
+        }
+
+        internal static void ApplySaved(bool on,UIApplication app)
+        {
             _enabled = on;
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-                File.WriteAllText(FilePath, "Tooltips\t" + (on ? "1" : "0") + "\r\n", Encoding.UTF8);
-            }
-            catch { }
             lock (_tips)
                 foreach (var w in _tips)
                     if (w.Target is ToolTip t) try { t.Active = on; } catch { }

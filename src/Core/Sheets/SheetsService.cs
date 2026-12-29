@@ -14,7 +14,7 @@ namespace VKiPT.Utilities
         public ElementId TitleBlockTypeId = ElementId.InvalidElementId;
         public string NumberStart = "1";
         public string NameMask = "{view}";
-        public bool OnePerView, AutoSplit;
+        public bool OnePerView, AutoSplit, RepeatMultiPlace;
         public string GroupParam = "SMNX_Группа вида", GroupValue = "", SetParam = "SMNX_Комплект", SetValue = "";
         public ElementId ViewportTypeId = ElementId.InvalidElementId;
         public bool Open = true;
@@ -30,6 +30,23 @@ namespace VKiPT.Utilities
                 .Where(v => !v.IsTemplate && (includeSheets || !(v is ViewSheet)) &&
                             v.ViewType != ViewType.ProjectBrowser && v.ViewType != ViewType.SystemBrowser && v.ViewType != ViewType.Internal)
                 .OrderBy(v => v.Name, NaturalComparer.Instance).ToList();
+
+        internal static Parameter UniqueParameter(Element element,string name)
+        {
+            if(string.IsNullOrWhiteSpace(name))return null;
+            var parameters=element.GetParameters(name.Trim()).GroupBy(p=>p.Id).Select(g=>g.First()).ToArray();
+            return parameters.Length==1?parameters[0]:null;
+        }
+
+        internal static void RequireScope(UIApplication app,Document doc,ElementId activeView,
+            IEnumerable<(string id,string name)> before,bool includeSheets=false)
+        {
+            var ui=app.ActiveUIDocument;
+            if(doc==null||!doc.IsValidObject||doc.IsReadOnly||ui?.Document==null||!ui.Document.Equals(doc)||
+                ui.ActiveView?.Id!=activeView||
+                !SheetPlacementPolicy.SameScope(before,SelectedViews(ui,includeSheets).Select(v=>(v.UniqueId,v.Name))))
+                throw new InvalidOperationException("Документ, активный вид или выделение изменились. Запустите проверку снова.");
+        }
 
         static readonly char[] Bad = "\\:{}[]|;<>?`~".ToCharArray();
         public static string Clean(string s)
@@ -84,14 +101,59 @@ namespace VKiPT.Utilities
         {
             if(views==null||views.Count==0||views.Count>200)throw new InvalidOperationException("Выберите от 1 до 200 видов.");
             if(new[]{o.MarginLeft,o.MarginRight,o.MarginTop,o.MarginBottom,o.Gap}.Any(v=>v<0||double.IsNaN(v)||double.IsInfinity(v)))throw new InvalidOperationException("Недопустимые отступы.");
+            if(doc==null||!doc.IsValidObject||doc.IsReadOnly||views.Any(v=>v==null||!v.IsValidObject||!doc.Equals(v.Document)||v.IsTemplate||v is ViewSheet)||
+                views.Select(v=>v.Id).Distinct().Count()!=views.Count)
+                throw new InvalidOperationException("Выбранные виды или документ недоступны.");
+            int requested=views.Count;
             var log=new List<string>();
             first=null;
             int placed=0,skipped=0,sheets=0,index=0;
+            var existing=new Dictionary<ElementId,HashSet<string>>();
+            void Record(ElementId viewId,ElementId sheetId)
+            {
+                if(!existing.TryGetValue(viewId,out var destinations))existing[viewId]=destinations=new HashSet<string>();
+                destinations.Add((doc.GetElement(sheetId) as ViewSheet)?.SheetNumber??sheetId.ToString());
+            }
+            foreach(var vp in new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>())
+                Record(vp.ViewId,vp.SheetId);
+            foreach(var schedule in new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+                if(!schedule.IsTitleblockRevisionSchedule)Record(schedule.ScheduleId,schedule.OwnerViewId);
+            var candidates=new List<View>();
+            foreach(var v in views)
+            {
+                bool wasPlaced=existing.TryGetValue(v.Id,out var destinations);
+                // Revit also reports partial placements (e.g. split schedule segments).
+                var status=v.GetPlacementOnSheetStatus();
+                wasPlaced=wasPlaced||status==ViewPlacementOnSheetStatus.CompletelyPlaced||
+                    status==ViewPlacementOnSheetStatus.PartiallyPlaced;
+                if(status==ViewPlacementOnSheetStatus.NotApplicable)
+                {
+                    skipped++;
+                    log.Add($"«{v.Name}»: Revit не допускает размещение на листе.");
+                }
+                else if(v is ViewSchedule filtered&&filtered.Definition.IsFilteredBySheet&&!wasPlaced&&!o.RepeatMultiPlace)
+                {
+                    // Autodesk documents that a sheet-filtered primary schedule has no instances of its own.
+                    // Do not infer absence of all derived placements from the primary schedule alone.
+                    skipped++;
+                    log.Add($"«{v.Name}»: фильтрация по листу; отсутствие производных размещений не подтверждено. Разрешите размещение явно.");
+                }
+                else if(!SheetPlacementPolicy.CanPlace(wasPlaced,v is ViewSchedule||v.ViewType==ViewType.Legend,o.RepeatMultiPlace))
+                {
+                    skipped++;
+                    string numbers=destinations==null?" (номер листа не определён)":" на листах "+string.Join(", ",destinations.OrderBy(x=>x));
+                    log.Add($"«{v.Name}»: уже размещён полностью или частично{numbers}.");
+                }
+                else candidates.Add(v);
+            }
+            views=candidates;
+            var expected=new List<(ElementId sheet,string number,string name,List<(ElementId id,ElementId view)> placements,List<(ElementId id,string value)> text)>();
             string number=o.NumberStart;
             var taken=new HashSet<string>(new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Select(s=>s.SheetNumber),StringComparer.OrdinalIgnoreCase);
             using(var t=new Transaction(doc,"Виды на новый лист"))
             {
                 if(t.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать создание листов.");
+                ModelEditSafety.Attach(t);
                 while(index<views.Count)
                 {
                     using(var page=new SubTransaction(doc))
@@ -125,24 +187,31 @@ namespace VKiPT.Utilities
                         string name=(o.NameMask??"{view}").Replace("{view}",onPage[0].Name).Replace("{n}",candidate)
                             .Replace("{count}",onPage.Count.ToString(CultureInfo.InvariantCulture));
                         sheet.Name=string.IsNullOrWhiteSpace(Clean(name))?"Лист":Clean(name);
-                        SetText(sheet,o.GroupParam,o.GroupValue,log);SetText(sheet,o.SetParam,o.SetValue,log);
+                        string sheetName=sheet.Name;
+                        var expectedText=new List<(ElementId id,string value)>();
+                        SetText(sheet,o.GroupParam,o.GroupValue,log,expectedText);
+                        SetText(sheet,o.SetParam,o.SetValue,log,expectedText);
                         // Name and parameters can change title block geometry. Verify again after regeneration.
                         doc.Regenerate();
-                        var finalPacking=new SheetPacking(WorkingArea(doc,sheet,o),U.Mm(o.Gap),U.Mm(0.1));
-                        foreach(var item in accepted)
-                        {
-                            var e=doc.GetElement(item.id);
-                            if(e==null||!Bounds(e,sheet,out var actual)||!finalPacking.Accepts(actual))
-                                throw new InvalidOperationException($"Лист {candidate}: после обновления рамки габариты вида «{item.view.Name}» не подтверждены. Создание отменено.");
-                            finalPacking.Add(actual);
-                        }
+                        // Filter-by-sheet schedules create a derived schedule on placement in Revit 2024.
+                        // Record the actual ID of the instance returned by Create and verify that identity.
+                        var placementIds=accepted.Select(x=>(x.id,view:PlacedViewId(doc,x.id,x.view))).ToList();
+                        VerifySheet(doc,sheet.Id,candidate,sheetName,placementIds,expectedText,o);
                         if(page.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил создание листа.");
                         if(first==null)first=sheet;
+                        expected.Add((sheet.Id,candidate,sheetName,placementIds,expectedText));
                         sheets++;placed+=onPage.Count;taken.Add(candidate);number=Increment(candidate);
-                        log.Add($"Лист {candidate}: {onPage.Count} вид(ов), рабочая зона {U.ToMm(area.W):0} × {U.ToMm(area.H):0} мм.");
+
                     }
                     if(!o.AutoSplit&&!o.OnePerView)break;
                 }
+                for(;index<views.Count;index++)
+                {
+                    skipped++;
+                    log.Add($"«{views[index].Name}»: не обработан в режиме одного листа.");
+                }
+                if(!SheetPlacementPolicy.Complete(requested,placed,skipped))
+                    throw new InvalidOperationException("Не подтверждён полный учёт выбранных видов.");
                 if(placed==0)
                 {
                     if(t.RollBack()!=TransactionStatus.RolledBack)throw new InvalidOperationException("Не удалось отменить пустой результат.");
@@ -150,7 +219,13 @@ namespace VKiPT.Utilities
                 }
                 else if(t.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил раскладку листов.");
             }
-            log.Insert(0,$"Листов: {sheets}; размещено видов: {placed}; пропущено: {skipped}.");
+            // The caller owns a TransactionGroup: a post-commit mismatch rolls back the entire run.
+            foreach(var item in expected)
+            {
+                var finalArea=VerifySheet(doc,item.sheet,item.number,item.name,item.placements,item.text,o);
+                log.Add($"Лист {item.number}: {item.placements.Count} вид(ов), рабочая зона {U.ToMm(finalArea.W):0} × {U.ToMm(finalArea.H):0} мм.");
+            }
+            log.Insert(0,$"Листов: {sheets}; выбрано видов: {requested}; размещено: {placed}; пропущено: {skipped}.");
             return log;
         }
 
@@ -259,12 +334,74 @@ namespace VKiPT.Utilities
             }
         }
 
-        static void SetText(Element e, string param, string value, List<string> log)
+        static ElementId PlacedViewId(Document doc,ElementId id,View requested)
         {
-            if (string.IsNullOrWhiteSpace(param)) return;
-            var p = e.LookupParameter(param.Trim());
-            if (p == null) { if (!log.Contains($"У листа нет параметра «{param}».")) log.Add($"У листа нет параметра «{param}»."); return; }
-            if (!p.IsReadOnly && p.StorageType == StorageType.String) p.Set(value ?? "");
+            if(doc.GetElement(id) is ScheduleSheetInstance sc&&requested is ViewSchedule schedule&&schedule.Definition.IsFilteredBySheet)
+            {
+                if(doc.GetElement(sc.ScheduleId) is ViewSchedule)return sc.ScheduleId;
+                throw new InvalidOperationException($"Не подтверждена производная спецификация «{requested.Name}».");
+            }
+            return requested.Id;
+        }
+
+        static SheetRect VerifySheet(Document doc,ElementId id,string number,string name,
+            IReadOnlyList<(ElementId id,ElementId view)> placements,IEnumerable<(ElementId id,string value)> text,SheetOptions options)
+        {
+            var sheet=doc.GetElement(id) as ViewSheet;
+            if(sheet==null||sheet.SheetNumber!=number||sheet.Name!=name)
+                throw new InvalidOperationException($"Лист {number}: номер или имя изменились, компоновка отменена.");
+            // The Revit API lists viewport IDs separately from the schedule sheet instances.
+            // Exclude the titleblock's automatic revision schedules, not user-placed schedules.
+            var actualIds=sheet.GetAllViewports().Concat(
+                new FilteredElementCollector(doc).OwnedByView(id).OfClass(typeof(ScheduleSheetInstance))
+                    .Cast<ScheduleSheetInstance>().Where(sc=>!sc.IsTitleblockRevisionSchedule).Select(sc=>sc.Id));
+            if(!SheetPlacementPolicy.ExactInstances(placements.Select(x=>x.id.Value),actualIds.Select(x=>x.Value)))
+                throw new InvalidOperationException($"Лист {number}: состав размещений не соответствует плану. Компоновка отменена.");
+            var area=WorkingArea(doc,sheet,options);
+            var finalPacking=new SheetPacking(area,U.Mm(options.Gap),U.Mm(0.1));
+            foreach(var item in placements)
+            {
+                var e=doc.GetElement(item.id);
+                bool valid=e is Viewport vp&&vp.SheetId==id&&vp.ViewId==item.view||
+                    e is ScheduleSheetInstance sc&&sc.OwnerViewId==id&&sc.ScheduleId==item.view;
+                if(!valid)throw new InvalidOperationException($"Лист {number}: не подтверждено размещение вида {item.view}.");
+                if(!Bounds(e,sheet,out var actual)||!finalPacking.Accepts(actual))
+                    throw new InvalidOperationException($"Лист {number}: габариты вида {item.view} после обновления рамки не подтверждены. Компоновка отменена.");
+                finalPacking.Add(actual);
+            }
+            foreach(var item in text)
+            {
+                var p=sheet.Parameters.Cast<Parameter>().SingleOrDefault(x=>x.Id==item.id);
+                if(p==null||p.StorageType!=StorageType.String||!SheetPlacementPolicy.SameText(p.AsString(),item.value))
+                    throw new InvalidOperationException($"Лист {number}: не подтверждено значение параметра {item.id}.");
+            }
+            return area;
+        }
+
+        static void SetText(ViewSheet e,string param,string value,List<string> log,List<(ElementId id,string value)> expected)
+        {
+            if(string.IsNullOrWhiteSpace(param))return;
+            string prefix=$"Лист {e.SheetNumber}, параметр «{param}»: ";
+            var matches=e.GetParameters(param.Trim()).GroupBy(p=>p.Id).Select(g=>g.First()).ToArray();
+            if(matches.Length==0){log.Add(prefix+"отсутствует, пропущен.");return;}
+            if(matches.Length!=1){log.Add(prefix+"несколько одноимённых параметров, пропущен.");return;}
+            var p=matches[0];
+            if(p.Id.Value==(long)BuiltInParameter.SHEET_NUMBER||p.Id.Value==(long)BuiltInParameter.SHEET_NAME)
+            {log.Add(prefix+"номер и имя листа задаются отдельными полями, пропущен.");return;}
+            if(p.StorageType!=StorageType.String||p.IsReadOnly)
+            {log.Add(prefix+"не текстовый или только для чтения, пропущен.");return;}
+            value=value??"";
+            if(expected.Any(x=>x.id==p.Id))
+            {
+                if(expected.Any(x=>x.id==p.Id&&x.value!=value))
+                    throw new InvalidOperationException(prefix+"группа и комплект задают разные значения одному параметру.");
+                return;
+            }
+            if(!SheetPlacementPolicy.SameText(p.AsString(),value)&&!p.Set(value))
+                throw new InvalidOperationException(prefix+"Revit не принял значение. Компоновка отменена.");
+            if(!SheetPlacementPolicy.SameText(p.AsString(),value))
+                throw new InvalidOperationException(prefix+"значение после записи не совпадает. Компоновка отменена.");
+            expected.Add((p.Id,value));
         }
 
         // ------------------------------------------------------------ переименование по маске
@@ -329,7 +466,10 @@ namespace VKiPT.Utilities
                     .Replace("{sheet}", SheetOf(v));
                 s = ParamToken.Replace(s, m =>
                 {
-                    var p = v.LookupParameter(m.Groups[1].Value);
+                    string param=m.Groups[1].Value;
+                    var matches=v.GetParameters(param).GroupBy(p=>p.Id).Select(g=>g.First()).ToArray();
+                    if(matches.Length>1)throw new InvalidOperationException($"«{v.Name}»: параметр «{param}» неоднозначен.");
+                    var p = matches.SingleOrDefault();
                     return p == null ? "" : (p.StorageType == StorageType.String ? p.AsString() : p.AsValueString()) ?? "";
                 });
                 if (!string.IsNullOrEmpty(r.Find)) s = s.Replace(r.Find, r.Replace ?? "");
@@ -351,12 +491,21 @@ namespace VKiPT.Utilities
             var log = new List<string>();
             var changed=plan.Where(p=>p.v.Name!=p.newName).ToList();
             if(changed.Count==0){log.Add("Нет изменений.");return log;}
-            using(var t=new Transaction(doc,"Переименование видов по маске"))
+            using(var group=new TransactionGroup(doc,"Переименование видов по маске"))
             {
-                if(t.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать переименование.");
-                foreach(var p in changed)p.v.Name="VK_TMP_"+Guid.NewGuid().ToString("N");
-                foreach(var p in changed)p.v.Name=p.newName;
-                if(t.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил переименование.");
+                if(group.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать переименование.");
+                using(var t=new Transaction(doc,"Переименование видов по маске"))
+                {
+                    if(t.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать переименование.");
+                    ModelEditSafety.Attach(t);
+                    foreach(var p in changed)p.v.Name="VK_TMP_"+Guid.NewGuid().ToString("N");
+                    foreach(var p in changed)p.v.Name=p.newName;
+                    if(changed.Any(p=>p.v.Name!=p.newName))throw new InvalidOperationException("Не подтверждены новые имена.");
+                    if(t.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил переименование.");
+                }
+                if(changed.Any(p=>!p.v.IsValidObject||p.v.Name!=p.newName))
+                    throw new InvalidOperationException("Не подтверждены новые имена после транзакции.");
+                if(group.Assimilate()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил переименование.");
             }
             log.Insert(0,$"Переименовано: {changed.Count} из {plan.Count}.");
             return log;

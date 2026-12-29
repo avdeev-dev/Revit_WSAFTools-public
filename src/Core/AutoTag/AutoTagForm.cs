@@ -155,7 +155,7 @@ namespace VKiPT.Utilities
             Label(dim,"Горизонтальные участки обрабатываются первыми. Марки этим окном не меняются.");
             var root=new DockPanel{LastChildFill=true};
             var common=new StackPanel();_cbSelected=Cb(common,$"Только выделенные элементы ({selectionCount})",false);_cbSelected.IsEnabled=selectionCount>0;
-            _cbDelete=Cb(common,"Удалить прежнее оформление плагина",true);
+            _cbDelete=Cb(common,"Заменить подтверждённое оформление плагина",false);
             _cbSelected.Checked+=(o,e)=>UpdateDeletion();_cbSelected.Unchecked+=(o,e)=>UpdateDeletion();
             var card=window.Panel(common);DockPanel.SetDock(card,Dock.Bottom);root.Children.Add(card);
             if(_dims)root.Children.Add(window.Scroll(window.Panel(dim)));
@@ -171,7 +171,9 @@ namespace VKiPT.Utilities
         void UpdateDeletion()
         {
             bool selected=_cbSelected.IsChecked==true;_cbDelete.IsEnabled=!selected;
-            _cbDelete.Content=window.Text(selected?"Прежнее оформление сохраняется":_dims?"Удалить прежние размеры плагина на этом виде":"Удалить прежние марки плагина на этом виде");
+            if(selected)_cbDelete.IsChecked=false;
+            _cbDelete.Content=window.Text(selected?"Прежнее оформление сохраняется":_dims?"Заменить подтверждённые размеры плагина на этом виде":"Заменить подтверждённые марки и их полки на этом виде");
+            _cbDelete.ToolTip="По умолчанию только добавление. Для замены показывается точное количество. Ручное, прежнее без доказанного владения и изменённое оформление не удаляется.";
         }
         void Warn(string message)=>MessageBox.Show(window,message,window.Title,MessageBoxButton.OK,MessageBoxImage.Warning);
         DB.ElementId Sym(object cellValue, List<DB.FamilySymbol> list)
@@ -251,12 +253,12 @@ namespace VKiPT.Utilities
             _cbRisers.IsChecked = B("Risers", true); _cbLifts.IsChecked = B("Lifts", true); _cbHoriz.IsChecked = B("Horiz", true); _cbAcc.IsChecked = B("AccOn", true);
             _nLift.Value = Nm("LiftMax", _nLift); _nMinLen.Value = Nm("MinLen", _nMinLen); _nEvery.Value = Nm("Every", _nEvery); _nGap.Value = Nm("Gap", _nGap);
             _cbOnce.IsChecked = B("Once", false); _cbLeader.IsChecked = B("Leader", true); _cbBundles.IsChecked = B("Bundles", true);
-            _cbSkip.IsChecked = B("Skip", true); _cbDelete.IsChecked = B("Delete", true); _cbAvoid.IsChecked = B("Avoid", true);
+            _cbSkip.IsChecked = true; _cbDelete.IsChecked = false; _cbAvoid.IsChecked = B("Avoid", true);
             _cbStack.IsChecked = B("Stack", true); _nCluster.Value = Nm("Cluster", _nCluster);
             _cbDimLinks.IsChecked = B("DimLinks", true); _cbDimHost.IsChecked = B("DimHost", true);
             _nDimMax.Value = Nm("DimMax", _nDimMax); _nDimOff.Value = Nm("DimOff", _nDimOff); _nGridMax.Value = Nm("GridMax", _nGridMax);
             _cbDimWalls.IsChecked = B("DimWalls", true); _cbDimGrids.IsChecked = B("DimGrids", true);
-            _cbDimSkip.IsChecked = B("DimSkip", true);
+            _cbDimSkip.IsChecked = true;
             _nDimGap.Value = Nm("DimGap", _nDimGap); _nDimRiserGroup.Value = Nm("DimRiserGroup", _nDimRiserGroup);
             _cbDimRisers.IsChecked = B("DimRisers2", true); _cbDimHoriz.IsChecked = B("DimHoriz2", true);
             _cbDimJog.IsChecked = B("DimJog", true); _nJog.Value = Nm("DimJogMm", _nJog);
@@ -279,13 +281,13 @@ namespace VKiPT.Utilities
                     "Risers\t" + Bv((_cbRisers.IsChecked==true)), "Lifts\t" + Bv((_cbLifts.IsChecked==true)), "Horiz\t" + Bv((_cbHoriz.IsChecked==true)), "AccOn\t" + Bv((_cbAcc.IsChecked==true)),
                     "LiftMax\t" + _nLift.Value.ToString(inv), "MinLen\t" + _nMinLen.Value.ToString(inv), "Every\t" + _nEvery.Value.ToString(inv),
                     "Gap\t" + _nGap.Value.ToString(inv), "Once\t" + Bv((_cbOnce.IsChecked==true)), "Leader\t" + Bv((_cbLeader.IsChecked==true)),
-                    "Bundles\t" + Bv((_cbBundles.IsChecked==true)), "Skip\t" + Bv((_cbSkip.IsChecked==true)), "Delete\t" + Bv((_cbDelete.IsChecked==true)), "Avoid\t" + Bv((_cbAvoid.IsChecked==true)),
+                    "Bundles\t" + Bv((_cbBundles.IsChecked==true)), "Avoid\t" + Bv((_cbAvoid.IsChecked==true)),
                     "Stack\t" + Bv((_cbStack.IsChecked==true)), "Cluster\t" + _nCluster.Value.ToString(inv),
                     "DimRisers\t" + Bv((_cbDimRisers.IsChecked==true)), "DimHoriz\t" + Bv((_cbDimHoriz.IsChecked==true)),
                     "DimLinks\t" + Bv((_cbDimLinks.IsChecked==true)), "DimHost\t" + Bv((_cbDimHost.IsChecked==true)),
                     "DimMax\t" + _nDimMax.Value.ToString(inv), "DimOff\t" + _nDimOff.Value.ToString(inv),
                     "GridMax\t" + _nGridMax.Value.ToString(inv), "DimWalls\t" + Bv((_cbDimWalls.IsChecked==true)), "DimGrids\t" + Bv((_cbDimGrids.IsChecked==true)),
-                    "DimPrio\t" + _cmbDimPrio.SelectedIndex, "DimSkip\t" + Bv((_cbDimSkip.IsChecked==true)),
+                    "DimPrio\t" + _cmbDimPrio.SelectedIndex,
                     "DimGap\t" + _nDimGap.Value.ToString(inv), "DimRiserGroup\t" + _nDimRiserGroup.Value.ToString(inv),
                     "DimRisers2\t" + Bv((_cbDimRisers.IsChecked==true)), "DimHoriz2\t" + Bv((_cbDimHoriz.IsChecked==true)),
                     "DimJog\t" + Bv((_cbDimJog.IsChecked==true)), "DimJogMm\t" + _nJog.Value.ToString(inv), "DimType\t" + _cmbDimType.SelectedItem

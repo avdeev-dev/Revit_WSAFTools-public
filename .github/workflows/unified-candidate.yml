@@ -41,6 +41,14 @@ jobs:
       - run: python3 tools/section-return-tests/source_audit.py
       - run: dotnet run --project tools/parameter-preview-tests/ParameterPreviewTests.csproj -c Release
       - run: python3 tools/parameter-preview-tests/source_audit.py
+      - run: dotnet run --project tools/autotag-safety-tests/AutoTagSafetyTests.csproj -c Release
+      - run: python3 tools/autotag-safety-tests/source_audit.py
+      - run: dotnet run --project tools/tagalign-safety-tests/TagAlignSafetyTests.csproj -c Release
+      - run: python3 tools/tagalign-safety-tests/source_audit.py
+      - run: dotnet run --project tools/sheets-safety-tests/SheetsSafetyTests.csproj -c Release
+      - run: python3 tools/sheets-safety-tests/source_audit.py
+      - run: dotnet run --project tools/local-settings-tests/LocalSettingsTests.csproj -c Release
+      - run: python3 tools/local-settings-tests/source_audit.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: UI-source-inventory
@@ -64,6 +72,11 @@ jobs:
           dotnet-version: |
             8.0.x
             10.0.x
+      - name: Local settings filesystem rehearsal (Windows)
+        shell: pwsh
+        run: |
+          dotnet run --project tools/local-settings-tests/LocalSettingsTests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'Windows settings recovery rehearsal failed' }
       - name: WPF theme regression smoke (Revit 2024 framework)
         shell: pwsh
         run: |

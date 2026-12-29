@@ -26,12 +26,15 @@ namespace VKiPT.Utilities
             }
             try
             {
+                var activeView=uidoc.ActiveView.Id;
+                var scope=views.Select(v=>(v.UniqueId,v.Name)).ToArray();
                 SheetOptions options;
                 using(var f=new ViewsToSheetForm(doc,views))
                 {
                     if(f.ShowDialog(new WindowWrapper(data.Application.MainWindowHandle))!=DialogResult.OK)return Result.Cancelled;
                     options=f.Options;
                 }
+                SheetsService.RequireScope(data.Application,doc,activeView,scope);
                 ViewSheet first;
                 List<string> log;
                 using(var group=new TransactionGroup(doc,"Компоновка новых листов"))
@@ -53,6 +56,7 @@ namespace VKiPT.Utilities
                         if(group.RollBack()!=TransactionStatus.RolledBack)throw new InvalidOperationException("Не удалось отменить компоновку.");
                         return Result.Cancelled;
                     }
+                    SheetsService.RequireScope(data.Application,doc,activeView,scope);
                     if(group.Assimilate()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил компоновку.");
                 }
                 if(options.Open&&first!=null)
@@ -93,12 +97,15 @@ namespace VKiPT.Utilities
             }
             try
             {
+                var activeView=uidoc.ActiveView.Id;
+                var scope=views.Select(v=>(v.UniqueId,v.Name)).ToArray();
                 List<(View v,string newName,string note)> plan;
                 using(var f=new RenameViewsForm(doc,views))
                 {
                     if(f.ShowDialog(new WindowWrapper(app.MainWindowHandle))!=DialogResult.OK)return Result.Cancelled;
                     plan=f.Plan.ToList();
                 }
+                SheetsService.RequireScope(app,doc,activeView,scope,true);
                 var log=SheetsService.Rename(doc,plan);
                 TaskDialog.Show(title, string.Join("\n", log));
                 return Result.Succeeded;
