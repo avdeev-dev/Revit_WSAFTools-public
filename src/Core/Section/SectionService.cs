@@ -98,6 +98,10 @@ namespace VKiPT.Utilities
         internal static SectionResult CreateBox(UIDocument uidoc,ViewPlan plan,BoundingBoxXYZ box,SectionOptions o)
         {
             Document doc=uidoc.Document;
+            if(doc==null||!doc.IsValidObject||doc.IsReadOnly||doc.IsModifiable||uidoc.Application.ActiveUIDocument?.Document!=doc||plan==null||!plan.IsValidObject||plan.IsTemplate||doc.ActiveView?.Id!=plan.Id)
+                throw new InvalidOperationException("Активный документ или план изменился. Откройте редактируемый план и повторите команду.");
+            if(o==null||!(doc.GetElement(o.SectionTypeId) is ViewFamilyType type)||type.ViewFamily!=ViewFamily.Section)
+                throw new InvalidOperationException("Выбранный тип разреза недоступен. Выберите его заново.");
             var r=new SectionResult();
             Transform t=box.Transform;
             var links = LinkService.ReadLinks(doc, LinkSettings.Load());
@@ -106,6 +110,7 @@ namespace VKiPT.Utilities
             using (var tr = new Transaction(doc, "Построение разреза"))
             {
                 if(tr.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать создание разреза.");
+                var guard=ModelEditSafety.Attach(tr);
 
                 var v = ViewSection.CreateSection(doc, o.SectionTypeId, box);
                 r.View = v;
@@ -117,7 +122,7 @@ namespace VKiPT.Utilities
                     var p = v.LookupParameter(param);
                     if (p == null) { r.Log.Add($"У вида нет параметра «{param}»."); return; }
                     if (p.IsReadOnly || p.StorageType != StorageType.String) { r.Log.Add($"Параметр «{param}» нельзя заполнить."); return; }
-                    p.Set(value ?? "");
+                    if(!p.Set(value??"")&&p.AsString()!=(value??""))r.Log.Add($"Revit не подтвердил запись параметра «{param}».");
                 }
                 SetText(o.GroupParam, o.GroupValue);
                 SetText(o.SetParam, o.SetValue);
@@ -193,7 +198,7 @@ namespace VKiPT.Utilities
                         }
                     }
                 }
-                if(tr.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил создание разреза.");
+                if(tr.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил создание разреза. "+guard.Reason);
             }
             if(r.View==null||!r.View.IsValidObject)throw new InvalidOperationException("Созданный разрез недоступен.");
             r.Log.Insert(0, $"Создан разрез «{r.View.Name}», масштаб 1:{r.View.Scale}.");

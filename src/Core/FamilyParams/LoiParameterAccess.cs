@@ -73,7 +73,7 @@ namespace VKiPT.Utilities
                 // invalid numeric field. Revit can clear only supported values.
                 if(p.StorageType==StorageType.String)return SetText(p,"",out same,out error);
                 if(!p.HasValue){same=true;return true;}
-                try{if(p.ClearValue())return true;}catch{}
+                try{if(p.ClearValue())return true;}catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}catch(Autodesk.Revit.Exceptions.OperationCanceledException){throw;}catch{}
                 error="Нет корректных исходных диаметров; числовой параметр не допускает очистку.";return false;
             }
             double n=mm.Value;

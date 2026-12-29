@@ -39,18 +39,70 @@ namespace VKiPT.Utilities
 
     public static class VfFilterService
     {
-        static ParameterFilterElement Upsert(Document doc, string name, ICollection<ElementId> cats, ElementFilter ef, string oldName = null)
+        internal sealed class ScopePreview
         {
-            var pfe = FilterNames.Find(doc, name, oldName, "VF_" + FilterNames.Essence(name));
+            internal readonly List<string> Lines=new List<string>(),Blocking=new List<string>();
+            internal string Signature;
+            internal ParameterFilterElement Main,Rest;
+        }
+
+        // The global FilterNames.Find helper may rename a legacy filter. This lookup
+        // is deliberately read-only so a refused preview cannot change any definition.
+        static ParameterFilterElement FindExisting(IEnumerable<ParameterFilterElement> all,string name,string oldName)
+        {
+            foreach(var candidate in new[]{name,oldName,"VF_"+FilterNames.Essence(name)}.Where(n=>!string.IsNullOrWhiteSpace(n)).Distinct())
+            {
+                var f=all.FirstOrDefault(x=>x.Name==candidate);
+                if(f!=null)return f;
+            }
+            return null;
+        }
+
+        internal static ScopePreview Preview(Document doc,IList<View> views,VfFilterSpec sp)
+        {
+            // Validate targets before resolving definitions. Read both main and inverse
+            // filters, because either can have external consumers, including templates.
+            var p=new ScopePreview();
+            VfScopeGuard.ValidateTargets(doc,views);
+            var all=new FilteredElementCollector(doc).OfClass(typeof(ParameterFilterElement)).Cast<ParameterFilterElement>().ToList();
+            string name=sp.Name();
+            bool inverse=sp.OnlyFiltered&&(sp.ByWorkset||sp.Family.Length>0||sp.Type.Length>0||sp.ParamRule!=null);
+            p.Main=FindExisting(all,name,sp.RawName());
+            p.Rest=inverse?FindExisting(all,name+"_прочие",sp.RawName()+"_прочие"):null;
+            var ids=new[]{p.Main,p.Rest}.Where(f=>f!=null).Select(f=>f.Id).ToArray();
+            p.Blocking.AddRange(VfScopeGuard.Inspect(doc,views,ids));
+            string ActionText(ParameterFilterElement found,string target)=>found==null?$"Создать определение «{target}»." :
+                $"Обновить определение «{found.Name}»"+(found.Name!=target?$" (переименовать в «{target}»).":".");
+            p.Lines.Add(ActionText(p.Main,name));
+            if(inverse)p.Lines.Add(ActionText(p.Rest,name+"_прочие"));
+            p.Lines.Add("Графика применяется только к выбранным видам, шаблоны не изменяются автоматически.");
+            if(sp.FillViewParams)p.Lines.Add($"Параметры выбранных видов: «{sp.GroupParam}» = «{sp.GroupValue}»; «{sp.SetParam}» = «{sp.SetValue}».");
+            p.Lines.Add("Выбрано видов/шаблонов: "+views.Count+".");
+            foreach(var v in views)p.Lines.Add((v.IsTemplate?"[шаблон] ":"")+v.Name+(v.ViewTemplateId!=ElementId.InvalidElementId?" (управляется шаблоном)":""));
+            string Key(ParameterFilterElement f)=>f==null?"new":f.Id.Value+":"+f.Name;
+            p.Signature=string.Join(";",views.Select(v=>v.Id.Value).OrderBy(x=>x))+"|"+Key(p.Main)+"|"+Key(p.Rest)+"|"+inverse;
+            return p;
+        }
+
+        static ParameterFilterElement Upsert(Document doc,ParameterFilterElement pfe,string name,ICollection<ElementId> cats,ElementFilter ef)
+        {
             if (pfe == null)
                 return ef != null ? ParameterFilterElement.Create(doc, name, cats, ef) : ParameterFilterElement.Create(doc, name, cats);
+            if(pfe.Name!=name)pfe.Name=name;
             pfe.SetCategories(cats);
             if (ef != null) pfe.SetElementFilter(ef); else pfe.ClearRules();
             return pfe;
         }
 
-        public static List<string> Create(Document doc, IList<View> views, VfFilterSpec sp)
+        public static List<string> Create(Document doc,IList<View> views,VfFilterSpec sp)=>Create(doc,views,sp,null);
+
+        internal static List<string> Create(Document doc, IList<View> views, VfFilterSpec sp,string confirmedSignature)
         {
+            var plan=Preview(doc,views,sp);
+            if(plan.Blocking.Count>0)
+                throw new InvalidOperationException("Операция отменена: изменения затронули бы невыбранные виды. Ничего не изменено.\n"+VfScopeGuard.Excerpt(plan.Blocking));
+            if(confirmedSignature!=null&&plan.Signature!=confirmedSignature)
+                throw new InvalidOperationException("Область фильтра изменилась после предпросмотра; подтвердите действие заново.");
             var log = new List<string>();
             var cats = sp.ByWorkset ? sp.WorksetCategories.Select(c => new ElementId(c)).ToList() : new List<ElementId> { new ElementId(sp.CategoryId) };
             if (cats.Count == 0) { log.Add("Нет категорий для фильтра."); return log; }
@@ -87,12 +139,12 @@ namespace VKiPT.Utilities
                 }
 
                 string name = sp.Name();
-                var main = Upsert(doc, name, cats, rules.Count > 0 ? new ElementParameterFilter(rules) : null, sp.RawName());
+                var main = Upsert(doc, plan.Main, name, cats, rules.Count > 0 ? new ElementParameterFilter(rules) : null);
                 ParameterFilterElement rest = null;
                 if (sp.OnlyFiltered)
                 {
                     if (rules.Count == 0) log.Add("«Оставить только отфильтрованные»: у фильтра нет условий — скрывать нечего.");
-                    else rest = Upsert(doc, name + "_прочие", cats, new ElementParameterFilter(rules, true), sp.RawName() + "_прочие");
+                    else rest = Upsert(doc, plan.Rest, name + "_прочие", cats, new ElementParameterFilter(rules, true));
                 }
                 log.Add($"Фильтр «{main.Name}»" + (rest != null ? $" и «{rest.Name}» (скрывает остальные)" : "") + " создан/обновлён.");
 

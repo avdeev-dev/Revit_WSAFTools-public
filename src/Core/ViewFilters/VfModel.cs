@@ -151,21 +151,46 @@ namespace VKiPT.Utilities
 
     public static class VfService
     {
+        static List<LinkInfo> ResolveLinks(List<LinkInfo> all,VfLinkRule rule)
+        {
+            var found=all.Where(l=>l.TypeName==rule.TypeName).ToList();
+            if(found.Count==0&&rule.Group.Length>0)found=all.Where(l=>l.Group==rule.Group).ToList();
+            return found;
+        }
+
+        internal static List<string> Preview(Document doc,View v,List<VfLinkRule> links,List<VfCatRule> cats,LinkSettings ls)
+        {
+            VfScopeGuard.Require(doc,new[]{v});
+            var all=LinkService.ReadLinks(doc,ls);
+            var result=new List<string>{"Активный вид: «"+v.Name+"». Другие виды и шаблоны не изменяются автоматически."};
+            foreach(var rule in links)
+            {
+                var found=ResolveLinks(all,rule);
+                if(found.Count==0)result.Add($"Связь «{rule.TypeName}» не найдена; пропуск.");
+                else foreach(var li in found)
+                    result.Add($"«{li.TypeName}»: все {li.Instances.Count} экз. на этом виде; {rule.G.Describe()}."+
+                        (li.TypeName!=rule.TypeName?" (подбор по разделу «"+rule.Group+"»).":""));
+            }
+            foreach(var c in cats)result.Add($"Категория «{c.CategoryName}»: {c.G.Describe()}; основная модель и связи «По основному виду».");
+            if(v.ViewTemplateId!=ElementId.InvalidElementId)result.Add("Вид управляется шаблоном; заблокированные операции не должны менять шаблон.");
+            return result;
+        }
+
         /// <summary>Применить настройки связей и категорий к виду.</summary>
         public static List<string> Apply(Document doc, View v, List<VfLinkRule> links, List<VfCatRule> cats, LinkSettings ls)
         {
+            VfScopeGuard.Require(doc,new[]{v});
             var log = new List<string>();
             var all = LinkService.ReadLinks(doc, ls);
             int ok = 0, fail = 0;
             using (var t = new Transaction(doc, "Фильтры видов: настройки"))
             {
-                t.Start();
-                FailureCleaner.Attach(t);
+                if(t.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать изменение графики вида.");
+                var guard=ModelEditSafety.Attach(t);
                 foreach (var rule in links)
                 {
                     // по имени связи; если в проекте такой нет — по разделу
-                    var found = all.Where(l => l.TypeName == rule.TypeName).ToList();
-                    if (found.Count == 0 && rule.Group.Length > 0) found = all.Where(l => l.Group == rule.Group).ToList();
+                    var found=ResolveLinks(all,rule);
                     if (found.Count == 0) { log.Add($"Связь «{rule.TypeName}» не найдена."); continue; }
                     foreach (var li in found)
                         foreach (var inst in li.Instances)
@@ -180,6 +205,8 @@ namespace VKiPT.Utilities
                                 }
                                 ok++;
                             }
+                            catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+                            catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
                             catch (Exception ex) { fail++; log.Add($"«{li.TypeName}»: {ex.Message}"); }
                         }
                 }
@@ -195,9 +222,11 @@ namespace VKiPT.Utilities
                         try { host = new FilteredElementCollector(doc, v.Id).OfCategoryId(id).WhereElementIsNotElementType().GetElementCount(); } catch { }
                         if (host > 0) log.Add($"«{c.CategoryName}»: изменение затронуло и {host} эл. основной модели на виде.");
                     }
+                    catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+                    catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
                     catch (Exception ex) { fail++; log.Add($"«{c.CategoryName}»: {ex.Message}"); }
                 }
-                t.Commit();
+                if(t.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit отменил изменение графики вида. "+guard.Reason);
             }
             if (cats.Count > 0)
             {

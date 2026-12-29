@@ -54,11 +54,11 @@ namespace VKiPT.Utilities
         // шахты
         public bool Shafts = true;
         public string ShaftWorkset = "2_Шахты";
-        public bool DeleteOld = true;
+        public bool DeleteOld; // explicit opt-in for this execution only
 
         static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VKiPT_Utilities", "openings.ini");
         static readonly string[] BoolKeys = { "Pipes", "Ducts", "Trays", "Conduits", "Insulation", "ViewOnly", "KrWalls", "KrFloors", "KrFound", "ArWalls", "ArFloors",
-                                              "ArCeilings", "ArRoofs", "BottomInsert", "Extra", "ExtraPerSide", "Merge", "Shafts", "DeleteOld",
+                                              "ArCeilings", "ArRoofs", "BottomInsert", "Extra", "ExtraPerSide", "Merge", "Shafts",
                                               "Colorize", "AvoidWalls", "AvoidKrWalls", "AvoidSlabs", "ForceShift" };
         static readonly string[] NumKeys = { "ClearMm", "T1", "T2", "E1", "E2", "E3", "ProtrudeMm", "RoundMm", "MergeElemMm", "MergeBoxMm", "WallGapMm", "SlabGapMm" };
         static readonly string[] StrKeys = { "Symbol", "PW", "PH", "PD", "ShaftWorkset" };
@@ -87,6 +87,7 @@ namespace VKiPT.Utilities
                         continue;
                     }
                     if (p[0] == "Scope") { int.TryParse(p[1], out o.Scope); continue; }
+                    if (p[0] == "DeleteOld") continue; // never silently reuse a destructive setting
                     var f = t.GetField(p[0]);
                     if (f == null) continue;
                     if (f.FieldType == typeof(bool)) f.SetValue(o, p[1] == "1");
@@ -702,9 +703,12 @@ namespace VKiPT.Utilities
         static void Colorize(Document doc, View view, List<string> log)
         {
             if (view == null) return;
+            if (!view.AreGraphicsOverridesAllowed()) { log.Add("Подкраска: на этом виде переопределения графики недоступны."); return; }
+            using var sub = new SubTransaction(doc);
             try
             {
-                if (!view.AreGraphicsOverridesAllowed()) { log.Add("Подкраска: на этом виде переопределения графики недоступны."); return; }
+                if(sub.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать подкраску.");
+                var filters=new FilteredElementCollector(doc).OfClass(typeof(ParameterFilterElement)).Cast<ParameterFilterElement>().ToList();
                 var solid = new FilteredElementCollector(doc).OfClass(typeof(FillPatternElement)).Cast<FillPatternElement>().FirstOrDefault(f => f.GetFillPattern().IsSolidFill);
                 var cats = new List<ElementId> { new ElementId(BuiltInCategory.OST_GenericModel) };
                 foreach (var (essence, tag, col) in new[]
@@ -716,7 +720,7 @@ namespace VKiPT.Utilities
                 })
                 {
                     string name = FilterNames.Check(essence);                       // «3_ВКиПТ_Отверстие_…» — проверочные
-                    var pf = FilterNames.Find(doc, name, "VKiPT_" + essence);       // прежние «VKiPT_Отверстие_…» переименовываются
+                    var pf = filters.FirstOrDefault(f=>f.Name==name)??filters.FirstOrDefault(f=>f.Name=="VKiPT_"+essence); // do not rename a shared filter
                     if (pf == null)
                     {
                         var rule = ParameterFilterRuleFactory.CreateContainsRule(new ElementId(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS), tag);
@@ -733,14 +737,47 @@ namespace VKiPT.Utilities
                     view.SetFilterOverrides(pf.Id, ogs);
                     view.SetFilterVisibility(pf.Id, true);
                 }
+                if(sub.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил подкраску.");
                 log.Add($"Подкраска на виде «{view.Name}»: новый — зелёный, объединённый — синий, смещённый — фиолетовый, попадает в конструкцию — красный (фильтры 3_ВКиПТ_Отверстие_…).");
             }
+            catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
             catch (Exception ex)
             {
+                if(sub.HasStarted()&&!sub.HasEnded()&&sub.RollBack()!=TransactionStatus.RolledBack)
+                    throw new InvalidOperationException("Не подтверждён откат подкраски.",ex);
                 log.Add(view.ViewTemplateId != ElementId.InvalidElementId
                     ? "Подкраска: фильтрами вида управляет шаблон — добавьте фильтры 3_ВКиПТ_Отверстие_… в шаблон."
                     : "Подкраска не удалась: " + ex.Message);
             }
+        }
+
+        // Preserve existing plugin and manual boxes (all types of the selected family).
+        // Their real bounding boxes are read before any writes. A conservative overlap
+        // only signals that automatic placement would risk a duplicate.
+        static List<(ElementId id,bool marked,OpeningBoxBounds bounds)> ExistingBoxes(Document doc,FamilySymbol symbol)
+        {
+            var marked=new HashSet<ElementId>(PlacedBoxes(doc));
+            var found=new List<(ElementId,bool,OpeningBoxBounds)>();
+            foreach(var fi in new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance))
+                .OfCategory(BuiltInCategory.OST_GenericModel).WhereElementIsNotElementType().Cast<FamilyInstance>())
+            {
+                bool owned=marked.Contains(fi.Id);
+                if(!owned&&fi.Symbol?.Family?.Id!=symbol.Family.Id)continue;
+                var box=fi.get_BoundingBox(null);
+                if(box==null)throw new InvalidOperationException("Не подтверждены габариты существующего бокса ID "+fi.Id.Value+". Расстановка отменена.");
+                double x0=double.PositiveInfinity,y0=double.PositiveInfinity,z0=double.PositiveInfinity;
+                double x1=double.NegativeInfinity,y1=double.NegativeInfinity,z1=double.NegativeInfinity;
+                foreach(double x in new[]{box.Min.X,box.Max.X})foreach(double y in new[]{box.Min.Y,box.Max.Y})foreach(double z in new[]{box.Min.Z,box.Max.Z})
+                {
+                    var point=box.Transform.OfPoint(new XYZ(x,y,z));
+                    x0=Math.Min(x0,point.X);y0=Math.Min(y0,point.Y);z0=Math.Min(z0,point.Z);
+                    x1=Math.Max(x1,point.X);y1=Math.Max(y1,point.Y);z1=Math.Max(z1,point.Z);
+                }
+                var bounds=new OpeningBoxBounds(x0,y0,z0,x1,y1,z1);
+                if(!bounds.Valid)throw new InvalidOperationException("Некорректные габариты существующего бокса ID "+fi.Id.Value+". Расстановка отменена.");
+                found.Add((fi.Id,owned,bounds));
+            }
+            return found.OrderBy(box=>box.Item3.MinX).ToList();
         }
 
         // ------------------------------------------------------------ основной сценарий
@@ -922,19 +959,20 @@ namespace VKiPT.Utilities
                 groups.AddRange(Enumerable.Range(0, cnt).GroupBy(Find).Select(g => g.Select(i => list[i]).ToList()));
             }
 
-            // 5. расстановка
-            int placed = 0, merged = 0, shifted = 0, cantShift = 0, noParams = 0, forcedCnt = 0;
+            // 5. расстановка. Старые боксы не удаляются до полной проверки нового результата.
+            if(groups.Count==0){log.Add("Новых проверенных пересечений нет. Существующие боксы сохранены.");return log;}
+            var existingBoxes=ExistingBoxes(doc,symbol);
+            bool replaceMatched=o.Scope==0&&o.DeleteOld;
+            var replaceIds=new HashSet<ElementId>();var createdIds=new List<ElementId>();
+            int placed = 0, merged = 0, shifted = 0, cantShift = 0, forcedCnt = 0, preserved = 0;
             var levels = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().OrderBy(l => l.ProjectElevation).ToList();
-            using (var tr = new Transaction(doc, "Расстановка отверстий"))
+            using (var group = new TransactionGroup(doc,"Расстановка отверстий"))
             {
-                tr.Start();
-                FailureCleaner.Attach(tr);
-                if (o.DeleteOld)
+                if(group.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать расстановку отверстий.");
+                using (var tr = new Transaction(doc, "Расстановка отверстий"))
                 {
-                    // прежние боксы плагина удаляются только при расстановке по всей модели (по виду или выделению — частичная, их не трогаем)
-                    var old = o.Scope == 0 ? PlacedBoxes(doc) : new List<ElementId>();
-                    if (old.Count > 0) { doc.Delete(old); log.Add($"Удалено прежних боксов плагина: {old.Count}."); }
-                }
+                if(tr.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать транзакцию расстановки.");
+                var safety=ModelEditSafety.Attach(tr);
                 if (!symbol.IsActive) { symbol.Activate(); doc.Regenerate(); }
                 // какие параметры семейства задают размер по осям X (вдоль конструкции), Y (поперёк / сквозь стену), Z (по высоте)
                 var axes = CalibrateBox(doc, symbol, o, levels.FirstOrDefault(), log);
@@ -969,7 +1007,8 @@ namespace VKiPT.Utilities
                         XYZ u = h0.U, bAx = h0.BAxis, n = h0.N;
                         double ac = a0 + A / 2, bc = b0 + B / 2;
                         XYZ p = h0.Mid + u * (ac - Dot(h0.Mid, u)) + bAx * (bc - Dot(h0.Mid, bAx));
-                        if (!Through(h0.T, p, n, out var c, out var depth) && !Through(h0.T, h0.Mid, n, out c, out depth)) continue;
+                        if (!Through(h0.T, p, n, out var c, out var depth) && !Through(h0.T, h0.Mid, n, out c, out depth))
+                            throw new InvalidOperationException("Не подтверждена толщина конструкции для одного из боксов; расстановка отменена.");
                         var layers = g.Select(h => h.T).Distinct().ToList();
                         if (layers.Count > 1)
                         {
@@ -1010,12 +1049,26 @@ namespace VKiPT.Utilities
 
                         double w = A, hgt, dep;
                         if (h0.T.IsWall) { hgt = B; dep = depth; } else { dep = B; hgt = depth; }
+                        double ang = Math.Atan2(u.Y, u.X);
+                        var candidate=OpeningBoxBounds.Oriented(c.X,c.Y,c.Z,w,dep,hgt,ang);
+                        if(!candidate.Valid)throw new InvalidOperationException("Не подтверждены габариты нового бокса.");
+                        var conflicts=existingBoxes.TakeWhile(box=>box.bounds.MinX<candidate.MaxX).Where(box=>box.bounds.MaxX>candidate.MinX&&candidate.Overlaps(box.bounds,U.Mm(0.5))).ToList();
+                        // Manual or unapproved prior boxes are not touched. On repeated runs
+                        // report the conflict rather than placing a duplicate over them.
+                        bool canReplace=replaceMatched&&conflicts.Count==1&&conflicts[0].marked&&candidate.SameCenter(conflicts[0].bounds,U.Mm(5))&&!replaceIds.Contains(conflicts[0].id);
+                        if(conflicts.Count>0&&!canReplace)
+                        {
+                            preserved++;
+                            if(preserved<=20)log.Add("Бокс не создан: возможное пересечение с существующим боксом ID "+
+                                string.Join(", ",conflicts.Take(5).Select(box=>box.id.Value))+". Прежние элементы сохранены.");
+                            continue;
+                        }
                         XYZ ins = o.BottomInsert ? c - XYZ.BasisZ * (hgt / 2) : c;
                         var lvl = levels.LastOrDefault(l => l.ProjectElevation <= ins.Z + 1e-6) ?? levels.FirstOrDefault();
                         var fi = lvl != null ? doc.Create.NewFamilyInstance(ins, symbol, lvl, StructuralType.NonStructural)
                                              : doc.Create.NewFamilyInstance(ins, symbol, StructuralType.NonStructural);
                         bool okp = axes.Set(fi, 0, w) & axes.Set(fi, 2, hgt) & axes.Set(fi, 1, dep);
-                        if (!okp) noParams++;
+                        if (!okp) throw new InvalidOperationException("Не удалось установить все размеры бокса (проверьте параметры экземпляра ширины, высоты и глубины). Расстановка отменена.");
                         doc.Regenerate();
                         // центр габарита бокса — в центр отверстия (точка вставки семейства может быть где угодно), затем поворот вокруг центра
                         var gbb = fi.get_BoundingBox(null);
@@ -1031,7 +1084,6 @@ namespace VKiPT.Utilities
                             if (delta.GetLength() > 1e-6) ElementTransformUtils.MoveElement(doc, fi.Id, delta);
                             pivot = ins;
                         }
-                        double ang = Math.Atan2(u.Y, u.X);
                         if (Math.Abs(ang) > 1e-9) ElementTransformUtils.RotateElement(doc, fi.Id, Line.CreateBound(pivot, pivot + XYZ.BasisZ), ang);
 
                         string tag = wasShifted ? TagShifted : g.Count > 1 ? TagMerged : TagNew;
@@ -1047,12 +1099,27 @@ namespace VKiPT.Utilities
                                       (outside ? " — ТРУБА ВЫХОДИТ ИЗ БОКСА" : "") + sizes;
                         try { fi.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set(note); } catch { }
                         Mark(fi);
+                        createdIds.Add(fi.Id);
+                        foreach(var previous in conflicts)replaceIds.Add(previous.id);
                         placed++;
                     }
-                    catch { }
+                    catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+                    catch (Exception ex) { throw new InvalidOperationException("Новый комплект боксов не подтверждён; прежние боксы не будут заменены. "+ex.Message,ex); }
                 }
-                if (o.Colorize) Colorize(doc, view, log);
-                tr.Commit();
+                // Only overlapping, explicitly authorized plugin-owned boxes are replaced.
+                // Unexpected deletion of a dependent object cancels the entire operation.
+                if(replaceIds.Count>0)
+                {
+                    var removed=doc.Delete(replaceIds.ToList());
+                    if(!replaceIds.SetEquals(removed))throw new InvalidOperationException("Замена затрагивает другие элементы, например марки. Операция отменена.");
+                }
+                if (o.Colorize&&createdIds.Count>0) Colorize(doc, view, log);
+                if(tr.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit отменил расстановку отверстий. "+safety.Reason);
+                }
+                if(createdIds.Any(id=>{var e=doc.GetElement(id);return e==null||!e.GetEntity(MarkSchema()).IsValid()||e.GetEntity(MarkSchema()).Get<string>("By")!="VKiPT";})||replaceIds.Any(id=>doc.GetElement(id)!=null)||
+                    existingBoxes.Where(box=>!replaceIds.Contains(box.id)).Any(box=>doc.GetElement(box.id)==null))
+                    throw new InvalidOperationException("Не подтверждён итоговый состав боксов. Операция отменена.");
+                if(group.Assimilate()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил расстановку.");
             }
             log.Insert(0, $"Пересечений: {crossings}" + (inShaft > 0 ? $" (в шахтах: {inShaft})" : "") +
                           $"; по шахтам: {shaftHoles}; с фиксированным габаритом: {fixedHoles}; расставлено боксов: {placed} " +
@@ -1060,9 +1127,9 @@ namespace VKiPT.Utilities
             if (forcedCnt > 0) log.Add($"Сдвинуто, хотя трубы выходят из бокса (настройка «даже если трубы выйдут»): {forcedCnt} — в комментарии «ТРУБА ВЫХОДИТ ИЗ БОКСА».");
             if (cantShift > 0) log.Add($"Боксов, которые попадают на стену или перекрытие, но сдвинуть нельзя (трубы вышли бы из бокса): {cantShift} — проверьте вручную " +
                                          "или включите «Сдвигать, даже если трубы выйдут из бокса».");
-            if (noParams > 0)
-                log.Add($"У {noParams} боксов не удалось задать размеры («{o.PW}», «{o.PH}», «{o.PD}»): параметры не найдены или это параметры типа — бокс остался с размерами по умолчанию.");
-            if (o.DeleteOld && o.Scope != 0) log.Add("Прежние боксы не удалялись: при расстановке по виду или выделенным элементам удаляются только при «Вся модель».");
+            if(preserved>0)log.Add($"Сохранено существующих областей (возможные дубликаты): {preserved}. Проверьте конфликты вручную.");
+            if(replaceMatched)log.Add($"Заменено однозначно совпадающих боксов плагина: {replaceIds.Count}. Остальные прежние боксы, в том числе вне текущей области проверки, сохранены.");
+            if (o.DeleteOld && o.Scope != 0) log.Add("Прежние боксы не заменялись: замена разрешена только при «Вся модель».");
             return log;
         }
 
@@ -1088,10 +1155,10 @@ namespace VKiPT.Utilities
 
         static bool SetLen(FamilyInstance fi, string name, double v)
         {
-            if (string.IsNullOrWhiteSpace(name)) return true;
+            if (string.IsNullOrWhiteSpace(name)) return false;
             var p = fi.LookupParameter(name.Trim());
             if (p == null || p.IsReadOnly || p.StorageType != StorageType.Double) return false;
-            try { return p.Set(v); } catch { return false; }
+            try { return Math.Abs(p.AsDouble()-v)<=U.Mm(0.01)|| (p.Set(v)&&Math.Abs(p.AsDouble()-v)<=U.Mm(0.01)); } catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; } catch { return false; }
         }
 
         // ------------------------------------------------------------ отметка боксов плагина
@@ -1120,7 +1187,7 @@ namespace VKiPT.Utilities
             var s = Schema.Lookup(MarkGuid);
             if (s == null) return new List<ElementId>();
             return new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_GenericModel).WhereElementIsNotElementType()
-                .Where(e => { try { return e.GetEntity(s).IsValid(); } catch { return false; } }).Select(e => e.Id).ToList();
+                .Where(e => { try { var entity=e.GetEntity(s);return entity.IsValid()&&entity.Get<string>("By")=="VKiPT"; } catch { return false; } }).Select(e => e.Id).ToList();
         }
     }
 }

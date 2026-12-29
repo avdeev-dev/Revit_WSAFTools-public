@@ -104,7 +104,7 @@ namespace VKiPT.Utilities
         private static bool Cat(Element e,BuiltInCategory category)=>e.Category!=null&&e.Category.Id.Value==(long)category;
         // Choice dialog is called before opening the transaction. If cancelled,
         // none of the six rules is partially applied. Ambiguous systems are written last.
-        internal static LoiOutcome Fill(UIDocument uidoc,LoiOptions options,Func<List<LoiSystemChoice>,(bool accepted,bool remember)> choose,IProgressSink progress)
+        internal static LoiOutcome Fill(UIDocument uidoc,LoiOptions options,Func<List<LoiSystemChoice>,(bool accepted,bool remember)> choose,IProgressSink progress,Func<ParameterPreview,bool> confirm)
         {
             var doc=uidoc.Document;var report=new LoiOutcome();
             if(options.Kit&&string.IsNullOrWhiteSpace(options.KitValue))throw new InvalidOperationException("Введите значение SMNX_Комплект.");
@@ -213,10 +213,43 @@ namespace VKiPT.Utilities
                 if(!resolved.TryGetValue(x.Root,out string value))return;
                 Write(x,System,()=>LoiParameterAccess.SetText(LoiParameterAccess.SystemDestination(x.Element),value,out bool same,out string error)?(true,same,null):(false,false,error),report);
             }
+            // All geometry and choices are resolved by the established algorithm above.
+            // No setter is invoked while displaying the proposed instance values.
+            ParameterPreview Preview()
+            {
+                var preview=new ParameterPreview();
+                preview.AddUnresolved(report.Result.Errors);
+                preview.AddUnlistedIssues(report.Issues-report.Result.Errors.Count);
+                preview.Notes.AddRange(report.Notes);
+                foreach(var item in items)
+                {
+                    preview.Consider(item.Element);
+                    if(options.System&&resolved.TryGetValue(item.Root,out string code))
+                        preview.Text(LoiParameterAccess.SystemDestination(item.Element),item.Element,System,code);
+                    if(options.Floor)preview.Text(LoiParameterAccess.Exact(item.Element,Floor),item.Element,Floor,item.FloorName);
+                    if(options.Location&&forms.Count>0&&forms.InvalidGeometry==0)
+                    {
+                        preview.Text(LoiParameterAccess.Exact(item.Element,Building),item.Element,Building,item.BuildingCode);
+                        preview.Text(LoiParameterAccess.Exact(item.Element,Section),item.Element,Section,item.SectionCode);
+                    }
+                    if(options.Kit)preview.Text(LoiParameterAccess.Exact(item.Element,Kit),item.Element,Kit,options.KitValue.Trim());
+                    if(item.DiameterRule)preview.Diameter(LoiParameterAccess.Exact(item.Element,Diameter),item.Element,Diameter,item.DiameterMm);
+                    if(item.SizeRule)preview.Text(LoiParameterAccess.Exact(item.Element,Size),item.Element,Size,string.IsNullOrWhiteSpace(item.SizeText)?null:item.SizeText);
+                }
+                return preview;
+            }
+            var viewId=doc.ActiveView.Id;
+            var initialIds=new HashSet<ElementId>(roots.Select(x=>x.Id));
+            var preflight=Preview();
+            if(!confirm(preflight)){report.Cancelled=true;return report;}
             progress.Phase("Заполнение LOI ОПР",items.Count);
+            if(!doc.IsValidObject||doc.IsReadOnly||doc.IsModifiable||uidoc.Application.ActiveUIDocument?.Document!=doc||(options.Scope==FpScope.ActiveView&&doc.ActiveView.Id!=viewId)||
+                !initialIds.SetEquals(Roots(uidoc,options.Scope).Select(x=>x.Id))||!preflight.Matches(Preview()))
+                throw new InvalidOperationException("Модель или область изменилась после предпросмотра. Повторите заполнение LOI.");
             using(var t=new Transaction(doc,"Заполнение LOI ОПР"))
             {
                 if(t.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать транзакцию.");
+                var guard=ModelEditSafety.Attach(t);
                 index=0;
                 foreach(var item in items)
                 {
@@ -233,7 +266,7 @@ namespace VKiPT.Utilities
                 }
                 if(options.System)
                     foreach(var item in items.Where(x=>ambiguous.Contains(x.Root)))SystemValue(item);
-                if(t.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил запись LOI.");
+                if(t.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил запись LOI. "+guard.Reason);
             }
             if(choices.Count>0)memory.SaveChoices(choices,remember);
             return report;
@@ -248,6 +281,9 @@ namespace VKiPT.Utilities
                 else if(item.Nested)report.Result.NestedSet++;
                 else report.Result.Set++;
             }
+            catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
+            catch(Autodesk.Revit.Exceptions.OperationCanceledException){throw;}
+            catch(OperationCanceledException){throw;}
             catch(Exception ex){report.Issue(item.Element,name,ex.Message);}
         }
         // Only selected parent families. Parameter list is taken from the live

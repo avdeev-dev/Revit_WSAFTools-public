@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Plumbing;
+using VKiPT.Utilities.Documentation;
 
 namespace VKiPT.Utilities
 {
@@ -198,6 +199,55 @@ namespace VKiPT.Utilities
             return byColor;
         }
 
+        // Snapshot sheet-owned graphics before starting any legend writes. A titleblock's
+        // bounding box covers the entire sheet, so it is intentionally excluded. Viewport
+        // outline and label outline are separate in the Revit 2024 API.
+        static List<(ElementId id, string label, SheetRect rect)> OccupiedSheet(Document doc, ViewSheet sheet)
+        {
+            var occupied = new List<(ElementId, string, SheetRect)>();
+            void Add(Element e, string label, SheetRect rect)
+            {
+                if (!LegendPlacementGuard.IsReadable(rect))
+                    throw new InvalidOperationException($"Не определены границы элемента листа {e.Id.Value} ({label}).");
+                occupied.Add((e.Id, label, rect));
+            }
+            void AddOutline(Viewport v, Outline outline, string label)
+            {
+                if (outline == null || outline.IsEmpty) return;
+                var a = outline.MinimumPoint; var b = outline.MaximumPoint;
+                Add(v, label, new SheetRect(a.X, a.Y, b.X, b.Y));
+            }
+            foreach (ElementId id in sheet.GetAllViewports())
+            {
+                if (!(doc.GetElement(id) is Viewport v))
+                    throw new InvalidOperationException("Не удалось определить видовой экран на листе.");
+                AddOutline(v, v.GetBoxOutline(), "видовой экран");
+                AddOutline(v, v.GetLabelOutline(), "название вида");
+            }
+            foreach (Element e in new FilteredElementCollector(doc).OwnedByView(sheet.Id).WhereElementIsNotElementType())
+            {
+                if (e is Viewport || e.Category?.Id.Value == (long)BuiltInCategory.OST_TitleBlocks) continue;
+                // Exclude non-graphical records. Include detail elements, annotation and
+                // schedule instances even when their category is not marked Annotation.
+                if (!(e is ScheduleSheetInstance || e is TextNote || e is CurveElement || e is Dimension ||
+                      e is Group || e is FamilyInstance || e.Category?.CategoryType == CategoryType.Annotation)) continue;
+                if (e.IsHidden(sheet)) continue;
+                var b = e.get_BoundingBox(sheet);
+                if (b == null) continue; // Non-graphical or without displayable bounds on this sheet.
+                double l = double.PositiveInfinity, bottom = double.PositiveInfinity, r = double.NegativeInfinity, top = double.NegativeInfinity;
+                foreach (double x in new[] { b.Min.X, b.Max.X })
+                    foreach (double y in new[] { b.Min.Y, b.Max.Y })
+                        foreach (double z in new[] { b.Min.Z, b.Max.Z })
+                        {
+                            XYZ p = b.Transform.OfPoint(new XYZ(x, y, z));
+                            l = Math.Min(l, p.X); bottom = Math.Min(bottom, p.Y);
+                            r = Math.Max(r, p.X); top = Math.Max(top, p.Y);
+                        }
+                Add(e, e.Category?.Name ?? "графика листа", new SheetRect(l, bottom, r, top));
+            }
+            return occupied;
+        }
+
         // ------------------------------------------------------------ построение таблицы
 
         public static List<string> Build(Document doc, ViewSheet sheet, XYZ p1, XYZ p2, List<LegendRow> rows, LegendStyle s)
@@ -217,6 +267,8 @@ namespace VKiPT.Utilities
             double x0 = left, xs = left + c1, x1 = left + c1 + c2;
             double pad = U.Mm(2), gap = U.Mm(1.5), titleGap = U.Mm(4);
             if(c1<=U.Mm(4)||c2<=U.Mm(4)||x1>right+U.Mm(0.1))throw new InvalidOperationException("Таблица шире выбранной области. Увеличьте область или включите подгонку ширины.");
+            // Read only: no old or manually placed annotation is ever deleted.
+            var occupied = OccupiedSheet(doc, sheet);
             var created = new List<ElementId>();
             var matches=new Dictionary<LegendRow,GraphicsStyle>();
             int overridden = 0, matched = 0;
@@ -224,6 +276,7 @@ namespace VKiPT.Utilities
             using (var t = new Transaction(doc, "Условные обозначения систем"))
             {
                 if(t.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать создание обозначений.");
+                var safety = ModelEditSafety.Attach(t);
 
                 TextNote Note(string text, ElementId type, double width, HorizontalTextAlignment align)
                 {
@@ -362,6 +415,7 @@ namespace VKiPT.Utilities
 
                 if(y<bottom-U.Mm(0.1))throw new InvalidOperationException("Таблица не помещается по высоте. Выберите большую область.");
                 doc.Regenerate();
+                var footprint = new SheetRect(x0, y, x1, top);
                 foreach(var id in created)
                 {
                     var element=doc.GetElement(id);
@@ -372,17 +426,24 @@ namespace VKiPT.Utilities
                     foreach(double z in new[]{bounds.Min.Z,bounds.Max.Z})
                     {
                         var p=bounds.Transform.OfPoint(new XYZ(x,yy,z));
+                        footprint = footprint.Union(new SheetRect(p.X,p.Y,p.X,p.Y));
                         if(p.X<left-U.Mm(0.5)||p.X>right+U.Mm(0.5)||p.Y<bottom-U.Mm(0.5)||p.Y>top+U.Mm(0.5))
                             throw new InvalidOperationException("Фактические габариты таблицы выходят за выбранную область; создание отменено.");
                     }
                 }
+                var conflicts = occupied.Where(o => LegendPlacementGuard.Intrudes(footprint, o.rect, U.Mm(0.5)))
+                    .GroupBy(o => o.id).Select(g => g.First()).ToList();
+                if (conflicts.Count > 0)
+                    throw new InvalidOperationException("Условные обозначения пересекают существующую графику листа; создание отменено, прежние элементы не изменены. " +
+                        "Выберите свободную область. Пересечений: " + conflicts.Count + ". " +
+                        string.Join("; ", conflicts.Take(8).Select(o => o.label + " (ID " + o.id.Value + ")")));
                 if (s.Group && created.Count > 1)
                 {
                     try { doc.Create.NewGroup(created); }
                     catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
                     catch (Exception ex) { log.Add("Не удалось сгруппировать: " + ex.Message); }
                 }
-                if(t.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил создание обозначений.");
+                if(t.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил создание обозначений. " + safety.Reason);
             }
             log.Insert(0, $"Размещено систем: {rows.Count}. Линии-образцы: стиль по цвету — {matched}, переопределение цвета — {overridden}.");
             return log;

@@ -228,5 +228,8 @@ static class Program
         MultiBuildGeometryTests.Run(Check);
         FindSelectedBoundsTests.Run(Check);
         ToastStackLayoutTests.Run(Check);
+        LegendPlacementGuardTests.Run(Check);
+        OpeningBoxBoundsTests.Run(Check);
+        VfScopePolicyTests.Run(Check);
     }
 }

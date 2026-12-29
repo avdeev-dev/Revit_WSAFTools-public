@@ -31,10 +31,10 @@ namespace VKiPT.Utilities
             res.Name[0] = (o.PW ?? "").Trim(); res.Name[1] = (o.PD ?? "").Trim(); res.Name[2] = (o.PH ?? "").Trim();
             var user = new HashSet<string>(res.Name.Where(n => n.Length > 0));
             var found = new List<(string name, int ax, double k, int pri)>();
-            var st = new SubTransaction(doc);
+            using var st = new SubTransaction(doc);
             try
             {
-                st.Start();
+                if(st.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать проверку параметров бокса.");
                 var fi = lvl != null ? doc.Create.NewFamilyInstance(XYZ.Zero, sym, lvl, StructuralType.NonStructural)
                                      : doc.Create.NewFamilyInstance(XYZ.Zero, sym, StructuralType.NonStructural);
                 doc.Regenerate();
@@ -66,8 +66,11 @@ namespace VKiPT.Utilities
                         doc.Regenerate();
                         bb1 = fi.get_BoundingBox(null);
                     }
+                    catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
                     catch { }
-                    try { p.Set(old); doc.Regenerate(); } catch { }
+                    try { p.Set(old); doc.Regenerate(); }
+                    catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+                    catch { }
                     if (bb1 == null) continue;
                     var s1 = Size(bb1);
                     var g = new[] { s1[0] - s0[0], s1[1] - s0[1], s1[2] - s0[2] };
@@ -80,8 +83,9 @@ namespace VKiPT.Utilities
                     found.Add((n, ax, k, pri));
                 }
             }
+            catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
             catch { }
-            finally { try { if (st.HasStarted() && !st.HasEnded()) st.RollBack(); } catch { } }
+            finally { if (st.HasStarted() && !st.HasEnded() && st.RollBack()!=TransactionStatus.RolledBack) throw new InvalidOperationException("Не подтверждён откат проверки параметров бокса."); }
 
             bool changed = false;
             for (int ax = 0; ax < 3; ax++)

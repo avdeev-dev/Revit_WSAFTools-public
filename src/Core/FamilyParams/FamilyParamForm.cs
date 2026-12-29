@@ -164,7 +164,8 @@ namespace VKiPT.Utilities
             if(!o.System&&!o.Floor&&!o.Location&&!o.Kit&&!o.Diameter&&!o.Size){Log("Отметьте параметры для заполнения.");return;}
             if(o.Kit&&string.IsNullOrWhiteSpace(o.KitValue)){MessageBox.Show(_window,"Введите значение SMNX_Комплект.",_window.Title,MessageBoxButton.OK,MessageBoxImage.Warning);return;}
             if(o.Location&&o.LinkId==0){MessageBox.Show(_window,"Выберите связанный файл КФП.",_window.Title,MessageBoxButton.OK,MessageBoxImage.Warning);return;}
-            RunApi(uidoc=>ShowOutcome(uidoc,LoiFillService.Fill(uidoc,o,rows=>LoiDialogs.ChooseSystems(Handle,rows),this)));
+            RunApi(uidoc=>ShowOutcome(uidoc,LoiFillService.Fill(uidoc,o,rows=>LoiDialogs.ChooseSystems(Handle,rows),this,
+                preview=>LoiDialogs.ConfirmModelCurrent(uidoc,Handle,"Предпросмотр LOI ОПР",preview))));
         }
         void RunTransfer()
         {
@@ -341,20 +342,39 @@ namespace VKiPT.Utilities
             RunApi(uidoc=>{
                 // Resolve live scope before any write. Never silently apply stale view/selection
                 // rows to elements outside the scope displayed when the user made the assignments.
-                if(_loadedScope!=opts.Scope||(opts.Scope==FpScope.ActiveView&&_loadedView!=uidoc.Document.ActiveView.Id))
-                {Log("Активный вид или область изменились. Обновите список.");return;}
-                if(opts.Scope==FpScope.Selected)
+                bool ScopeCurrent()
                 {
-                    var ids=new HashSet<DB.ElementId>(uidoc.Selection.GetElementIds());
-                    if(jobs.Any(j=>j.Group.Ids.Any(id=>!ids.Contains(id))))
-                    {Log("Выбор элементов изменился. Обновите список.");return;}
+                    if(!_document.IsValidObject||_loadedScope!=opts.Scope||(opts.Scope==FpScope.ActiveView&&_loadedView!=uidoc.Document.ActiveView.Id))
+                    {Log("Активный вид или область изменились. Обновите список.");return false;}
+                    if(opts.Scope==FpScope.Selected)
+                    {
+                        var ids=new HashSet<DB.ElementId>(uidoc.Selection.GetElementIds());
+                        if(jobs.Any(j=>j.Group.Ids.Any(id=>!ids.Contains(id))))
+                        {Log("Выбор элементов изменился. Обновите список.");return false;}
+                    }
+                    return true;
                 }
-                var doc=uidoc.Document;FpResult res;
+                if(!ScopeCurrent())return;
+                var doc=uidoc.Document;
+                var preview=FamilyParamFiller.Preview(doc,jobs,nested,onlyEmpty,opts.SystemParam,this);
+                if(!LoiDialogs.ConfirmModelCurrent(uidoc,Handle,"Предпросмотр заполнения параметров",preview))
+                {Log("Отменено: модель не изменена.");return;}
+                if(!ScopeCurrent())return;
+                // Re-read the complete candidate traversal, not only the displayed sample.
+                bool changed=false;ParameterPreview fresh;
+                EventHandler<DB.Events.DocumentChangedEventArgs> changedHandler=(sender,args)=>changed=true;
+                uidoc.Application.Application.DocumentChanged+=changedHandler;
+                try{fresh=FamilyParamFiller.Preview(doc,jobs,nested,onlyEmpty,opts.SystemParam,this);}
+                finally{uidoc.Application.Application.DocumentChanged-=changedHandler;}
+                if(changed||!preview.Matches(fresh)||!ScopeCurrent()||uidoc.Application.ActiveUIDocument?.Document!=doc||doc.IsReadOnly||doc.IsModifiable)
+                {Log("Модель или область изменилась после предпросмотра. Повторите заполнение для нового подтверждения.");return;}
+                FpResult res;
                 using(var t=new DB.Transaction(doc,"Заполнение параметров семейств"))
                 {
                     if(t.Start()!=DB.TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать транзакцию.");
-                    res=FamilyParamFiller.Fill(doc,jobs,nested,onlyEmpty,opts.SystemParam,this);
-                    if(t.Commit()!=DB.TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил запись параметров.");
+                    var guard=ModelEditSafety.Attach(t);
+                    res=FamilyParamFiller.Fill(doc,jobs,nested,onlyEmpty,opts.SystemParam,this,preview);
+                    if(t.Commit()!=DB.TransactionStatus.Committed)throw new InvalidOperationException("Revit не подтвердил запись параметров. "+guard.Reason);
                 }
                 Log($"Готово: записано {res.Set}, во вложенных {res.NestedSet}, без изменений {res.Same}, пропущено непустых {res.SkippedNotEmpty}, ошибок {res.Errors.Count}.");
                 if(res.Errors.Count>0)

@@ -29,6 +29,13 @@ jobs:
       - run: dotnet run --project tools/model-safety-tests/ModelSafetyTests.csproj -c Release
       - run: python3 tools/model-safety-tests/source_audit.py
       - run: python3 tools/update2/gws-progress-audit.py
+      - run: python3 tools/update2/legend-placement-audit.py
+      - run: python3 tools/update2/opening-placement-audit.py
+      - run: python3 tools/update2/vf-scope-audit.py
+      - run: dotnet run --project tools/section-return-tests/SectionReturnTests.csproj -c Release
+      - run: python3 tools/section-return-tests/source_audit.py
+      - run: dotnet run --project tools/parameter-preview-tests/ParameterPreviewTests.csproj -c Release
+      - run: python3 tools/parameter-preview-tests/source_audit.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: UI-source-inventory

@@ -157,7 +157,35 @@ namespace VKiPT.Utilities
 
         // ------------------------------------------------------------ заполнение
 
-        public static FpResult Fill(Document doc, List<FpJob> jobs, bool nested, bool onlyEmpty, string systemParam, IProgressSink pr)
+        delegate void ParameterVisit(Parameter p, Element owner, string value, FpResult result, Element source,
+            string family, string type, string where, string what, bool isNested);
+
+        public static FpResult Fill(Document doc, List<FpJob> jobs, bool nested, bool onlyEmpty, string systemParam, IProgressSink pr) =>
+            Fill(doc,jobs,nested,onlyEmpty,systemParam,pr,null);
+
+        internal static FpResult Fill(Document doc,List<FpJob> jobs,bool nested,bool onlyEmpty,string systemParam,IProgressSink pr,ParameterPreview approved) =>
+            Walk(doc,jobs,nested,systemParam,pr,"Заполнение параметров…",(p,owner,value,r,e,fam,typ,where,what,isNested)=>{
+                // Earlier writes may expose different nested families or type targets.
+                // A new type/parameter ID must never be written without preview approval.
+                if(owner is ElementType&&p!=null&&(approved==null||!approved.ApprovedType(owner.Id.Value,p.Id.Value)))
+                    throw new InvalidOperationException("Обнаружен параметр типа вне подтверждённого предпросмотра. Изменения отменены; повторите заполнение.");
+                Apply(p,value,onlyEmpty,r,e,fam,typ,where,what,isNested);
+            });
+
+        internal static ParameterPreview Preview(Document doc,List<FpJob> jobs,bool nested,bool onlyEmpty,string systemParam,IProgressSink pr)
+        {
+            var preview=new ParameterPreview();
+            var r=Walk(doc,jobs,nested,systemParam,pr,"Предпросмотр параметров…",(p,owner,value,report,e,fam,typ,where,what,isNested)=>
+                preview.Manual(p,owner,e,value,what,onlyEmpty),preview.Consider);
+            preview.Conflicts=r.Errors.Count(e=>e.Reason.StartsWith("Параметр типа получает разные значения:",StringComparison.Ordinal));
+            preview.AddUnresolved(r.Errors.Where(e=>!e.Reason.StartsWith("Параметр типа получает разные значения:",StringComparison.Ordinal)));
+            preview.CountTypeImpact(doc);
+            return preview;
+        }
+
+        // The preview and write pass traverse precisely the same targets, including the
+        // fallback to symbol parameters of shared nested families. No setter in preview.
+        static FpResult Walk(Document doc,List<FpJob> jobs,bool nested,string systemParam,IProgressSink pr,string phase,ParameterVisit visit,Action<Element> consider=null)
         {
             pr = pr ?? NullProgress.Instance;
             var r = new FpResult();
@@ -165,7 +193,7 @@ namespace VKiPT.Utilities
             var typeValues = new Dictionary<(ElementId, string), (string value, string row)>();
 
             int total = jobs.Sum(j => j.Group.Ids.Count), n = 0;
-            pr.Phase("Заполнение параметров…", total);
+            pr.Phase(phase, total);
             foreach (var job in jobs)
             {
                 string row = string.Join(" / ", new[] { job.Group.Category, job.Group.Family, job.Group.Type, job.Group.System }.Where(x => x.Length > 0));
@@ -175,6 +203,7 @@ namespace VKiPT.Utilities
                     pr.Report(++n);
                     Element e = doc.GetElement(id);
                     if (e == null) continue;
+                    consider?.Invoke(e);
                     string value = Expand(job.Value, doc, e, job.Group, systemParam);
                     string fam = FamilyName(doc, e), typ = doc.GetElement(e.GetTypeId())?.Name ?? "";
 
@@ -190,23 +219,23 @@ namespace VKiPT.Utilities
                                 r.Errors.Add(Err(e, fam, typ, "Основное семейство", job.Param.Display,
                                     $"Параметр типа получает разные значения: «{prev.value}» (строка «{prev.row}») и «{value}» (строка «{row}»). Записано последнее."));
                             typeValues[key] = (value, row);
-                            Apply(t.LookupParameter(job.Param.Name), value, onlyEmpty, r, e, fam, typ, "Основное семейство (тип)", job.Param.Display, false);
+                            visit(t.LookupParameter(job.Param.Name), t, value, r, e, fam, typ, "Основное семейство (тип)", job.Param.Display, false);
                         }
                     }
                     else
                     {
-                        Apply(e.LookupParameter(job.Param.Name), value, onlyEmpty, r, e, fam, typ, "Основное семейство", job.Param.Display, false);
+                        visit(e.LookupParameter(job.Param.Name), e, value, r, e, fam, typ, "Основное семейство", job.Param.Display, false);
                     }
 
                     if (nested && e is FamilyInstance fi)
-                        FillNested(doc, fi, job.Param.Name, value, onlyEmpty, r, $"{fam} : {typ}", 0);
+                        FillNested(doc, fi, job.Param.Name, value, r, $"{fam} : {typ}", 0, visit);
                 }
             }
             return r;
         }
 
-        static void FillNested(Document doc, FamilyInstance parent, string name, string value, bool onlyEmpty,
-                               FpResult r, string path, int depth)
+        static void FillNested(Document doc, FamilyInstance parent, string name, string value,
+                               FpResult r, string path, int depth, ParameterVisit visit)
         {
             if (depth > 6) return;
             ICollection<ElementId> subs;
@@ -216,15 +245,15 @@ namespace VKiPT.Utilities
                 if (!(doc.GetElement(id) is FamilyInstance sub)) continue;
                 string fam = sub.Symbol?.FamilyName ?? "", typ = sub.Symbol?.Name ?? "";
                 string where = $"Вложенное в «{path}»";
-                if (!IsLoiCategory(sub)) { FillNested(doc, sub, name, value, onlyEmpty, r, path, depth + 1); continue; }
+                if (!IsLoiCategory(sub)) { FillNested(doc, sub, name, value, r, path, depth + 1, visit); continue; }
                 Parameter p = sub.LookupParameter(name);
                 bool isType = false;
                 if (p == null && sub.Symbol != null) { p = sub.Symbol.LookupParameter(name); isType = p != null; }
                 if (p == null)
                     r.Errors.Add(Err(sub, fam, typ, where, name, "Во вложенном семействе нет такого параметра."));
                 else
-                    Apply(p, value, onlyEmpty, r, sub, fam, typ, where + (isType ? " (тип)" : ""), name, true);
-                FillNested(doc, sub, name, value, onlyEmpty, r, $"{path} → {fam} : {typ}", depth + 1);
+                    visit(p, isType?(Element)sub.Symbol:sub, value, r, sub, fam, typ, where + (isType ? " (тип)" : ""), name, true);
+                FillNested(doc, sub, name, value, r, $"{path} → {fam} : {typ}", depth + 1, visit);
             }
         }
 
@@ -294,6 +323,9 @@ namespace VKiPT.Utilities
                 reason = $"Revit не принял значение «{value}».";
                 return false;
             }
+            catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+            catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
+            catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
                 reason = ex.Message;

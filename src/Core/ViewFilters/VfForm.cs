@@ -180,7 +180,7 @@ namespace VKiPT.Utilities
             content.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
             content.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
             var a=new DockPanel{LastChildFill=true};
-            var h=new StackPanel();Label(h,"Связи целиком",true);Label(h,"Отметьте строки, которые нужно применить.");
+            var h=new StackPanel();Label(h,"Связи целиком",true);Label(h,"Настройки относятся ко всем экземплярам отмеченных типов связей на активном виде, не меняют типы в модели.");
             h.Children.Add(Btn("Цвет выбранной связи",()=>ChooseColor(_gLinks)));
             DockPanel.SetDock(h,Dock.Top);a.Children.Add(h);
             foreach(var l in _links){var r=new GraphicRow{Link=l,Name=l.TypeName+(l.Loaded?"":" (выгружена)"),Group=l.Group};r.Set(new VfGraphic(),false);links.Add(r);}
@@ -218,7 +218,13 @@ namespace VKiPT.Utilities
         void RunApply(List<VfLinkRule> links, List<VfCatRule> cats)
         {
             if (links.Count == 0 && cats.Count == 0) { Log("Отметьте ✓ строки связей или категорий."); return; }
-            try { foreach (var l in VfService.Apply(_doc, _doc.ActiveView, links, cats, _ls)) Log(l); }
+            try
+            {
+                var v=_doc.ActiveView;
+                var preview=VfService.Preview(_doc,v,links,cats,_ls);
+                if(!ConfirmScope("Область графики вида",preview,new List<string>()))return;
+                foreach(var l in VfService.Apply(_doc,v,links,cats,_ls))Log(l);
+            }
             catch (Exception ex) { Log("ОШИБКА: " + ex.Message); }
         }
 
@@ -403,11 +409,36 @@ namespace VKiPT.Utilities
                         Op = (HlOp)Math.Max(0, _cmbOp.SelectedIndex), Value = _cmbVal.Text.Trim()
                     };
             }
-            var views = (_target.SelectedIndex==1) && _viewSel.Count > 0 ? _views.Where(v => _viewSel.Contains(v.Id.Value)).ToList() : new List<DB.View> { _doc.ActiveView };
-            try { foreach (var l in VfFilterService.Create(_doc, views, sp)) Log(l); }
+            var views = _target.SelectedIndex==1 ? _views.Where(v => _viewSel.Contains(v.Id.Value)).ToList() : new List<DB.View> { _doc.ActiveView };
+            if(views.Count==0||(_target.SelectedIndex==1&&views.Count!=_viewSel.Count)){Log("Выбранные виды отсутствуют или изменились. Выберите их заново.");return;}
+            try
+            {
+                var preview=VfFilterService.Preview(_doc,views,sp);
+                if(!ConfirmScope("Область фильтра",preview.Lines,preview.Blocking))return;
+                foreach(var l in VfFilterService.Create(_doc,views,sp,preview.Signature))Log(l);
+            }
             catch (Exception ex) { Log("ОШИБКА: " + ex.Message); }
         }
 
+
+        bool ConfirmScope(string title,List<string> lines,List<string> blocking)
+        {
+            var d=new FluentDialog(Handle,title,740,490,450,330);
+            var body=new StackPanel();
+            var notice=d.Text(blocking.Count==0?"Проверьте область применения перед записью.":"Операция заблокирована: невыбранные виды могли бы измениться.",15);
+            notice.FontWeight=FontWeights.SemiBold;notice.Margin=new Thickness(4);body.Children.Add(notice);
+            if(blocking.Count>0)
+            {
+                var help=d.Text("Выберите все затрагиваемые виды или задайте другую маску фильтра. Старый общий фильтр сохранится; проверьте его действие на выбранных видах.",13,d.Muted);
+                help.Margin=new Thickness(4);body.Children.Add(help);
+                body.Children.Add(d.Text(VfScopeGuard.Excerpt(blocking,40)));
+                Log("Операция отменена: "+VfScopeGuard.Excerpt(blocking,8));
+            }
+            body.Children.Add(d.Text(VfScopeGuard.Excerpt(lines,60)));
+            d.SetBody(d.Panel(d.Scroll(body)));
+            d.SetActions(blocking.Count==0?"Применить":"Закрыть",()=>true);
+            return d.ShowDialog()==true&&blocking.Count==0;
+        }
 
         void Log(string text){_tbLog.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}\r\n");_tbLog.ScrollToEnd();}
     }

@@ -137,6 +137,7 @@ namespace VKiPT.Utilities
         public static void RestoreCommandStrip(UIApplication app)
         {
             MultiBuild.ReportPendingFailure(app);
+            SectionReturnService.RefreshRibbonForActiveDocument(app);
             CommandStripSession.OnIdling(app);
         }
 

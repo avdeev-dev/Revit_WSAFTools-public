@@ -126,14 +126,13 @@ namespace VKiPT.Utilities
         public static List<string> Apply(Document doc, IList<View> views, List<LinkInfo> chosen, LinkOp op,
                                          string linkedViewPattern)
         {
+            VfScopeGuard.Require(doc,views);
             var log = new List<string>();
             int ok = 0, fail = 0;
             using (var t = new Transaction(doc, "Настройки связанных файлов"))
             {
-                t.Start();
-                var fo = t.GetFailureHandlingOptions();
-                fo.SetFailuresPreprocessor(new WarningSwallower());
-                t.SetFailureHandlingOptions(fo);
+                if(t.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Не удалось начать настройку связей.");
+                var guard=ModelEditSafety.Attach(t);
 
                 foreach (var v in views)
                 {
@@ -183,6 +182,8 @@ namespace VKiPT.Utilities
                                 }
                                 ok++;
                             }
+                            catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+                            catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
                             catch (Exception ex)
                             {
                                 fail++;
@@ -191,7 +192,7 @@ namespace VKiPT.Utilities
                             }
                         }
                 }
-                t.Commit();
+                if(t.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit отменил настройку связей. "+guard.Reason);
             }
             log.Add($"Готово: успешно {ok}, ошибок {fail}.");
             return log;

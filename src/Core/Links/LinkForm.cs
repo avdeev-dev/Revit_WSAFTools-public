@@ -292,7 +292,7 @@ namespace VKiPT.Utilities
         // ------------------------------------------------------------ выполнение
 
         List<DB.View> TargetViews() =>
-            _viewMode.SelectedIndex==1 && _viewSel.Count > 0
+            _viewMode.SelectedIndex==1
                 ? _views.Where(v => _viewSel.Contains(v.Id.Value)).ToList()
                 : new List<DB.View> { _doc.ActiveView };
 
@@ -307,11 +307,15 @@ namespace VKiPT.Utilities
             var links = Chosen();
             var views = TargetViews();
             if (links.Count == 0) { Log("Отметьте разделы со связями."); return; }
-            if (views.Count == 0 || views[0] == null) { Log("Нет видов."); return; }
+            if (views.Count == 0 || views[0] == null || (_viewMode.SelectedIndex==1&&views.Count!=_viewSel.Count)) { Log("Выбранные виды отсутствуют или изменились. Выберите их заново."); return; }
+            try{VfScopeGuard.Require(_doc,views);}catch(Exception ex){Log(ex.Message);return;}
 
             // предупреждения о предопределённых настройках связей
             var warnings = LinkService.Check(_doc, views, links, _links, op);
-            if (warnings.Count > 0 && !ShowWarnings(warnings, false)) return;
+            warnings.Insert(0,$"Область: {views.Count} выбранных видов/шаблонов; {links.Count} типов, {links.Sum(l=>l.Instances.Count)} экземпляров связей. Настройки меняются у экземпляров на указанных видах, не у типов в модели.");
+            warnings.Insert(1,"Виды: "+VfScopeGuard.Excerpt(views.Select(v=>(v.IsTemplate?"[шаблон] ":"")+v.Name),20));
+            warnings.Insert(2,"Типы связей и число экземпляров: "+VfScopeGuard.Excerpt(links.Select(l=>l.TypeName+" — "+l.Instances.Count),20));
+            if (!ShowWarnings(warnings, false)) return;
 
             _window.Cursor = Cursors.Wait;
             try
@@ -335,7 +339,7 @@ namespace VKiPT.Utilities
 
         bool ActiveViewOnlyNote()
         {
-            if (_viewMode.SelectedIndex==1 && _viewSel.Count > 0)
+            if (_viewMode.SelectedIndex==1)
                 return MessageBox.Show(_window, "Скрытие элементов связей пока работает только на активном виде.\nПрименить к активному виду?",
                     _window.Title, MessageBoxButton.OKCancel, MessageBoxImage.Information) == MessageBoxResult.OK;
             return true;
@@ -349,6 +353,7 @@ namespace VKiPT.Utilities
             if (cats.Count == 0) { Log("Отметьте категории."); return; }
             if (!ActiveViewOnlyNote()) return;
             var v = _doc.ActiveView;
+            try{VfScopeGuard.Require(_doc,new[]{v});}catch(Exception ex){Log(ex.Message);return;}
 
             var warnings = LinkService.Check(_doc, new List<DB.View> { v }, links, _links, LinkOp.HideInLinks);
             if (warnings.Count > 0 && !ShowWarnings(warnings, false)) return;
@@ -364,11 +369,14 @@ namespace VKiPT.Utilities
             try
             {
                 // сначала запоминаем, что скрываем (в самом виде) — чтобы потом вернуть
+                if(_doc.ActiveView?.Id!=v.Id)throw new InvalidOperationException("Активный вид изменился. Выберите элементы заново.");
+                VfScopeGuard.Require(_doc,new[]{v});
                 using (var t = new DB.Transaction(_doc, "Запомнить скрываемые элементы связей"))
                 {
-                    t.Start();
+                    if(t.Start()!=DB.TransactionStatus.Started)throw new InvalidOperationException("Не удалось записать список скрываемых элементов.");
+                    ModelEditSafety.Attach(t);
                     LinkHiddenStore.Save(v, HiddenOnView().Concat(found.Select(f => f.rec)));
-                    t.Commit();
+                    if(t.Commit()!=DB.TransactionStatus.Committed)throw new InvalidOperationException("Revit отменил запись списка скрываемых элементов.");
                 }
                 _uidoc.Selection.SetReferences(found.Select(f => f.r).ToList());
             }
