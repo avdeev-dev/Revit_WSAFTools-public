@@ -154,11 +154,11 @@ namespace VKiPT.Utilities.GwsLength
                     (x.DisplayRoute != null ? " — " + (x.DisplayRoute.TotalMm / 1000.0).ToString("0.00", System.Globalization.CultureInfo.CurrentCulture) + " м" : "")));
             string assignments = analysis.Assignments.Count == 0 ? "" :
                 "\n\nНазначение приборов (первые 8):\n" +
-                string.Join("\n", analysis.Assignments.Take(8).Select(x => x.Fixture.FamilyName + " → " +
+                string.Join("\n", analysis.Assignments.Take(8).Select(x => x.Fixture.FamilyName + " ID "+x.Fixture.ElementId+" → " +
                     x.Shaft.DisplayName + ": " + (x.TotalMm / 1000.0).ToString("0.00", System.Globalization.CultureInfo.CurrentCulture) + " м"));
             string unserved = analysis.Unserved.Count == 0 ? "" :
                 "\n\nБез маршрута (первые 8):\n" +
-                string.Join("\n", analysis.Unserved.Take(8).Select(x => x.FamilyName + " — лот " + x.LotName + " №" + x.LotNumber));
+                string.Join("\n", analysis.Unserved.Take(8).Select(x => x.FamilyName + " ID "+x.ElementId+" — лот " + x.LotName + " №" + x.LotNumber));
             string warnings = analysis.Warnings.Count == 0 ? "" :
                 "\n\nЗамечания:\n" + string.Join("\n", analysis.Warnings.Take(10).Select(x => "• " + x)) +
                 (analysis.Warnings.Count > 10 ? "\n… и ещё " + (analysis.Warnings.Count - 10) : "");
@@ -171,6 +171,8 @@ namespace VKiPT.Utilities.GwsLength
                     "\nШахты: "+selectedShafts+"; приборы: "+analysis.FixtureCount+
                     "\nПолы АР: "+analysis.FloorCount+"; плиты КР: "+analysis.SlabCount+"; препятствия: "+analysis.ObstacleCount+" (шахт: "+analysis.ShaftObstacleCount+")"+shaftDetails+assignments+unserved+issues+pairs+
                     "\n\nШахты-препятствия по экземплярам связей (в диапазоне этажа):\n"+string.Join("\n",analysis.ShaftSources)+
+                    "\n\nВсе приборы и решения:\n"+string.Join("\n",analysis.FixtureDecisions)+
+                    "\n\nИсключённые приборы рядом с выбранными шахтами:\n"+string.Join("\n",analysis.FixtureExclusions)+
                     "\n\nВсе замечания:\n"+string.Join("\n",analysis.Warnings));
             }
             catch(Exception ex){warnings+="\nНе удалось сохранить подробный отчёт: "+ex.Message;}
@@ -187,7 +189,7 @@ namespace VKiPT.Utilities.GwsLength
                     "Шахт-препятствий в диапазоне этажа: "+analysis.ShaftObstacleCount+"\n"+
                     "Допустимых маршрутов (все пары): " + analysis.RouteCount + "\n" +
                     "Назначено приборов уникальным шахтам: "+analysis.Assignments.Count+"\n" +
-                    "Показано расчётных/диагностических пар: "+rendered.DisplayedRoutes+"; отметок непроверенных шахт: "+rendered.UnknownShaftNotes+"\n" +
+                    "Показано расчётных/диагностических пар: "+rendered.DisplayedRoutes+"; отметок непроверенных шахт: "+rendered.UnknownShaftNotes+"; приборов без расчётной пары: "+rendered.UnpairedFixtureNotes+"\n" +
                     "Диагностических результатов (включая нижние границы): "+analysis.Shafts.Sum(x=>x.DiagnosticRoutes.Count)+"\n" +
                     "Зелёным: допустимые маршруты (если включено отображение).\n" +
                     "Приборов без допустимого маршрута: " + analysis.Unserved.Count + "\n" +

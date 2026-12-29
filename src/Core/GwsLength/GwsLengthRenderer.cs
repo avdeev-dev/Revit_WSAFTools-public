@@ -14,6 +14,7 @@ namespace VKiPT.Utilities.GwsLength
         public int Notes;
         public int DisplayedRoutes;
         public int UnknownShaftNotes;
+        public int UnpairedFixtureNotes;
         public int Deleted;
         public int FailedShafts;
         public string FilterName;
@@ -36,15 +37,14 @@ namespace VKiPT.Utilities.GwsLength
             var result = new GwsRenderResult();
             Schema schema = GetSchema();
             result.Deleted = DeleteOld(doc, view, schema);
-            // Compact mode: at most one farthest assigned valid and one
-            // farthest assigned unresolved fixture per shaft. Even full mode
-            // draws one winning pair per fixture, never every alternative.
+            // Compact mode: one farthest assigned valid route per shaft.
+            // Every unresolved fixture is annotated, not assigned to a shaft.
+            // Full mode draws only one winning pair per fixture.
             var routes=new List<GwsRouteCandidate>();
             if(settings.ShowCompliantRoutes)
                 routes.AddRange(settings.DrawAllRoutes?analysis.Assignments:
                     GwsRoutePlanner.FarthestPerShaft(analysis.Assignments,x=>x.Shaft.Element.Id.Value,x=>x.TotalMm,x=>x.Fixture.ElementId));
-            routes.AddRange(settings.DrawAllRoutes?analysis.DiagnosticAssignments:
-                GwsRoutePlanner.FarthestPerShaft(analysis.DiagnosticAssignments,x=>x.Shaft.Element.Id.Value,x=>x.TotalMm,x=>x.Fixture.ElementId));
+            routes.AddRange(analysis.DiagnosticAssignments);
             routes=routes.OrderBy(x=>x.Shaft.Element.Id.Value).ThenBy(x=>x.LowerBoundOnly).ThenBy(x=>x.Fixture.ElementId).ToList();
             result.DisplayedRoutes=routes.Count;
 
@@ -60,7 +60,7 @@ namespace VKiPT.Utilities.GwsLength
             {
                 if (cancelRequested()) throw new OperationCanceledException("Создание трасс ГВС отменено.");
                 bool compliant=route.TotalMm<=settings.MaxRouteLengthMm+1e-6&&!route.ProvenExcess&&!route.LowerBoundOnly&&!route.Unverified;
-                bool excess=route.ProvenExcess&&!route.LowerBoundOnly&&!route.Unverified;
+                bool excess=route.ProvenExcess;
                 string status=compliant?"OK":excess?"Excess":"Unknown";
                 Color color=compliant?CompliantColor:excess?RouteColor:UnknownColor;
                 if(!textTypes.TryGetValue(status,out var textType))
@@ -72,7 +72,8 @@ namespace VKiPT.Utilities.GwsLength
                 lineOverrides.SetCutLineWeight(route.LowerBoundOnly?1:4);
                 // A lower bound is not a route: only annotate the fixture,
                 // never draw a fictitious line through shafts/obstacles.
-                var points = route.Plan?.Points??new List<RoutePoint>{
+                bool drawGeometry=compliant||settings.DrawAllRoutes;
+                var points = (drawGeometry?route.Plan?.Points:null)??new List<RoutePoint>{
                     new RoutePoint(ToMm(route.Fixture.Point.X),ToMm(route.Fixture.Point.Y))};
                 for (int i = 1; i < points.Count; i++)
                 {
@@ -88,12 +89,47 @@ namespace VKiPT.Utilities.GwsLength
                 // The leader end is on the drawn route, not on the displaced text.
                 XYZ leaderEnd=RouteAnchor(points,z);
                 XYZ labelPoint=leaderEnd+right*Mm(7*Math.Max(1,view.Scale))+up*Mm(4*Math.Max(1,view.Scale));
-                string statusText=compliant?"Допустимо":route.LowerBoundOnly?"Оценка "+(route.ProvenExcess?"≥ ":"≈ ")+Format(route.TotalMm)+" м; НЕ трасса":
-                    route.Unverified?"Маршрут: КР не подтверждён":excess?"Превышение":"Длинный маршрут; минимум не доказан";
+                string statusText=compliant?"Допустимо":route.LowerBoundOnly?"Мин. "+Format(route.TotalMm)+" м; НЕ трасса":
+                    route.Unverified?"КР не подтверждён":excess?"Превышение":"Длинный маршрут; минимум не доказан";
                 string text=(route.LowerBoundOnly?statusText:Format(route.TotalMm)+" м — "+statusText)+
-                    "\nШ "+route.Shaft.Element.Id.Value+" · лот "+route.Shaft.LotNumber+
+                    (compliant?"\nШ ":"\nНе назначен; Ш ")+route.Shaft.Element.Id.Value+" · лот "+route.Shaft.LotNumber+
+                    (compliant?"":"; прибор "+route.Fixture.ElementId)+
+                    (route.Plan?.EndpointAllowanceMm>1e-6?"; запас "+Format(route.Plan.EndpointAllowanceMm)+" м":"")+
                     (route.InitialDropMm>0?"; опуск "+Format(route.InitialDropMm)+" м":"")+
                     (route.Plan?.EndpointTransitions==true?"; лок. примыкание":"");
+                PlaceNote(text,leaderEnd,labelPoint,textType);
+                progress.Report(++current);
+            }
+
+            // Also expose fixtures for which no diagnostic pair could be calculated.
+            foreach(var fixture in analysis.Unserved.Where(f=>!analysis.DiagnosticAssignments.Any(r=>r.Fixture==f)))
+            {
+                if(cancelRequested())throw new OperationCanceledException();
+                var anchor=new XYZ(fixture.Point.X,fixture.Point.Y,z);
+                var labelPoint=anchor+right*Mm(7*Math.Max(1,view.Scale))+up*Mm(4*Math.Max(1,view.Scale));
+                if(!textTypes.TryGetValue("Unknown",out var textType))
+                    textTypes["Unknown"]=textType=GetTextType(doc,schema,"Unknown",UnknownColor);
+                PlaceNote("Не назначен; нет расчётной пары\nПрибор "+fixture.ElementId+" · лот "+fixture.LotNumber,anchor,labelPoint,textType);
+                result.UnpairedFixtureNotes++;
+            }
+            // Show unverified shafts even when no diagnostic was selected for them.
+            foreach(var id in analysis.UnknownShaftIds.Distinct().Where(id=>!analysis.DiagnosticAssignments.Any(r=>r.Shaft.Element.Id==id)))
+            {
+                if(cancelRequested())throw new OperationCanceledException();
+                var bb=doc.GetElement(id)?.get_BoundingBox(null);
+                if(bb==null)continue;
+                XYZ anchor=bb.Transform.OfPoint((bb.Min+bb.Max)*0.5);
+                anchor=new XYZ(anchor.X,anchor.Y,z);
+                XYZ labelPoint=anchor+right*Mm(7*Math.Max(1,view.Scale))+up*Mm(4*Math.Max(1,view.Scale));
+                if(!textTypes.TryGetValue("Unknown",out var textType))
+                    textTypes["Unknown"]=textType=GetTextType(doc,schema,"Unknown",UnknownColor);
+                string reason=analysis.Shafts.Any(s=>s.Shaft.Element.Id==id)?"Допустимость не установлена":"Нет подтверждённой геометрии";
+                PlaceNote("Ш "+id.Value+" — не проверена\n"+reason,anchor,labelPoint,textType);
+                result.UnknownShaftNotes++;
+            }
+
+            void PlaceNote(string text,XYZ leaderEnd,XYZ labelPoint,TextNoteType textType)
+            {
                 TextNote note=TextNote.Create(doc,view.Id,labelPoint,text,textType.Id);
                 note.SetEntity(Marker(schema,"Label"));
                 // Use actual rendered note bounds in view coordinates, not
@@ -112,37 +148,6 @@ namespace VKiPT.Utilities.GwsLength
                 Leader leader=note.AddLeader(TextNoteLeaderTypes.TNLT_STRAIGHT_L);
                 leader.End=leaderEnd;
                 result.Notes++;
-                progress.Report(++current);
-            }
-
-            // A selected shaft with no confirmed geometry must be visible
-            // even if there is no pair from which to draw a line.
-            foreach(var id in analysis.UnknownShaftIds.Distinct().Where(id=>!analysis.Shafts.Any(s=>s.Shaft.Element.Id==id)))
-            {
-                if(cancelRequested())throw new OperationCanceledException();
-                var bb=doc.GetElement(id)?.get_BoundingBox(null);
-                if(bb==null)continue;
-                XYZ anchor=bb.Transform.OfPoint((bb.Min+bb.Max)*0.5);
-                anchor=new XYZ(anchor.X,anchor.Y,z);
-                XYZ labelPoint=anchor+right*Mm(7*Math.Max(1,view.Scale))+up*Mm(4*Math.Max(1,view.Scale));
-                if(!textTypes.TryGetValue("Unknown",out var textType))
-                    textTypes["Unknown"]=textType=GetTextType(doc,schema,"Unknown",UnknownColor);
-                TextNote note=TextNote.Create(doc,view.Id,labelPoint,"Ш "+id.Value+" — не проверена\nНет подтверждённой геометрии",textType.Id);
-                note.SetEntity(Marker(schema,"Label"));
-                doc.Regenerate();
-                RouteRect box=NoteBounds(note,view,right,up,labelPoint);
-                for(int attempt=0;attempt<=occupiedLabels.Count;attempt++)
-                {
-                    var overlaps=occupiedLabels.Where(other=>BoxesOverlap(box,other,labelPad)).ToList();
-                    if(overlaps.Count==0)break;
-                    double delta=overlaps.Min(other=>other.MinY)-2*labelPad-box.MaxY;
-                    ElementTransformUtils.MoveElement(doc,note.Id,up*delta);
-                    box=new RouteRect(box.MinX,box.MinY+delta,box.MaxX,box.MaxY+delta);
-                }
-                occupiedLabels.Add(box);
-                Leader leader=note.AddLeader(TextNoteLeaderTypes.TNLT_STRAIGHT_L);
-                leader.End=anchor;
-                result.UnknownShaftNotes++;result.Notes++;
             }
 
             result.FailedShafts = analysis.FailedShaftIds.Distinct().Count();

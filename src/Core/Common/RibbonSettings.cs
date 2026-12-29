@@ -40,7 +40,7 @@ namespace VKiPT.Utilities
         public Result Execute(ExternalCommandData data,ref string message,ElementSet elements)
         {
             List<Autodesk.Revit.UI.RibbonPanel> panels;
-            try{panels=data.Application.GetRibbonPanels(Tab).Where(p=>p.Name!=SettingsPanel).ToList();}
+            try{panels=data.Application.GetRibbonPanels(Tab).Where(p=>p.Name!=SettingsPanel&&p.Name!="Виды — тест").ToList();}
             catch(Exception ex){TaskDialog.Show("Настройка ленты","Вкладка плагина не найдена: "+ex.Message);return Result.Failed;}
             var savedPanels=ReadHidden(FilePath);
             var savedItems=ReadHidden(ItemsPath);
@@ -50,7 +50,7 @@ namespace VKiPT.Utilities
             var d=new FluentDialog(data.Application.MainWindowHandle,"Настройка ленты — "+VersionInfo.Full,650,740,470,440);
             var root=new C.DockPanel{LastChildFill=true};
             var top=new C.StackPanel();
-            top.Children.Add(d.Text("Отмеченные блоки и функции отображаются на вкладке плагина. Скрытие блока не сбрасывает выбор его отдельных функций.",13,d.Muted));
+            top.Children.Add(d.Text("Отмеченные блоки и функции отображаются на вкладке плагина. Скрытие блока не сбрасывает выбор его отдельных функций. Переименование видов доступно в режиме «Тест» независимо от этих настроек.",13,d.Muted));
             var buttons=new C.WrapPanel();
             var all=d.MakeButton("Все");var expand=d.MakeButton("Развернуть всё");var collapse=d.MakeButton("Свернуть всё");
             buttons.Children.Add(all);buttons.Children.Add(expand);buttons.Children.Add(collapse);top.Children.Add(buttons);

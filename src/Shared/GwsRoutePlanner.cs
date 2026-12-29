@@ -24,6 +24,136 @@ namespace VKiPT.Utilities.GwsLength
         public RouteRect Inflate(double d) => new RouteRect(MinX - d, MinY - d, MaxX + d, MaxY + d);
     }
 
+    // Convex planar section in mm. Shaft geometry uses the actual transformed
+    // cross section, not the twice-rotated world AABB. Structural rectangles
+    // use the same clipping contract.
+    public sealed class RouteFootprint
+    {
+        const double Eps=1e-7;
+        public readonly List<RoutePoint> Points;
+        public readonly RouteRect Bounds;
+        public readonly double Area;
+        RouteFootprint(List<RoutePoint> points)
+        {
+            Points=points;
+            Bounds=new RouteRect(points.Min(p=>p.X),points.Min(p=>p.Y),points.Max(p=>p.X),points.Max(p=>p.Y));
+            Area=PolygonArea(points);
+        }
+        static double Cross(RoutePoint a,RoutePoint b,RoutePoint c)
+            =>(b.X-a.X)*(c.Y-a.Y)-(b.Y-a.Y)*(c.X-a.X);
+        static double PolygonArea(IList<RoutePoint> p)
+        {
+            if(p.Count<3)return 0;
+            double sum=0;
+            for(int i=1;i+1<p.Count;i++)sum+=Cross(p[0],p[i],p[i+1]);
+            return Math.Abs(sum)*0.5;
+        }
+        public static RouteFootprint FromPoints(IEnumerable<RoutePoint> input)
+        {
+            var p=input.Where(x=>!double.IsNaN(x.X)&&!double.IsInfinity(x.X)&&!double.IsNaN(x.Y)&&!double.IsInfinity(x.Y))
+                .OrderBy(x=>x.X).ThenBy(x=>x.Y).ToList();
+            var unique=new List<RoutePoint>();
+            foreach(var x in p)if(unique.Count==0||GwsRoutePlanner.Euclidean(x,unique[unique.Count-1])>Eps)unique.Add(x);
+            if(unique.Count<3)return null;
+            var hull=new List<RoutePoint>();
+            foreach(var x in unique)
+            {
+                while(hull.Count>=2&&Cross(hull[hull.Count-2],hull[hull.Count-1],x)<=Eps)hull.RemoveAt(hull.Count-1);
+                hull.Add(x);
+            }
+            int lower=hull.Count;
+            for(int i=unique.Count-2;i>=0;i--)
+            {
+                var x=unique[i];
+                while(hull.Count>lower&&Cross(hull[hull.Count-2],hull[hull.Count-1],x)<=Eps)hull.RemoveAt(hull.Count-1);
+                hull.Add(x);
+            }
+            hull.RemoveAt(hull.Count-1);
+            return hull.Count>=3&&PolygonArea(hull)>Eps?new RouteFootprint(hull):null;
+        }
+        public static RouteFootprint FromRect(RouteRect r)=>FromPoints(new[]{new RoutePoint(r.MinX,r.MinY),
+            new RoutePoint(r.MaxX,r.MinY),new RoutePoint(r.MaxX,r.MaxY),new RoutePoint(r.MinX,r.MaxY)});
+        public bool Contains(RoutePoint p)=>Clip(p,p,out _,out _);
+        public bool Clip(RoutePoint a,RoutePoint b,out double lo,out double hi)
+        {
+            lo=0;hi=1;
+            if(Math.Max(a.X,b.X)<Bounds.MinX-Eps||Math.Min(a.X,b.X)>Bounds.MaxX+Eps||
+                Math.Max(a.Y,b.Y)<Bounds.MinY-Eps||Math.Min(a.Y,b.Y)>Bounds.MaxY+Eps)return false;
+            for(int i=0;i<Points.Count;i++)
+            {
+                var x=Points[i];var y=Points[(i+1)%Points.Count];
+                double len=GwsRoutePlanner.Euclidean(x,y);
+                if(len<=Eps)continue;
+                double f=Cross(x,y,a)/len,g=Cross(x,y,b)/len-f;
+                if(Math.Abs(g)<=Eps){if(f < -Eps)return false;continue;}
+                double t=(-Eps-f)/g;
+                if(g>0)lo=Math.Max(lo,t);else hi=Math.Min(hi,t);
+                if(lo>hi+Eps)return false;
+            }
+            return true;
+        }
+        public double OverlapArea(RouteFootprint other)
+        {
+            var output=Points.ToList();
+            for(int i=0;i<other.Points.Count&&output.Count>0;i++)
+            {
+                var a=other.Points[i];var b=other.Points[(i+1)%other.Points.Count];
+                var next=new List<RoutePoint>();var prev=output[output.Count-1];double fp=Cross(a,b,prev);
+                foreach(var p in output)
+                {
+                    double f=Cross(a,b,p);
+                    if((f>=-Eps)!=(fp>=-Eps))
+                    {
+                        double t=fp/(fp-f);
+                        next.Add(new RoutePoint(prev.X+(p.X-prev.X)*t,prev.Y+(p.Y-prev.Y)*t));
+                    }
+                    if(f>=-Eps)next.Add(p);
+                    prev=p;fp=f;
+                }
+                output=next;
+            }
+            return PolygonArea(output);
+        }
+        public RouteFootprint Expand(double d)
+        {
+            if(d<=Eps)return this;
+            var result=new List<RoutePoint>();
+            for(int i=0;i<Points.Count;i++)
+            {
+                var a=Points[(i+Points.Count-1)%Points.Count];var b=Points[i];var c=Points[(i+1)%Points.Count];
+                double len1=GwsRoutePlanner.Euclidean(a,b),len2=GwsRoutePlanner.Euclidean(b,c);
+                double nx=(b.Y-a.Y)/len1,ny=(a.X-b.X)/len1,mx=(c.Y-b.Y)/len2,my=(b.X-c.X)/len2;
+                double denom=1+nx*mx+ny*my;
+                // Extremely sharp corners: use conservative circumscribing square Minkowski sum.
+                if(denom<0.05)return FromPoints(Points.SelectMany(p=>new[]{new RoutePoint(p.X-d,p.Y-d),
+                    new RoutePoint(p.X-d,p.Y+d),new RoutePoint(p.X+d,p.Y-d),new RoutePoint(p.X+d,p.Y+d)}));
+                result.Add(new RoutePoint(b.X+d*(nx+mx)/denom,b.Y+d*(ny+my)/denom));
+            }
+            return FromPoints(result);
+        }
+        public RoutePoint Center=>new RoutePoint(Points.Average(p=>p.X),Points.Average(p=>p.Y));
+        public IEnumerable<RoutePoint> Samples()
+        {
+            yield return Center;
+            foreach(double x in new[]{0.1,0.3,0.5,0.7,0.9})
+                foreach(double y in new[]{0.1,0.3,0.5,0.7,0.9})
+                {
+                    var p=new RoutePoint(Bounds.MinX+x*(Bounds.MaxX-Bounds.MinX),Bounds.MinY+y*(Bounds.MaxY-Bounds.MinY));
+                    if(Contains(p))yield return p;
+                }
+            foreach(var p in Points)yield return new RoutePoint(p.X*0.9+Center.X*0.1,p.Y*0.9+Center.Y*0.1);
+        }
+    }
+
+    public sealed class RouteObstacle
+    {
+        public readonly RouteFootprint Footprint;
+        public readonly string Identity;
+        public readonly bool OwnOpening;
+        public RouteObstacle(RouteFootprint footprint,string identity,bool ownOpening=false)
+        {Footprint=footprint;Identity=identity;OwnOpening=ownOpening;}
+    }
+
     public sealed class RoutePlan
     {
         public bool Success;
@@ -33,6 +163,7 @@ namespace VKiPT.Utilities.GwsLength
         public double GridStepMm;
         public int VisitedNodes;
         public bool EndpointTransitions;
+        public double EndpointAllowanceMm;
     }
 
     /// <summary>
@@ -202,6 +333,149 @@ namespace VKiPT.Utilities.GwsLength
         public static bool IsShaftName(string family,string type,string name)
             =>new[]{family,type,name}.Any(x=>!string.IsNullOrEmpty(x)&&
                 (x.IndexOf("шахт",StringComparison.OrdinalIgnoreCase)>=0||x.IndexOf("shaft",StringComparison.OrdinalIgnoreCase)>=0));
+
+        // A linked AR shaft may model the architectural envelope of our shaft.
+        // Match by real section overlap, never by a generic name or BBox alone.
+        // Non-AR matches require nearly identical sections AND same family/type
+        // (verified by the caller). Other selected host shafts are never waived.
+        public static bool SameOpening(RouteFootprint own,RouteFootprint other,bool architectural)
+        {
+            if(own==null||other==null||own.Area<=Epsilon||other.Area<=Epsilon)return false;
+            double intersection=own.OverlapArea(other);
+            if(architectural)
+                return intersection/own.Area>=0.80&&other.Contains(own.Center)&&
+                    other.Area<=4*own.Area&&other.Bounds.MaxX-other.Bounds.MinX<=3*(own.Bounds.MaxX-own.Bounds.MinX)&&
+                    other.Bounds.MaxY-other.Bounds.MinY<=3*(own.Bounds.MaxY-own.Bounds.MinY);
+            return intersection/own.Area>=0.90&&intersection/other.Area>=0.90;
+        }
+
+        public static bool PointFree(RoutePoint p,IEnumerable<RouteObstacle> obstacles,bool start)
+            =>!obstacles.Any(o=>o.Footprint.Contains(p)&&(!start||!o.OwnOpening));
+
+        public static List<RoutePoint> EndpointOptions(RoutePoint preferred,IEnumerable<RoutePoint> alternatives,
+            IList<RouteObstacle> obstacles,bool start,RouteFootprint restrictTo,double maxShift,int maxOptions=6)
+        {
+            bool Allowed(RoutePoint p)=>(restrictTo==null||restrictTo.Contains(p))&&PointFree(p,obstacles,start);
+            if(Allowed(preferred))return new List<RoutePoint>{preferred};
+            var result=new List<RoutePoint>();
+            foreach(var p in alternatives.OrderBy(p=>Euclidean(preferred,p)))
+            {
+                if(Euclidean(preferred,p)>maxShift+Epsilon||!Allowed(p)||result.Any(x=>Euclidean(x,p)<20))continue;
+                result.Add(p);
+                if(result.Count>=maxOptions)break;
+            }
+            return result;
+        }
+
+        public static string BlockingAt(RoutePoint p,IEnumerable<RouteObstacle> obstacles,bool start)
+            =>string.Join("; ",obstacles.Where(o=>o.Footprint.Contains(p)&&(!start||!o.OwnOpening))
+                .Select(o=>o.Identity).Distinct().Take(8));
+
+        // Nearest actual or estimated candidate for an unresolved fixture.
+        // A built long path must not outrank a nearer blocked shaft.
+        public static List<T> NearestDiagnostics<T,TKey>(IEnumerable<T> candidates,Func<T,TKey> fixture,
+            Func<T,double> length,Func<T,int> rank,Func<T,long> shaft)
+            =>candidates.GroupBy(fixture).Select(g=>g.OrderBy(length).ThenBy(rank).ThenBy(shaft).First()).ToList();
+
+        public static RoutePlan FindShortestFootprints(RoutePoint start,RoutePoint goal,IList<RouteObstacle> source,
+            double clearanceMm,double maxLengthMm,int maxNodes=1000,Func<bool> cancelRequested=null)
+        {
+            var failure=new RoutePlan{Error="Свободный маршрут в заданном диапазоне не подтверждён."};
+            if(!Finite(start.X)||!Finite(start.Y)||!Finite(goal.X)||!Finite(goal.Y)||!Finite(clearanceMm)||
+                clearanceMm<0||!Finite(maxLengthMm)||maxLengthMm<0||maxNodes<2)
+            {failure.Error="Некорректные параметры поиска маршрута.";return failure;}
+            if(!PointFree(start,source,true)||!PointFree(goal,source,false))
+            {
+                failure.Error="Физическая коллизия начала: "+BlockingAt(start,source,true)+"; конца: "+BlockingAt(goal,source,false);
+                return failure;
+            }
+            double direct=Euclidean(start,goal);
+            if(direct>maxLengthMm+Epsilon){failure.Error="Прямая длина превышает диапазон поиска.";return failure;}
+            double pad=Math.Sqrt(Math.Max(0,maxLengthMm*maxLengthMm-direct*direct))/2;
+            var bounds=new RouteRect(Math.Min(start.X,goal.X)-pad,Math.Min(start.Y,goal.Y)-pad,
+                Math.Max(start.X,goal.X)+pad,Math.Max(start.Y,goal.Y)+pad);
+            var active=new List<RouteObstacle>();var expanded=new List<RouteFootprint>();
+            foreach(var o in source)
+            {
+                var p=o.Footprint.Expand(clearanceMm);var b=p.Bounds;
+                if(b.MaxX<bounds.MinX||b.MinX>bounds.MaxX||b.MaxY<bounds.MinY||b.MinY>bounds.MaxY)continue;
+                active.Add(o);expanded.Add(p);
+            }
+            bool adjusted=expanded.Any(p=>p.Contains(start)||p.Contains(goal));
+            bool VisibleInterior(RoutePoint p)=>!expanded.Any(o=>o.Contains(p));
+            bool CanSee(RoutePoint a,RoutePoint b,bool fromStart,bool toGoal)
+            {
+                double length=Euclidean(a,b);
+                for(int i=0;i<active.Count;i++)
+                {
+                    var raw=active[i].Footprint;var halo=expanded[i];
+                    if(!halo.Clip(a,b,out double lo,out double hi))continue;
+                    // Every own opening must actually contain the initial
+                    // point. It may be exited only on the first straight edge.
+                    bool ownExit=fromStart&&active[i].OwnOpening&&raw.Contains(a)&&!raw.Contains(b);
+                    if(ownExit)continue;
+                    if(raw.Clip(a,b,out _,out _))return false;
+                    if(!(fromStart&&lo<=Epsilon||toGoal&&hi>=1-Epsilon)||
+                        length*(hi-lo)>2*clearanceMm+1+Epsilon)return false;
+                }
+                return true;
+            }
+            if(CanSee(start,goal,true,true))
+                return new RoutePlan{Success=true,LengthMm=direct,EndpointTransitions=adjusted,Points=direct<=Epsilon?
+                    new List<RoutePoint>{start}:new List<RoutePoint>{start,goal}};
+            var nodes=new List<RoutePoint>{start,goal};
+            foreach(var polygon in expanded)
+            {
+                if(cancelRequested!=null&&cancelRequested())throw new OperationCanceledException();
+                var outer=polygon.Expand(1);
+                var candidates=outer.Points.ToList();
+                foreach(var endpoint in new[]{start,goal})
+                {
+                    if(!polygon.Contains(endpoint))continue;
+                    for(int i=0;i<outer.Points.Count;i++)
+                    {
+                        var a=outer.Points[i];var b=outer.Points[(i+1)%outer.Points.Count];
+                        double dx=b.X-a.X,dy=b.Y-a.Y,den=dx*dx+dy*dy;
+                        if(den<=Epsilon)continue;
+                        double t=Math.Max(0,Math.Min(1,((endpoint.X-a.X)*dx+(endpoint.Y-a.Y)*dy)/den));
+                        candidates.Add(new RoutePoint(a.X+t*dx,a.Y+t*dy));
+                    }
+                }
+                foreach(var p in candidates)
+                {
+                    if(Euclidean(start,p)+Euclidean(p,goal)>maxLengthMm+Epsilon||!VisibleInterior(p)||
+                        nodes.Any(n=>Euclidean(n,p)<0.001))continue;
+                    if(nodes.Count>=maxNodes){failure.Error="Слишком много углов препятствий для ограниченного поиска.";return failure;}
+                    nodes.Add(p);
+                }
+            }
+            var distance=new double[nodes.Count];var previous=new int[nodes.Count];var closed=new bool[nodes.Count];
+            for(int i=0;i<nodes.Count;i++){distance[i]=double.PositiveInfinity;previous[i]=-1;}
+            distance[0]=0;var open=new MinHeap();open.Push(0,direct);int visited=0;
+            while(open.Count>0)
+            {
+                if(cancelRequested!=null&&cancelRequested())throw new OperationCanceledException();
+                int current=open.Pop().Id;
+                if(closed[current])continue;
+                closed[current]=true;visited++;
+                if(current==1)
+                {
+                    var path=new List<RoutePoint>();
+                    for(int i=1;i>=0;i=previous[i])path.Add(nodes[i]);
+                    path.Reverse();
+                    return new RoutePlan{Success=true,LengthMm=distance[1],Points=path,VisitedNodes=visited,EndpointTransitions=adjusted};
+                }
+                for(int j=1;j<nodes.Count;j++)
+                {
+                    if(closed[j]||j==current)continue;
+                    double next=distance[current]+Euclidean(nodes[current],nodes[j]);
+                    if(next>=distance[j]-Epsilon||next+Euclidean(nodes[j],goal)>maxLengthMm+Epsilon||
+                        !CanSee(nodes[current],nodes[j],current==0,j==1))continue;
+                    distance[j]=next;previous[j]=current;open.Push(j,next+Euclidean(nodes[j],goal));
+                }
+            }
+            failure.VisitedNodes=visited;return failure;
+        }
 
         // Shortest available polyline on a visibility graph around expanded
         // obstacle corners; straight segments in any direction, no grid turns.

@@ -20,6 +20,49 @@ internal static class GwsRoutePlannerTests
         check(farthest.Count==1&&farthest[0].fixture==2931692L,"GWS report reproduction only farthest assigned valid route 10.44 m");
         var diagnostic=GwsRoutePlanner.BestPerFixture(new[]{(shaft:1L,fixture:10L,length:15000d,rank:0),(shaft:2L,fixture:10L,length:13000d,rank:0),(shaft:3L,fixture:10L,length:12001d,rank:2)},x=>x.fixture,x=>x.rank,x=>x.length,x=>x.shaft);
         check(diagnostic.Count==1&&diagnostic[0].shaft==2,"GWS diagnostic selects one shortest confirmed path rather than unbuilt estimate");
+        // Reproduces the 4.8.34 endpoint regression with independent linked representations.
+        var source=RouteFootprint.FromRect(R(-100,-100,100,100));
+        var envelope=RouteFootprint.FromRect(R(-135,-135,135,135));
+        var rotated=RouteFootprint.FromPoints(new[]{P(500,-100),P(600,0),P(500,100),P(400,0)});
+        var neighbor=RouteFootprint.FromRect(R(150,-100,350,100));
+        check(GwsRoutePlanner.SameOpening(source,envelope,true)&&!GwsRoutePlanner.SameOpening(source,envelope,false),
+            "GWS same architectural shaft envelope vs different linked type");
+        check(GwsRoutePlanner.SameOpening(source,source,false)&&!GwsRoutePlanner.SameOpening(source,neighbor,true)&&
+            !GwsRoutePlanner.SameOpening(source,RouteFootprint.FromRect(R(-400,-400,400,400)),true),
+            "GWS no waiver for distinct or oversized shafts");
+        check(!rotated.Contains(P(410,90))&&rotated.Contains(P(500,0)),
+            "GWS rotated shaft empty AABB corner is not solid");
+        var shapeRoute=GwsRoutePlanner.FindShortestFootprints(P(410,90),P(450,90),
+            new[]{new RouteObstacle(rotated,"linked rotated")},0,50);
+        check(shapeRoute.Success&&Math.Abs(shapeRoute.LengthMm-40)<1e-6,"GWS route using free corner of rotated shaft");
+        var linked=new[]{new RouteObstacle(source,"selected",true),new RouteObstacle(envelope,"AR envelope",true),
+            new RouteObstacle(rotated,"foreign")};
+        var linkedRoute=GwsRoutePlanner.FindShortestFootprints(P(0,0),P(1000,0),linked,25,2000);
+        check(linkedRoute.Success&&linkedRoute.LengthMm>1000&&linkedRoute.EndpointTransitions,
+            "GWS selected shaft can exit own co-located envelope and detour another shaft");
+        check(linkedRoute.Success&&Enumerable.Range(1,linkedRoute.Points.Count-1).All(i=>
+            !rotated.Expand(25).Clip(linkedRoute.Points[i-1],linkedRoute.Points[i],out _,out _)),
+            "GWS linked foreign shaft and clearance never crossed");
+        check(linkedRoute.Success&&Enumerable.Range(2,Math.Max(0,linkedRoute.Points.Count-2)).All(i=>
+            !envelope.Clip(linkedRoute.Points[i-1],linkedRoute.Points[i],out _,out _)),
+            "GWS own envelope never re-entered");
+        var overlap=RouteFootprint.FromRect(R(-200,-200,20,200));
+        var blocked=new[]{new RouteObstacle(source,"selected",true),new RouteObstacle(overlap,"foreign 42")};
+        check(!GwsRoutePlanner.FindShortestFootprints(P(0,0),P(1000,0),blocked,20,2000).Success&&
+            GwsRoutePlanner.BlockingAt(P(0,0),blocked,true)=="foreign 42","GWS true foreign collision reported, never waived");
+        var shifted=GwsRoutePlanner.EndpointOptions(P(0,0),source.Samples(),blocked,true,source,1000);
+        check(shifted.Count>0&&shifted.All(p=>source.Contains(p)&&!overlap.Contains(p))&&
+            GwsRoutePlanner.FindShortestFootprints(shifted[0],P(1000,0),blocked,20,2000).Success,
+            "GWS alternate point confined to physical source footprint");
+        var endpoint=RouteFootprint.FromRect(R(900,-30,1050,30));
+        var terminalBlockers=new[]{new RouteObstacle(endpoint,"fixture obstacle")};
+        var approaches=GwsRoutePlanner.EndpointOptions(P(1000,0),new[]{P(1000,80),P(1000,1000)},terminalBlockers,false,null,500);
+        check(approaches.Count==1&&!endpoint.Contains(approaches[0]),"GWS local fixture approach, not distant relocation");
+        var unresolved=GwsRoutePlanner.NearestDiagnostics(new[]{(shaft:1L,fixture:10L,length:8150d,rank:2),
+            (shaft:2L,fixture:10L,length:16420d,rank:0),(shaft:2L,fixture:11L,length:9000d,rank:2)},
+            x=>x.fixture,x=>x.length,x=>x.rank,x=>x.shaft);
+        check(unresolved.Count==2&&unresolved.Single(x=>x.fixture==10L).shaft==1,
+            "GWS nearby unresolved shaft not replaced by farther overlong route");
         var diagonal=GwsRoutePlanner.FindShortest(P(0,0),P(3000,4000),new RouteRect[0],100,5000);
         check(diagonal.Success&&diagonal.Points.Count==2&&Math.Abs(diagonal.LengthMm-5000)<1e-6,"GWS diagonal route exact 3-4-5");
         var detour=GwsRoutePlanner.FindShortest(P(0,0),P(1000,0),new[]{R(400,-100,600,100)},0,1100);
