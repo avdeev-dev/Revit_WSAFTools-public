@@ -47,12 +47,12 @@ internal static class GwsRoutePlannerTests
             !envelope.Clip(linkedRoute.Points[i-1],linkedRoute.Points[i],out _,out _)),
             "GWS own envelope never re-entered");
         var overlap=RouteFootprint.FromRect(R(-200,-200,20,200));
-        var blocked=new[]{new RouteObstacle(source,"selected",true),new RouteObstacle(overlap,"foreign 42")};
-        check(!GwsRoutePlanner.FindShortestFootprints(P(0,0),P(1000,0),blocked,20,2000).Success&&
-            GwsRoutePlanner.BlockingAt(P(0,0),blocked,true)=="foreign 42","GWS true foreign collision reported, never waived");
-        var shifted=GwsRoutePlanner.EndpointOptions(P(0,0),source.Samples(),blocked,true,source,1000);
+        var foreignBlockers=new[]{new RouteObstacle(source,"selected",true),new RouteObstacle(overlap,"foreign 42")};
+        check(!GwsRoutePlanner.FindShortestFootprints(P(0,0),P(1000,0),foreignBlockers,20,2000).Success&&
+            GwsRoutePlanner.BlockingAt(P(0,0),foreignBlockers,true)=="foreign 42","GWS true foreign collision reported, never waived");
+        var shifted=GwsRoutePlanner.EndpointOptions(P(0,0),source.Samples(),foreignBlockers,true,source,1000);
         check(shifted.Count>0&&shifted.All(p=>source.Contains(p)&&!overlap.Contains(p))&&
-            GwsRoutePlanner.FindShortestFootprints(shifted[0],P(1000,0),blocked,20,2000).Success,
+            GwsRoutePlanner.FindShortestFootprints(shifted[0],P(1000,0),foreignBlockers,20,2000).Success,
             "GWS alternate point confined to physical source footprint");
         var endpoint=RouteFootprint.FromRect(R(900,-30,1050,30));
         var terminalBlockers=new[]{new RouteObstacle(endpoint,"fixture obstacle")};
