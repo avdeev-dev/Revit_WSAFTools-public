@@ -24,7 +24,7 @@ namespace VKiPT.Utilities
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"VKiPT_Utilities",Path.GetFileName(path)));
 
         /// <summary>Служебные пункты, видимостью которых управляет сам плагин (списки задач и папок экспорта).</summary>
-        static bool Skip(string name) => !Permissions.ButtonAllowed(name) || name.StartsWith("VKiPT_TaskSlot") || name.StartsWith("VKiPT_ExpFolder") && name != "VKiPT_ExpFolders";
+        static bool Skip(string name) => name=="VKiPT_ViewNamingV2" || !Permissions.ButtonAllowed(name) || name.StartsWith("VKiPT_TaskSlot") || name.StartsWith("VKiPT_ExpFolder") && name != "VKiPT_ExpFolders";
 
         static string Caption(RibbonItem it)
         {
@@ -53,11 +53,11 @@ namespace VKiPT.Utilities
             var tipsSnapshot=UiTips.Snapshot();
             var savedPanels=new HashSet<string>(panelSnapshot.Lines(),StringComparer.Ordinal);
             var savedItems=new HashSet<string>(itemSnapshot.Lines(),StringComparer.Ordinal);
-            RibbonSettingsPolicy.Migrate(savedPanels,savedItems);
+            RibbonSettingsPolicy.Migrate(savedPanels,savedItems,panels.Any(p=>p.Name=="Листы и виды"));
             var d=new FluentDialog(data.Application.MainWindowHandle,"Настройка ленты — "+VersionInfo.Full,650,740,470,440);
             var root=new C.DockPanel{LastChildFill=true};
             var top=new C.StackPanel();
-            top.Children.Add(d.Text("Отмеченные блоки и функции отображаются на вкладке плагина. Скрытие блока не сбрасывает выбор его отдельных функций. Переименование видов доступно в режиме «ВКиПТ» независимо от этих настроек.",13,d.Muted));
+            top.Children.Add(d.Text("Отмеченные блоки и функции отображаются на вкладке плагина. Скрытие блока не сбрасывает выбор его отдельных функций. Переименование видов доступно в режиме «ВКиПТ» независимо от этих настроек, в том числе переименование листов.",13,d.Muted));
             var buttons=new C.WrapPanel();
             var all=d.MakeButton("Все");var expand=d.MakeButton("Развернуть всё");var collapse=d.MakeButton("Свернуть всё");
             buttons.Children.Add(all);buttons.Children.Add(expand);buttons.Children.Add(collapse);top.Children.Add(buttons);
@@ -77,7 +77,7 @@ namespace VKiPT.Utilities
                 var g=new Group{Panel=p,Body=new C.StackPanel()};var body=new C.StackPanel();g.Card=d.Panel(body);
                 var header=new C.DockPanel();
                 g.Toggle=d.MakeButton("Свернуть");C.DockPanel.SetDock(g.Toggle,C.Dock.Right);header.Children.Add(g.Toggle);
-                g.Box=d.Check("",!savedPanels.Contains(p.Name));g.Box.Content=d.Text(p.Name,14);g.Box.ToolTip="Показать или скрыть блок целиком";
+                g.Box=d.Check("",!savedPanels.Contains(p.Name));g.Box.Content=d.Text(p.Name,14);g.Box.ToolTip=p.Name=="Листы и виды"?"Показать или скрыть разрезы и условные обозначения. Переименование видов/листов остаётся доступным.":"Показать или скрыть блок целиком";
                 header.Children.Add(g.Box);body.Children.Add(header);OnCheck(g.Box);
                 foreach(var it in p.GetItems())
                 {

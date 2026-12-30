@@ -50,5 +50,6 @@ var postcommit=new SheetPacking(originalArea,5,0.1);
 postcommit.Add(new SheetRect(0,0,30,30));
 Check("postcommit changed gap rejected",!postcommit.Accepts(new SheetRect(34,0,64,30)));
 Check("postcommit required gap accepted",postcommit.Accepts(new SheetRect(35,0,65,30)));
+SheetNamingTests.Run(Check);
 Console.WriteLine($"{passed} passed, {failures} failed.");
 return failures==0?0:1;

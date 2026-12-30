@@ -77,7 +77,7 @@ namespace VKiPT.Utilities.Shared
             ["TagAlignUpdate"] = "Обновить марки",
             ["TagAlignSettings"] = "Настройки выравнивания",
             ["ViewsToSheet"] = "Виды на новый лист",
-            ["RenameViews"] = "Переименовать виды",
+            ["RenameViews"] = "Переименование видов/листов",
             ["FindSelected"] = "Найти выбранное",
             ["RotateAxis"] = "Поворот по оси",
             ["Vf"] = "Фильтры видов (включая 10 быстрых кнопок)",

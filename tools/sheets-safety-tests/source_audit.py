@@ -26,6 +26,19 @@ checks={
     "both rename paths verify post-commit before assimilation": all("TransactionGroup" in x and "ModelEditSafety.Attach(t)" in x and "Не подтверждены новые имена после транзакции." in x and "group.Assimilate()" in x for x in (service,naming)),
     "Fluent scroll and checkbox": "window.SetBody(window.Scroll(body))" in forms and 'sheet.Children.Add(_cbRepeat)' in forms
 }
+sheet_service=(src/"SheetNamingService.cs").read_text()
+sheet_pane=(src/"SheetNamingPane.cs").read_text()
+sheet_rules=(src/"SheetNamingRules.cs").read_text()
+checks.update({
+    "fifth tab retains existing window and API bridge": all(t in naming for t in ('"4_Оформленные","Листы"','SheetNamingService.Apply(ui,document,activeView,scope,approved)','Request(ui=>','SheetNamingService.Selected(ui.ActiveUIDocument)')),
+    "sheet pane has no Revit API and Russian insertion tokens": 'Autodesk.Revit' not in sheet_pane and 'SheetNamingRules.Insert(' in sheet_pane and 'SheetNamingRules.Labels' in sheet_pane,
+    "kit and sheet-specific revision are read by exact source": all(t in sheet_service for t in ('GetParameters("SMNX_Комплект")','GroupBy(p=>p.Id)','GetCurrentRevision()','GetRevisionNumberOnSheet(current)')) and 'LookupParameter(' not in sheet_service,
+    "entire sheet selection/number plan must match at apply": all(t in sheet_service for t in ('uidoc.ActiveView?.Id!=activeView','SheetNamingRules.SameScope(scope,Selected(uidoc))','var current=All(doc)','SheetNamingRules.PlanNumbers','numbers[x.Source.Id].Exact!=x.ExactNumber')),
+    "only changed sheets assigned temporary then exact numbers": sheet_service.index('p.sheet.SheetNumber=temp')<sheet_service.index('p.sheet.SheetNumber=p.x.ExactNumber') and 'resolved.Where(p=>p.x.Source.Number!=p.x.ExactNumber)' in sheet_service,
+    "strict before/after verification and rollback": all(t in sheet_service for t in ('ModelEditSafety.Attach(t)','Verify();','if(t.Commit()!=DB.TransactionStatus.Committed)','group.Assimilate()','group.RollBack()','v.number!=x.number||v.name!=x.name')),
+    "hidden suffix bounded, unmarked numbers reserved": all(t in sheet_rules for t in ('k<=MaxSuffix','all.Where(x=>!moving.Contains(x.id))','r.Wanted==Visible(r.Original)','new string(Invisible,k)')),
+    "hidden suffix disclosed and explicit approval": 'Revit получит уникальные номера с U+200B' in sheet_pane and 'MessageBoxResult.OK' in sheet_pane
+})
 for name,ok in checks.items():
     print(("PASS " if ok else "FAIL ")+name)
 raise SystemExit(0 if all(checks.values()) else 1)

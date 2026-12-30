@@ -6,13 +6,21 @@ namespace VKiPT.Utilities
 {
     internal static class RibbonSettingsPolicy
     {
-        internal static void Migrate(HashSet<string> panels,HashSet<string> items)
+        internal static void Migrate(HashSet<string> panels,HashSet<string> items,bool mergedViews=false)
         {
             bool legacyMulti = panels.Remove("Мультилента");
             legacyMulti |= items.Remove("VKiPT_MultiStrip");
             if(legacyMulti)items.UnionWith(new[]{"VKiPT_Tasks","VKiPT_VisPane","VKiPT_MultiStripSettings"});
             if(panels.Remove("Найти выбранное"))items.Add("VKiPT_FindSelected");
             if(panels.Remove("Поворот элемента по оси"))items.Add("VKiPT_RotateAxis");
+            if(mergedViews)
+            {
+                if(panels.Remove("Вид"))items.Add("VKiPT_SectionMenu");
+                if(panels.Remove("Условные обозначения"))items.Add("VKiPT_SystemLegend");
+                // The old dedicated rename panel was always visible in Work.
+                // Keep that guarantee after merging, regardless of stale settings.
+                panels.Remove("Виды");items.Remove("VKiPT_ViewNamingV2");
+            }
         }
         internal static string[] Updated(IEnumerable<string> oldHidden,IEnumerable<KeyValuePair<string,bool>> displayed)
         {

@@ -9,10 +9,12 @@ app_source = (root / "src/Loader/App.cs").read_text(encoding="utf-8-sig")
 insulation_source = (root / "src/Core/Insulation/AutoInsulationForm.cs").read_text(encoding="utf-8-sig")
 if 'const string TabName = "ВКиПТ Утилиты";' not in app_source:
     raise SystemExit("WFAS Tools Revit tab label changed unexpectedly")
-if 'CreateRibbonPanel(TabName, "Условные обозначения")' not in app_source:
-    raise SystemExit("System legend panel is not registered on the VKiPT tab")
+if 'const string ViewNamingPanel = "Листы и виды"' not in app_source or 'viewNaming.AddItem(Button("VKiPT_SystemLegend"' not in app_source or 'viewNaming.AddItem(new PulldownButtonData("VKiPT_SectionMenu"' not in app_source or 'viewNaming.AddItem(Button(ViewNamingButton' not in app_source:
+    raise SystemExit("The three approved Work commands must share Sheets and Views")
+assert 'CreateRibbonPanel(TabName, "Условные обозначения")' not in app_source and 'CreateRibbonPanel(TabName, "Вид")' not in app_source
+assert app_source.count('CreateRibbonPanel(TabName, ViewNamingPanel)')==1 and app_source.count('Button("VKiPT_SystemLegend"')==1 and '"Переименование\\nвидов/листов"' in app_source
 test_panels = re.search(r'TestPanels\s*=\s*new HashSet<string>[^;]*;', app_source, re.S)
-if not test_panels or '"Условные обозначения"' in test_panels.group(0):
+if not test_panels or '"Листы и виды"' in test_panels.group(0):
     raise SystemExit("System legend panel must remain visible outside Test mode")
 insulation_read = (root / "src/Core/Insulation/InsulationService.cs").read_text(encoding="utf-8-sig")
 if "SelectMany(InsulationData.RuleAbbrevs)" not in insulation_source or "RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM" not in insulation_read:

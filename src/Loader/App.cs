@@ -52,16 +52,16 @@ namespace VKiPT.Utilities.Loader
             managementMenu.AddPushButton(Button("VKiPT_RibbonSettings", "Настройка ленты", asm, typeof(RibbonSettingsCommand), "ribbon", "Выбор видимых блоков и функций."));
             managementMenu.AddPushButton(Button("VKiPT_QatSettings", "Панель быстрого доступа", asm, typeof(QatSettingsCommand), "qat", "Выбор функций для панели быстрого доступа."));
             managementMenu.AddPushButton(Button("VKiPT_LogSend", "Диагностика", asm, typeof(LogSendCommand), "logs", "Создать локальный отчёт."));
-            _viewNamingFallback = managementMenu.AddPushButton(Button("VKiPT_ViewNamingMenu", "Переименовать виды", asm, typeof(RenameViewsCommand), "rename",
-                "Анализ и редактирование предлагаемых имён видов. Резервный вход, если панель свёрнута."));
+            _viewNamingFallback = managementMenu.AddPushButton(Button("VKiPT_ViewNamingMenu", "Переименование видов/листов", asm, typeof(RenameViewsCommand), "rename",
+                "Переименование видов и листов, нумерация листов. Резервный вход, если панель свёрнута."));
             if (!Update2Boundary.Active)
             {
                 managementMenu.AddPushButton(Button("VKiPT_About", "О версии", asm, typeof(AboutCommand), "about", "Активное ядро и сеансовые службы."));
                 managementMenu.AddPushButton(Button("VKiPT_Rollback", "Откат версии", asm, typeof(RollbackCommand), "rollback", "Восстановить проверенную резервную копию."));
             }
 
-            RibbonPanel vw = app.CreateRibbonPanel(TabName, "Вид");
-            var secMenu = vw.AddItem(new PulldownButtonData("VKiPT_SectionMenu", "Разрезы")
+            RibbonPanel viewNaming = app.CreateRibbonPanel(TabName, ViewNamingPanel);
+            var secMenu = viewNaming.AddItem(new PulldownButtonData("VKiPT_SectionMenu", "Разрезы")
             {
                 ToolTip = "Построить разрез по двум точкам; вернуть заданный разрез в точку щелчка на плане (четыре настраиваемые кнопки).",
                 LargeImage = Icon("section32.png"), Image = Icon("section16.png")
@@ -80,11 +80,12 @@ namespace VKiPT.Utilities.Loader
                 secMenu.AddPushButton(Button("VKiPT_SecBackSettings", "Настройки разрезов…", asm, typeof(SectionReturnSettingsCommand), "settings",
                     "Для каждой из четырёх кнопок — подпись и разрез, который она возвращает в точку щелчка."));
             }
-            // Dedicated early panel, independent of legacy hidden item IDs and the
-            // crowded documentation panel. Both entry points use the same proxy.
-            RibbonPanel viewNaming = app.CreateRibbonPanel(TabName, ViewNamingPanel);
-            viewNaming.AddItem(Button(ViewNamingButton, "Переименовать\nвиды", asm, typeof(RenameViewsCommand), "rename",
-                "Анализ видов с редактируемым предлагаемым именем, предпросмотром и пакетным переименованием. Предварительное выделение не обязательно."));
+            // All three approved Work tools share one native panel; command IDs
+            // and proxy targets remain stable for QAT, permissions and shortcuts.
+            viewNaming.AddItem(Button(ViewNamingButton, "Переименование\nвидов/листов", asm, typeof(RenameViewsCommand), "rename",
+                "Переименование видов и листов по маске, предпросмотр, изменение номеров листов. Предварительное выделение не обязательно."));
+            viewNaming.AddItem(Button("VKiPT_SystemLegend", "Условные обозначения", asm, typeof(SystemLegendCommand), "legend",
+                "Таблица условных обозначений трубопроводных систем выбранного на листе вида: обозначение, наименование, " + "линия цвета системы. Только существующие стили линий и типы текста проекта."));
             RibbonPanel links = app.CreateRibbonPanel(TabName, "Связанные файлы");
             links.AddItem(Button("VKiPT_Links", "Связанные\nфайлы", asm, typeof(LinkSettingsCommand), "links",
                     "Связи по разделам (АР, КР, ОВ…): скрыть/показать, полутона, режим отображения, " + "категории (оси, уровни, облака, марки) на активном или выбранных видах; рабочие наборы связей."));
@@ -218,9 +219,6 @@ namespace VKiPT.Utilities.Loader
                     "Марки на активном плане: стояки, подъёмы/опуски, горизонтальные трубы (по длине / через N участков), арматура; " + "марки по типам труб, без наложений, пучки — «этажеркой», группы стояков — стопкой. Размеры не меняет."),
                 Button("VKiPT_AutoDim", "Размеры на виде", asm, typeof(AutoDimCommand), "autodim",
                     "Размеры на активном плане до стен, колонн и осей (связи АР/КР и основная модель): группы стояков и пучки горизонтальных " + "труб — одной цепочкой; размер подъёма на линии трубы не дублируется. Марки не меняет."));
-            RibbonPanel legendPanel = app.CreateRibbonPanel(TabName, "Условные обозначения");
-            legendPanel.AddItem(Button("VKiPT_SystemLegend", "Условные обозначения", asm, typeof(SystemLegendCommand), "legend",
-                "Таблица условных обозначений трубопроводных систем выбранного на листе вида: обозначение, наименование, " + "линия цвета системы. Только существующие стили линий и типы текста проекта."));
             var ta = of.AddItem(new PulldownButtonData("VKiPT_TagAlignMenu", "Выравнивание\nмарок")
             {
                 ToolTip = "Выравнивание марок: друг под другом, друг за другом, между собой; обновить после сдвига труб; настройки.",
@@ -346,14 +344,14 @@ namespace VKiPT.Utilities.Loader
         }
 
         public const string SettingsPanel = "Настройки";
-        const string ViewNamingPanel = "Виды";
+        const string ViewNamingPanel = "Листы и виды";
         const string ViewNamingButton = "VKiPT_ViewNamingV2";
         static PushButton _viewNamingFallback;
 
         /// <summary>Описание блоков — показывается в расширенной подсказке каждой кнопки блока (если подсказки включены).</summary>
         static readonly System.Collections.Generic.Dictionary<string, string> BlockInfo = new System.Collections.Generic.Dictionary<string, string>
         {
-            ["Вид"] = "Работа с видом: разрезы (построить по двум точкам и вернуть в точку щелчка).",
+            [ViewNamingPanel] = "Разрезы, переименование видов и листов, нумерация листов и условные обозначения систем.",
             ["Связанные файлы"] = "Настройки связанных файлов.",
             ["Сети — тест"] = "Экспериментальные инструменты: анализ сетей, нумерация стояков, автоизоляция и мультипостроение.",
             ["Сети"] = "Работа с трубопроводными сетями: копирование узлов с врезкой, изоляция труб, заполнение параметров, наследование отметки и копирование со смещением.",
@@ -362,7 +360,6 @@ namespace VKiPT.Utilities.Loader
             ["Выравнивание"] = "Выравнивание труб по связям; поворот плана, рамки 3D-вида и элементов вокруг оси.",
             ["Расстановка отверстий"] = "Боксы отверстий в местах пересечения сетей с конструкциями связей КР и АР: зазоры (в т.ч. по ЗнП), ориентация по конструкции, объединение, шахты.",
             ["Оформление"] = "Оформление планов: марки и размеры на виде, выравнивание марок, размещение видов на листах и переименование.",
-            ["Условные обозначения"] = "Таблица условных обозначений трубопроводных систем выбранного вида: обозначение, наименование и линия цвета системы.",
             ["Инструменты"] = "Ленты задач и видимости, общие настройки мультиленты и приближение к выбранным элементам.",
             ["Зазоры"] = "Задание, автоматическое выставление и отображение межосевого расстояния труб.",
             ["Фильтры видов"] = "Видимость связей и категорий, 10 быстрых кнопок с настройками вида, быстрое создание фильтров видов.",
@@ -560,11 +557,8 @@ namespace VKiPT.Utilities.Loader
         {
             var hidden=Hidden("ribbon_hidden.txt");
             var items=Hidden("ribbon_hidden_items.txt");
-            // Migrate old whole-panel hiding to the corresponding individual controls.
-            if(hidden.Contains("Мультилента")||items.Contains("VKiPT_MultiStrip"))
-                items.UnionWith(new[]{"VKiPT_Tasks","VKiPT_VisPane","VKiPT_MultiStripSettings"});
-            if(hidden.Contains("Найти выбранное"))items.Add("VKiPT_FindSelected");
-            if(hidden.Contains("Поворот элемента по оси"))items.Add("VKiPT_RotateAxis");
+            // Shared migration preserves independent hiding of the old panels.
+            VKiPT.Utilities.RibbonSettingsPolicy.Migrate(hidden,items,true);
             string namingState="Панель не найдена";
             try { if(_viewNamingFallback!=null)_viewNamingFallback.Visible=!TestMode; }
             catch(Exception ex){System.Diagnostics.Trace.WriteLine("WFAS naming fallback: "+ex);}
@@ -578,6 +572,12 @@ namespace VKiPT.Utilities.Loader
                         p.Visible=!TestMode;
                         var button=p.GetItems().FirstOrDefault(i=>i.Name==ViewNamingButton);
                         if(button!=null){button.Visible=true;button.Enabled=true;}
+                        foreach(var it in p.GetItems().Where(i=>i.Name!=ViewNamingButton))
+                        {
+                            it.Visible=!hidden.Contains(p.Name)&&!items.Contains(it.Name);
+                            if(it is PulldownButton pd)
+                                foreach(var c in pd.GetItems())c.Visible=!items.Contains(c.Name);
+                        }
                         namingState=$"Тест={TestMode}; панель={p.Visible}; кнопка={button?.Visible}; доступна={button?.Enabled}; меню={_viewNamingFallback?.Visible}";
                     }
                     catch(Exception ex){namingState=ex.ToString();}

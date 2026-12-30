@@ -33,6 +33,13 @@ internal static class Program
             RibbonSettingsPolicy.Migrate(panels,items);
             Check(panels.SetEquals(new[]{"Старая панель"})&&!items.Contains("VKiPT_MultiStrip"),"old aliases removed to allow re-enable");
             Check(items.IsSupersetOf(new[]{"VKiPT_Tasks","VKiPT_VisPane","VKiPT_MultiStripSettings","VKiPT_FindSelected","VKiPT_RotateAxis"}),"all old Loader mappings retained");
+            var mergedPanels=new HashSet<string>(new[]{"Вид","Виды","Условные обозначения","Листы и виды","Другое"});
+            var mergedItems=new HashSet<string>(new[]{"VKiPT_ViewNamingV2","Unknown"});
+            RibbonSettingsPolicy.Migrate(mergedPanels,mergedItems,true);
+            Check(mergedPanels.SetEquals(new[]{"Листы и виды","Другое"}),"old sheet/view panel preferences mapped once");
+            Check(mergedItems.SetEquals(new[]{"VKiPT_SectionMenu","VKiPT_SystemLegend","Unknown"}),"old section/legend visibility preserved independently; rename always available");
+            RibbonSettingsPolicy.Migrate(mergedPanels,mergedItems,true);
+            Check(mergedItems.SetEquals(new[]{"VKiPT_SectionMenu","VKiPT_SystemLegend","Unknown"}),"merged ribbon migration is idempotent");
             var updated=RibbonSettingsPolicy.Updated(items,new[]{new KeyValuePair<string,bool>("VKiPT_FindSelected",true),new KeyValuePair<string,bool>("New",false)});
             Check(!updated.Contains("VKiPT_FindSelected")&&updated.Contains("Unknown")&&updated.Contains("New"),"only displayed keys edited");
             File.WriteAllText(p,"old panels");File.WriteAllText(i,"old items");

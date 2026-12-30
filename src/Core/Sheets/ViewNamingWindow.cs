@@ -25,6 +25,9 @@ namespace VKiPT.Utilities
         readonly string[] formulas=(string[])ViewNamingRules.Defaults.Clone();
         readonly string[] owners=new string[4], recipients=new string[4], assignments=new string[4];
         readonly DataGrid grid;
+        readonly SheetNamingPane sheetPane;
+        readonly ScrollViewer bottomCard;
+        bool IsSheetTab=>tab==4;
         readonly TextBox formula,owner,recipient,assignment;
         readonly TextBlock status,context,tokenHelp;
         readonly StackPanel workFields,assignmentFields;
@@ -62,11 +65,11 @@ namespace VKiPT.Utilities
         {
             app=application;
             document=app.ActiveUIDocument.Document;
-            window=new FluentDialog(app.MainWindowHandle,"Переименование видов — "+VersionInfo.Full,1180,720,680,550);
+            window=new FluentDialog(app.MainWindowHandle,"Переименование видов/листов — "+VersionInfo.Full,1180,720,680,550);
             activate=()=>{if(!closed){if(window.WindowState==WindowState.Minimized)window.WindowState=WindowState.Normal;window.Activate();}};
             var root=new DockPanel{LastChildFill=true};
             var top=new StackPanel();
-            tabs=new FluentChoice(window,new[]{"1_Рабочие","2_Задания","3_Проверочные","4_Оформленные"},0);
+            tabs=new FluentChoice(window,new[]{"1_Рабочие","2_Задания","3_Проверочные","4_Оформленные","Листы"},0);
             top.Children.Add(tabs);
             context=window.Text("Модель: "+document.Title,12,window.Muted);context.Margin=new Thickness(4);top.Children.Add(context);
             workFields=new StackPanel();owner=Field(workFields,"Владелец / подраздел / комплект (пусто — из старого имени)");
@@ -100,18 +103,25 @@ namespace VKiPT.Utilities
             apply=window.MakeButton("Переименовать",true);var close=window.MakeButton("Закрыть");
             foreach(var button in new[]{legacy,refresh,analyze,reset,apply,close})actions.Children.Add(button);
             bottom.Children.Add(actions);
-            var bottomCard=window.ScrollSection(window.Panel(bottom),root,0.42);DockPanel.SetDock(bottomCard,Dock.Bottom);root.Children.Add(bottomCard);
+            bottomCard=window.ScrollSection(window.Panel(bottom),root,0.42);DockPanel.SetDock(bottomCard,Dock.Bottom);root.Children.Add(bottomCard);
             grid=FluentTable.Create(window);grid.CanUserSortColumns=false;grid.SelectionMode=DataGridSelectionMode.Extended;
             grid.Columns.Add(FluentTable.CheckColumn(window,nameof(Row.Included)));
             grid.Columns.Add(FluentTable.TextColumn(window,"Текущее наименование",nameof(Row.Before),2,true,175));
             grid.Columns.Add(FluentTable.TextColumn(window,"Предлагаемое наименование",nameof(Row.After),2.6,false,235));
             grid.Columns.Add(FluentTable.TextColumn(window,"Статус",nameof(Row.Note),1.25,true,125));
-            root.Children.Add(grid);
+            var tables=new Grid();tables.Children.Add(grid);
+            sheetPane=new SheetNamingPane(window,()=>Request(ui=>ReadSelection(ui,true,false)),()=>window.Close(),ApplySheets);
+            sheetPane.Visibility=Visibility.Collapsed;tables.Children.Add(sheetPane);root.Children.Add(tables);
             window.SetBody(root);
             window.Closed+=(s,e)=>{closed=true;if(ReferenceEquals(AppDomain.CurrentDomain.GetData(Slot),activate))AppDomain.CurrentDomain.SetData(Slot,null);};
-            tabs.Changed+=i=>{if(!ready||building)return;CommitEditor();tab=i;ShowTab();Rebuild();};
+            tabs.Changed+=i=>{
+                if(!ready||building)return;
+                bool wasSheet=IsSheetTab;CommitEditor();tab=i;ShowTab();
+                if(wasSheet||IsSheetTab){signature=null;Request(ui=>ReadSelection(ui,true,false));}
+                else Rebuild();
+            };
             foreach(var input in new[]{formula,owner,recipient,assignment})input.TextChanged+=(s,e)=>{
-                if(building||!ready)return;formulas[tab]=formula.Text;owners[tab]=owner.Text;recipients[tab]=recipient.Text;assignments[tab]=assignment.Text;Recompute();
+                if(building||!ready||IsSheetTab)return;formulas[tab]=formula.Text;owners[tab]=owner.Text;recipients[tab]=recipient.Text;assignments[tab]=assignment.Text;Recompute();
             };
             refresh.Click+=(s,e)=>{CommitEditor();Request(ui=>ReadSelection(ui,true,false));};
             analyze.Click+=(s,e)=>{CommitEditor();Request(ui=>ReadSelection(ui,true,true));};
@@ -138,6 +148,9 @@ namespace VKiPT.Utilities
             building=true;
             try
             {
+                grid.Visibility=bottomCard.Visibility=IsSheetTab?Visibility.Collapsed:Visibility.Visible;
+                sheetPane.Visibility=IsSheetTab?Visibility.Visible:Visibility.Collapsed;
+                if(IsSheetTab){workFields.Visibility=assignmentFields.Visibility=Visibility.Collapsed;sheetPane.Enable(activeDocument,busy);return;}
                 formula.Text=formulas[tab]??"";owner.Text=owners[tab]??"";recipient.Text=recipients[tab]??"";assignment.Text=assignments[tab]??"";
                 workFields.Visibility=tab==0?Visibility.Visible:Visibility.Collapsed;
                 assignmentFields.Visibility=tab==1?Visibility.Visible:Visibility.Collapsed;
@@ -157,11 +170,11 @@ namespace VKiPT.Utilities
                 next=DateTime.UtcNow.AddMilliseconds(350);
                 var ui=sender as UIApplication??app;
                 bool same=IsDocument(ui);
-                if(!same){if(activeDocument||facts.Length>0){CommitEditor();activeDocument=false;facts=Array.Empty<ViewNameFacts>();occupied=Array.Empty<(string,string)>();signature=null;Rebuild();}status.Text="Переключитесь обратно в исходную модель или закройте окно.";return;}
+                if(!same){if(activeDocument||facts.Length>0){CommitEditor();activeDocument=false;facts=Array.Empty<ViewNameFacts>();occupied=Array.Empty<(string,string)>();signature=null;if(IsSheetTab){sheetPane.Snapshot(Array.Empty<SheetNameFacts>(),Array.Empty<(string,string)>());sheetPane.Enable(false,false);}else Rebuild();}SetStatus("Переключитесь обратно в исходную модель или закройте окно.");return;}
                 // Do not replace the table while the user is editing within the WPF window.
                 if(!window.IsActive||!activeDocument)ReadSelection(ui,false,false);
             }
-            catch(Exception ex){if(!closed){activeDocument=false;facts=Array.Empty<ViewNameFacts>();signature=null;Rebuild();status.Text="Выделение недоступно: "+ex.Message;}CrashLog.Write(ex,"наименование видов: Idling");}
+            catch(Exception ex){if(!closed){activeDocument=false;facts=Array.Empty<ViewNameFacts>();signature=null;if(IsSheetTab){sheetPane.Snapshot(Array.Empty<SheetNameFacts>(),Array.Empty<(string,string)>());sheetPane.Enable(false,false);}else Rebuild();SetStatus("Выделение недоступно: "+ex.Message);}CrashLog.Write(ex,"наименование видов: Idling");}
         }
 
         bool IsDocument(UIApplication ui)=>document.IsValidObject&&ui.ActiveUIDocument?.Document!=null&&ui.ActiveUIDocument.Document.Equals(document);
@@ -178,12 +191,12 @@ namespace VKiPT.Utilities
         void Request(Action<UIApplication> action)
         {
             if(closed||busy)return;
-            busy=true;SetControls();status.Text="Ожидание Revit…";
+            busy=true;SetControls();SetStatus("Ожидание Revit…");
             if(!bridge.TryRun(ui=>{
                 try{if(!closed){RequireDocument(ui);action(ui);}}
-                catch(Exception ex){if(!closed)status.Text=ex.Message;CrashLog.Write(ex,"наименование видов: ExternalEvent");}
+                catch(Exception ex){if(!closed)SetStatus(ex.Message);CrashLog.Write(ex,"наименование видов: ExternalEvent");}
                 finally{busy=false;if(!closed)SetControls();}
-            },out string error)){busy=false;SetControls();status.Text=error;}
+            },out string error)){busy=false;SetControls();SetStatus(error);}
         }
 
         void ReadSelection(UIApplication ui,bool force,bool inspect)
@@ -195,6 +208,21 @@ namespace VKiPT.Utilities
             if(!force&&key==signature)return;
             selectionView=activeView;
             signature=null;CommitEditor();
+            if(IsSheetTab)
+            {
+                if(ids.Count>MaxViews){sheetPane.Snapshot(Array.Empty<SheetNameFacts>(),Array.Empty<(string,string)>());sheetPane.Enable(true,busy);signature=key;SetStatus("Выберите не более "+MaxViews+" элементов.");return;}
+                try
+                {
+                    var selected=SheetNamingService.Selected(ui.ActiveUIDocument);
+                    var numbers=selected.Length==0?Array.Empty<(string id,string number)>():SheetNamingService.All(document).Select(x=>(x.id,x.number)).ToArray();
+                    sheetPane.Snapshot(selected,numbers);sheetPane.Enable(true,busy);signature=key;
+                }
+                catch
+                {
+                    activeDocument=false;sheetPane.Snapshot(Array.Empty<SheetNameFacts>(),Array.Empty<(string,string)>());sheetPane.Enable(false,busy);throw;
+                }
+                return;
+            }
             if(ids.Count>MaxViews){facts=Array.Empty<ViewNameFacts>();occupied=Array.Empty<(string,string)>();signature=key;Rebuild();status.Text="Выберите не более "+MaxViews+" элементов.";return;}
             var views=SheetsService.SelectedViews(ui.ActiveUIDocument);
             var prior=facts.ToDictionary(x=>x.Id,StringComparer.Ordinal);
@@ -265,7 +293,8 @@ namespace VKiPT.Utilities
             facts.AssignmentEvidence=string.Join("|",set.OrderBy(x=>x,StringComparer.Ordinal));
         }
 
-        void CommitEditor(){grid.CommitEdit(DataGridEditingUnit.Cell,true);grid.CommitEdit(DataGridEditingUnit.Row,true);}
+        void CommitEditor(){if(IsSheetTab)sheetPane.CommitEditor();else{grid.CommitEdit(DataGridEditingUnit.Cell,true);grid.CommitEdit(DataGridEditingUnit.Row,true);}}
+        void SetStatus(string text){if(IsSheetTab)sheetPane.SetStatus(text);else status.Text=text;}
         void Rebuild()
         {
             building=true;
@@ -314,10 +343,24 @@ namespace VKiPT.Utilities
         void SetControls()
         {
             tabs.IsEnabled=!busy;grid.IsEnabled=!busy;
+            string sheetStatus=sheetPane.Status;sheetPane.Enable(activeDocument,busy);if(IsSheetTab){sheetPane.SetStatus(sheetStatus);return;}
             formula.IsEnabled=owner.IsEnabled=recipient.IsEnabled=assignment.IsEnabled=!busy;
             refresh.IsEnabled=legacy.IsEnabled=!busy&&activeDocument;
             analyze.IsEnabled=!busy&&activeDocument&&tab==1&&facts.Length>0;
             if(!closed){string previous=status.Text;ValidateRows();status.Text=previous;}
+        }
+
+        void ApplySheets(SheetNameFacts[] scope,SheetRenameRequest[] approved)
+        {
+            if(!IsSheetTab||busy||!activeDocument)return;
+            var activeView=selectionView;
+            Request(ui=>{
+                int count=SheetNamingService.Apply(ui,document,activeView,scope,approved);
+                var selected=SheetNamingService.Selected(ui.ActiveUIDocument);
+                var numbers=SheetNamingService.All(document).Select(x=>(x.id,x.number)).ToArray();
+                sheetPane.Snapshot(selected,numbers,true);
+                signature=null;SetStatus($"Изменено листов: {count}. Проверьте номера и печать PDF.");
+            });
         }
 
         void Apply()

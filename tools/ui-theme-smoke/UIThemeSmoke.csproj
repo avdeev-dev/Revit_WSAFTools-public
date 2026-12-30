@@ -18,5 +18,8 @@
     <Compile Include="../../src/Core/CommandStrip/StripFluentStyle.cs" Link="StripFluentStyle.cs"/>
     <Compile Include="../../src/Core/CommandStrip/StripCheckBoxStyle.cs" Link="StripCheckBoxStyle.cs"/>
     <Compile Include="../../src/Core/Visibility/WorksetStripLayout.cs" Link="WorksetStripLayout.cs"/>
+    <Compile Include="../../src/Core/Sheets/ViewNamingRules.cs" Link="ViewNamingRules.cs"/>
+    <Compile Include="../../src/Core/Sheets/SheetNamingRules.cs" Link="SheetNamingRules.cs"/>
+    <Compile Include="../../src/Core/Sheets/SheetNamingPane.cs" Link="SheetNamingPane.cs"/>
   </ItemGroup>
 </Project>

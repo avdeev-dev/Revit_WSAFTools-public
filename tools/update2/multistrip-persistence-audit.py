@@ -155,7 +155,7 @@ print("PASS: GWS non-orthogonal paths, all linked shafts, local endpoint clearan
 
 assert 'new PulldownButtonData("VKiPT_MultiStrip"' not in loader and 'CreateRibbonPanel(TabName, "Найти выбранное")' not in loader
 assert 'CreateRibbonPanel(TabName, "Мультилента")' not in loader
-assert 'VKiPT_MultiStripSettings' in loader and 'items.UnionWith(new[]{"VKiPT_Tasks","VKiPT_VisPane","VKiPT_MultiStripSettings"})' in loader
+assert 'VKiPT_MultiStripSettings' in loader and 'RibbonSettingsPolicy.Migrate(hidden,items,true)' in loader and 'items.UnionWith(new[]{"VKiPT_Tasks","VKiPT_VisPane","VKiPT_MultiStripSettings"})' in read('src/Core/Common/RibbonSettingsPolicy.cs')
 export=read("src/Core/ViewExport/ViewExportService.cs")
 assert 'DwgOutputFiles.PublishFlat(stage,o.Folder)' in export and 'res.Add(Path.Combine(o.Folder,name+".dwg"))' in export
 assert 'string runFolder=ExportDirectory(o.Folder,"DWG")' not in export

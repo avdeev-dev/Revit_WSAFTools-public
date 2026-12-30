@@ -44,3 +44,8 @@ for line in styles.splitlines():
 loader=re.sub(r"\s+","","\n".join(out))
 assert hashlib.sha256(loader.encode()).hexdigest()=="daf4650990afd6308a1f3fee49e206cddefe96548e78b4ec87b6d639f479f38f", "shared style Loader projection changed; re-evaluate immutable Loader pin"
 print("PASS: shared style preserves pinned Loader source projection; Core focus visuals separately targeted")
+
+assert 'VKiPT.Utilities.RibbonSettingsPolicy.Migrate(hidden,items,true)' in l and 'items.Contains(it.Name)' in l
+assert 'name=="VKiPT_ViewNamingV2"' in r and 'panels.Any(p=>p.Name=="Листы и виды")' in r
+assert 'RibbonSettingsPolicy.cs' in read("src/Loader/VKiPT.Utilities.csproj")
+print("PASS: grouped Work panel shares legacy visibility migration and keeps rename available")

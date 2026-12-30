@@ -44,6 +44,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Core\Common\FluentPalette.cs" Link="SharedUI\FluentPalette.cs" />
+    <Compile Include="..\Core\Common\RibbonSettingsPolicy.cs" Link="SharedUI\RibbonSettingsPolicy.cs" />
     <Compile Include="..\Core\CommandStrip\StripFluentStyle.cs" Link="SharedUI\StripFluentStyle.cs" />
     <Compile Include="..\Shared\FeatureKeys.cs" Link="Shared\FeatureKeys.cs" />
     <Compile Include="..\Shared\CommandStripState.cs" Link="Shared\CommandStripState.cs" />
