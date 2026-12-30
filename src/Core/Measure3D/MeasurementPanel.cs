@@ -39,7 +39,7 @@ namespace VKiPT.Utilities
             options=new StackPanel();pointOptions=new StackPanel();dimensionOptions=new StackPanel();elementOptions=new StackPanel();floorOptions=new StackPanel();
             free=d.Check("Свободное измерение (без ортогональности)",false);pointOptions.Children.Add(free);
             Label(pointOptions,"К какой поверхности перпендикуляр");
-            normalSide=FluentTable.Combo(d,new[]{"От первой (Авто — обе опоры)","Ко второй опоре"});normalSide.SelectedIndex=0;pointOptions.Children.Add(normalSide);
+            normalSide=FluentTable.Combo(d,new[]{"Автоматически (обе поверхности)","Ко второй опоре"});normalSide.SelectedIndex=0;pointOptions.Children.Add(normalSide);
             Label(pointOptions,"Ограничение направления");
             directions=FluentTable.Combo(d,new[]{"Авто (точный перпендикуляр)","Только горизонтальный","Только вертикальный Z","Только по X","Только по Y"});directions.SelectedIndex=0;
             pointOptions.Children.Add(directions);free.Checked+=(s,e)=>{directions.IsEnabled=false;normalSide.IsEnabled=false;};free.Unchecked+=(s,e)=>{directions.IsEnabled=true;normalSide.IsEnabled=true;};options.Children.Add(pointOptions);
@@ -110,7 +110,7 @@ namespace VKiPT.Utilities
             elementOptions.Visibility=Visibility.Visible;
             floorOptions.Visibility=mode==2?Visibility.Visible:Visibility.Collapsed;
             refresh.Visibility=mode==2?Visibility.Visible:Visibility.Collapsed;
-            guide.Text=mode==0?"Выберите две поверхности. «Авто» само подбирает реальный перпендикуляр от первой или ко второй грани; для трубы/воздуховода и плоскости — просвет между поверхностями. В проёме размер не подставляется. Остальные направления — строгие. Свободный режим измеряет две точки.":mode==1?"Укажите две опорные грани/линии или точки рядом с элементами. Размер будет размещён локально, в выбранном направлении. При поддерживаемой привязке создаётся штатный размер Revit на локальной плоскости; иначе показывается временный размер.":"Укажите точку на элементе. Измеряется вертикальный просвет до верхней поверхности пола АР или плиты КР ниже элемента.";
+            guide.Text=mode==0?"Выберите два физических элемента в любом порядке. Уровни, оси, опорные плоскости и аннотации не выбираются. «Авто» ищет реальный просвет между трубой/воздуховодом и плоскостью. Остальные направления — строгие. Свободный режим измеряет две точки.":mode==1?"Укажите две опорные грани/линии или точки рядом с элементами. Размер будет размещён локально, в выбранном направлении. При поддерживаемой привязке создаётся штатный размер Revit на локальной плоскости; иначе показывается временный размер.":"Укажите точку на элементе. Измеряется вертикальный просвет до верхней поверхности пола АР или плиты КР ниже элемента.";
             begin.Content=mode==0?"Выбрать две точки":mode==1?"Поставить размер":"Измерить высоту";UpdateButtons();
         }
         bool Structural=>structural.IsChecked==true;
@@ -223,7 +223,8 @@ namespace VKiPT.Utilities
         internal string ResultHeading=>title.Text;
         internal string ResultDetails=>details.Text;
         internal void SetStatus(string text)=>status.Text=text??"";
-        internal void Result(string heading,string text){title.Text=heading??"";details.Text=text??"";}
-        internal void ClearResult(){Result("Нет измерений","Временные линии удалены. Выберите новый замер.");}
+        internal bool HasResult{get;private set;}
+        internal void Result(string heading,string text){title.Text=heading??"";details.Text=text??"";HasResult=true;}
+        internal void ClearResult(){Result("Нет измерений","Временные линии удалены. Выберите новый замер.");HasResult=false;}
     }
 }

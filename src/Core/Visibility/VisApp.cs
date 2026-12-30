@@ -80,7 +80,15 @@ namespace VKiPT.Utilities
             MeasurementShortcutsVisible(),!_disposed&&!_stripDirty&&_stripSnapshot?.MeasurementView==true,_measurementPending);
         internal string RunMeasurementShortcut(int mode,bool settings,Func<bool> stillRequested)
         {
-            if(!MeasurementShortcutPolicy.KnownMode(mode)||!MeasurementShortcutReady()||stillRequested==null||!stillRequested())
+            if(!MeasurementShortcutPolicy.KnownMode(mode))
+                return "Неизвестный режим быстрых измерений.";
+            return RunMeasurementAction(stillRequested,app=>MeasurementSession.RunShortcut(app,mode,settings));
+        }
+        internal string ClearMeasurementShortcut(Func<bool> stillRequested)
+            =>RunMeasurementAction(stillRequested,MeasurementSession.ClearShortcut);
+        private string RunMeasurementAction(Func<bool> stillRequested,Action<UIApplication> action)
+        {
+            if(!MeasurementShortcutReady()||stillRequested==null||!stillRequested())
                 return "Измерения доступны на активном 3D-виде проекта в режиме «ВКиПТ».";
             var expected=_stripSnapshot;_measurementPending=true;
             bool SameContext(UIApplication app)
@@ -95,13 +103,13 @@ namespace VKiPT.Utilities
                 {
                     if(_disposed||!stillRequested()||!MeasurementShortcutsVisible()||!SameContext(app))
                         throw new InvalidOperationException("Модель, вид или режим изменились. Повторите действие.");
-                    // Read-only picking does not change the document layout. Keep
-                    // the validated rows exactly where they are. Native pick may
-                    // pump messages; suppress strip refresh/dispatch only for
-                    // this bounded callback, not the native layout safety hooks.
+                    // Read-only picking and clearing temporary graphics do not
+                    // change the document layout. Keep validated rows in place.
+                    // Native input may pump messages; suppress strip refresh and
+                    // dispatch only inside this callback, not native layout safety hooks.
                     MeasurementShortcutActive=true;
                     if(!SameContext(app))throw new InvalidOperationException("Активный вид изменился. Повторите действие.");
-                    MeasurementSession.RunShortcut(app,mode,settings);
+                    action(app);
                 }
                 catch(Autodesk.Revit.Exceptions.OperationCanceledException){}
                 catch(Exception ex)

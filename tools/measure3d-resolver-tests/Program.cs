@@ -1,0 +1,84 @@
+using Autodesk.Revit.DB;
+using VKiPT.Utilities;
+using static VKiPT.Utilities.MeasurementDirection;
+var count=0;
+void Check(bool ok,string name){if(!ok)throw new Exception(name);Console.WriteLine("PASS "+name);count++;}
+XYZ P(double x,double y,double z)=>new(x,y,z);
+BoundingBoxXYZ Box(XYZ a,XYZ b)=>new(){Min=a,Max=b};
+Element Add(Document doc,long id,GeometryElement body,BoundingBoxXYZ box)
+{var e=new Element{Id=new(id),Body=body,Bounds=box};doc.Add(e);return e;}
+Reference Pick(Element e,XYZ p,GeometryObject geometry=null)=>new(){ElementId=e.Id,GlobalPoint=p,Geometry=geometry,ThrowStable=geometry==null,ElementReferenceType=geometry==null?ElementReferenceType.REFERENCE_TYPE_NONE:ElementReferenceType.REFERENCE_TYPE_SURFACE};
+GeometryElement Body(params Face[] faces)=>new(new Solid{Faces=faces.ToList()});
+PlanarFace Floor(Func<UV,bool> hole=null)=>new(P(0,0,0),XYZ.BasisZ,XYZ.BasisX,XYZ.BasisY,-20,20,-20,20,hole);
+var host=new Document();
+var cylinder=new CylindricalFace(P(0,0,6),1,10);
+var pipe=new MEPCurve{Id=new(1),Body=Body(cylinder),Bounds=Box(P(0,-1,5),P(10,1,7)),Location=new LocationCurve{Curve=Line.CreateBound(P(0,0,6),P(10,0,6))}};
+host.Add(pipe);
+var floorFace=Floor();
+var floor=Add(host,2,Body(floorFace),Box(P(-20,-20,0),P(20,20,.1)));
+var pipePick=Pick(pipe,P(3,1,6));var floorPick=Pick(floor,P(12,9,0));
+MeasurementGraphicLine Measure(Reference a,Reference b,MeasurementDirection d=Auto,bool links=true)=>MeasurementPerpendicular.FromFirst(host,a,b,d,links).Lines.Single();
+bool Near(XYZ a,XYZ b)=>a.DistanceTo(b)<1e-7;
+bool Reject(Action a,string phrase)
+{try{a();return false;}catch(InvalidOperationException ex){Console.WriteLine("  diagnosis: "+ex.Message);return ex.Message.Contains(phrase);}}
+var fromFloor=Measure(floorPick,pipePick);
+Check(Near(fromFloor.A,P(3,0,0))&&Near(fromFloor.B,P(3,0,5)),"production FromFirst: element-only floor -> pipe yields vertical actual lower clearance");
+var fromPipe=Measure(pipePick,floorPick);
+Check(Near(fromPipe.A,fromFloor.B)&&Near(fromPipe.B,fromFloor.A),"same production FromFirst result with user click order reversed");
+var linked=new Document();
+var linkedFloor=Add(linked,5,new GeometryElement(new GeometryInstance{Transform=new Transform(Math.PI/2,P(2,1,0)),Symbol=Body(Floor())}),Box(P(-30,-30,0),P(30,30,.1)));
+var link=new RevitLinkInstance{Id=new(6),Linked=linked,LinkTransform=new Transform(Math.PI/2,P(7,4,1))};host.Add(link);
+var linkedPick=new Reference{ElementId=link.Id,LinkedElementId=linkedFloor.Id,GlobalPoint=P(12,9,1),ElementReferenceType=ElementReferenceType.REFERENCE_TYPE_FOREIGN,ThrowLink=true,ThrowStable=true};
+var linkedLine=Measure(linkedPick,pipePick);
+Check(Near(linkedLine.A,P(3,0,1))&&Near(linkedLine.B,P(3,0,5)),"linked FOREIGN no CreateReferenceInLink: rotated translated instance floor -> host pipe");
+var linkedReverse=Measure(pipePick,linkedPick);
+Check(Near(linkedReverse.A,linkedLine.B)&&Near(linkedReverse.B,linkedLine.A),"same linked clearance in both pick orders");
+Check(Reject(()=>Measure(linkedPick,pipePick,Auto,false),"связей"),"link preference still enforced");
+var hole=Add(host,7,Body(Floor(uv=>Math.Abs(uv.U-3)<.5&&Math.Abs(uv.V)<.5)),Box(P(-20,-20,0),P(20,20,.1)));
+var holePick=Pick(hole,P(12,9,0));
+Check(Reject(()=>Measure(holePick,pipePick),"этап=проекция на реальную конечную грань")&&Reject(()=>Measure(pipePick,holePick),"этап=проекция на реальную конечную грань"),
+    "hole at true projected station refuses both orders, no oblique radial substitute");
+var corner=Add(host,8,Body(Floor(),new PlanarFace(P(0,0,0),XYZ.BasisX,XYZ.BasisY,XYZ.BasisZ,-20,20,0,20)),Box(P(-20,-20,0),P(20,20,20)));
+Check(Reject(()=>Measure(Pick(corner,P(0,3,0)),pipePick),"physical-ambiguous"),"ambiguous perpendicular faces at real corner fail closed");
+Check(Reject(()=>Measure(Pick(floor,P(12,9,.1)),pipePick),"physical-no-face"),"point away from actual geometry rejects even inside bounding extent");
+var splitA=new PlanarFace(P(0,0,0),XYZ.BasisZ,XYZ.BasisX,XYZ.BasisY,-20,0,-20,20);
+var splitB=new PlanarFace(P(0,0,0),XYZ.BasisZ,XYZ.BasisX,XYZ.BasisY,0,20,-20,20);
+var split=Add(host,9,Body(splitA,splitB),Box(P(-20,-20,0),P(20,20,.1)));
+var splitLine=Measure(Pick(split,P(0,9,0)),pipePick);
+Check(Near(splitLine.A,P(3,0,0))&&Near(splitLine.B,P(3,0,5)),"equivalent coplanar split faces at seam resolve actual support on right patch");
+var siblingLine=Measure(Pick(split,P(-4,9,0),splitA),pipePick);
+Check(Near(siblingLine.A,P(3,0,0))&&Near(siblingLine.B,P(3,0,5)),"exact clicked split face may continue to truly coplanar finite sibling within same element");
+var steppedB=new PlanarFace(P(0,0,.1),XYZ.BasisZ,XYZ.BasisX,XYZ.BasisY,0,20,-20,20);
+var stepped=Add(host,12,Body(splitA,steppedB),Box(P(-20,-20,0),P(20,20,.2)));
+Check(Reject(()=>Measure(Pick(stepped,P(-4,9,0),splitA),pipePick),"нет фактической опоры"),"different-level sibling is never substituted");
+var wall=new PlanarFace(P(0,0,0),XYZ.BasisX,XYZ.BasisY,XYZ.BasisZ,-20,20,-20,20);
+var wallElement=Add(host,10,Body(wall),Box(P(0,-20,-20),P(.1,20,20)));
+var towardsWall=MeasurementPerpendicular.Between(host,P(3,5,8),Pick(wallElement,P(0,9,8)),X,true).Lines.Single();
+Check(Near(towardsWall.B,P(0,5,8)),"manual second-normal mode still uses physical face fallback and exact perpendicular");
+Check(Reject(()=>Measure(floorPick,pipePick,Horizontal),"не совпадает"),"manual first normal strict wrong direction rejected");
+var noProject=Floor();noProject.ProjectDisabled=true;
+var rayFloor=Add(host,11,Body(noProject),Box(P(-20,-20,0),P(20,20,.1)));
+var upperFace=new PlanarFace(P(0,0,5),XYZ.BasisZ,XYZ.BasisX,XYZ.BasisY,-20,20,-20,20);
+var upper=Add(host,13,Body(upperFace),Box(P(-20,-20,5),P(20,20,5.1)));
+var strictLine=Measure(Pick(rayFloor,P(0,2,0)),Pick(upper,P(4,8,5)),Vertical);
+Check(Near(strictLine.A,P(0,2,0))&&Near(strictLine.B,P(0,2,5)),"native short-ray clicked-face witness fallback exercised through actual strict entrypoint");
+var rayGap=Measure(Pick(rayFloor,P(0,2,0)),pipePick);
+Check(Near(rayGap.A,P(3,0,0))&&Near(rayGap.B,P(3,0,5)),"native short-ray projected-foot witness when planar Face.Project unavailable");
+var rayHoleFace=Floor(uv=>Math.Abs(uv.U-3)<.5&&Math.Abs(uv.V)<.5);rayHoleFace.ProjectDisabled=true;
+var rayHole=Add(host,15,Body(rayHoleFace),Box(P(-20,-20,0),P(20,20,.1)));
+Check(Reject(()=>Measure(Pick(rayHole,P(0,2,0)),pipePick),"нет фактической опоры"),"projected-foot short ray never accepts a real hole");
+var ductTop=new PlanarFace(P(0,0,7),XYZ.BasisZ,XYZ.BasisX,XYZ.BasisY,0,10,-1,1);
+var ductBottom=new PlanarFace(P(0,0,5),XYZ.BasisZ,XYZ.BasisX,XYZ.BasisY,0,10,-1,1);
+var ductSide=new PlanarFace(P(0,1,6),XYZ.BasisY,XYZ.BasisX,XYZ.BasisZ,0,10,-1,1);
+var duct=new MEPCurve{Id=new(14),Body=Body(ductTop,ductBottom,ductSide),Bounds=Box(P(0,-1,5),P(10,1,7)),
+    Location=new LocationCurve{Curve=Line.CreateBound(P(0,0,6),P(10,0,6))}};host.Add(duct);
+var ambiguousDuct=Pick(duct,P(3,1,7));
+var ductGap=Measure(floorPick,ambiguousDuct);
+Check(Near(ductGap.A,P(3,0,0))&&Near(ductGap.B,P(3,0,5)),"ambiguous actual duct edge supplies real body station but no guessed normal");
+var ductReverse=Measure(ambiguousDuct,floorPick);
+Check(Near(ductReverse.A,ductGap.B)&&Near(ductReverse.B,ductGap.A),"actual duct edge both pick orders");
+Check(Reject(()=>Measure(floorPick,Pick(duct,P(3,0,6))),"physical-no-face"),"inside bounding box without actual clicked surface is not accepted");
+var edge=new Edge{Curve=Line.CreateBound(P(0,1,7),P(10,1,7))};
+var edgeGap=Measure(Pick(duct,P(3,1,7),edge),floorPick);
+Check(Near(edgeGap.A,P(3,0,5))&&Near(edgeGap.B,P(3,0,0)),"exact linear first edge uses finite MEP station and actual body intersection");
+Console.WriteLine($"{count} production entrypoint checks with Revit geometry contract doubles (not live Revit)");

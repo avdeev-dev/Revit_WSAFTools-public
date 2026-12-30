@@ -81,6 +81,9 @@ namespace VKiPT.Utilities
         }
         internal static void ClearShortcut(UIApplication ui)
         {
+            // Never create a measurement session or open its window to clear.
+            if(!CommandStripSession.MainMode||!Permissions.Allowed("Measurement3D")||
+                !(ui?.ActiveUIDocument?.ActiveView is View3D view)||view.IsTemplate||ui.ActiveUIDocument.Document.IsFamilyDocument)return;
             if(AppDomain.CurrentDomain.GetData(ClearSlot) is Action<UIApplication> clear)clear(ui);
         }
         MeasurementSession(UIApplication app,View3D view)
@@ -95,7 +98,14 @@ namespace VKiPT.Utilities
                 if(!window.IsVisible)window.Show();window.Activate();
             };
             stop=StopInApi;shortcut=HandleShortcut;
-            clearShortcut=ui=>{if(!busy&&!disposed&&SameView(ui)){quickResult=false;ClearMeasurement(ui,"Измерения очищены.");}};
+            clearShortcut=ui=>{
+                if(closed||disposed||!SameView(ui)||mainModeAtOpen!=CommandStripSession.MainMode||!Permissions.Allowed("Measurement3D"))return;
+                if(busy)throw new InvalidOperationException("Сначала завершите текущий замер.");
+                if(!panel.HasResult)return;
+                // Only this session's screen annotations and readout. A native
+                // Revit Dimension remains in the model; no transaction.
+                ClearMeasurement(ui,"Измерения очищены.");
+            };
             window.Closed+=(s,e)=>{
                 closed=true;
                 // The screen window must go away even before Revit is idle.
@@ -334,19 +344,19 @@ namespace VKiPT.Utilities
             {
                 // PointOnElement obtains a real picked surface point. PickPoint
                 // would depend on the sketch plane and is deliberately not used.
-                var first=selection.PickObject(ObjectType.PointOnElement,new MeasurementSurfaceSelection(document,options.PickLinked),
-                    "Измерения 3D: укажите первую точку на поверхности (Esc — отмена)");
+                var first=PickPhysicalReference(selection,options.PickLinked,
+                    "Измерения 3D: укажите первую точку на физическом элементе (Esc — отмена)");
                 XYZ a=ReadPickedPoint(first);RequireView(ui);
                 if(options.Direction==MeasurementDirection.Spatial)
                 {
-                    XYZ b=PickPoint(selection,options.PickLinked,"Измерения 3D: укажите вторую точку на поверхности (Esc — отмена)");
+                    XYZ b=PickPoint(selection,options.PickLinked,"Измерения 3D: укажите вторую точку на физическом элементе (Esc — отмена)");
                     RequireView(ui);result=MeasurementElement.FreeBetween(a,b);
                 }
                 else
                 {
                     // Exactly two clicks, actual geometry of the chosen
                     // reference is read from the selection (no separate plane).
-                    var target=selection.PickObject(ObjectType.PointOnElement,new MeasurementSurfaceSelection(document,options.PickLinked),
+                    var target=PickPhysicalReference(selection,options.PickLinked,
                         options.PerpendicularFromFirst?(options.Direction==MeasurementDirection.Auto?"Выберите второй элемент — автоматический перпендикуляр (Esc — отмена)":"Выберите второй элемент, по нормали первой поверхности (Esc — отмена)"):"Выберите второй элемент, к грани/ребру которого нужен угол 90° (Esc — отмена)");
                     RequireView(ui);
                     try{result=options.PerpendicularFromFirst
@@ -399,10 +409,19 @@ namespace VKiPT.Utilities
             panel.Result(result.Title,result.Detail);panel.SetStatus(warning.Length==0?outcome:outcome+" "+warning);
             return numeric;
         }
+        Reference PickPhysicalReference(Selection selection,bool allowLinks,string prompt)
+        {
+            var filter=new MeasurementSurfaceSelection(document,allowLinks,physicalOnly:true);
+            var reference=selection.PickObject(ObjectType.PointOnElement,filter,prompt);
+            // Revalidate the actual returned reference (not just hover) so
+            // free and perpendicular measurements share the same gate.
+            if(!filter.AllowReference(reference,null))
+                throw new InvalidOperationException("Выберите физический элемент модели, а не уровень, ось, опорную плоскость или аннотацию.");
+            return reference;
+        }
         XYZ PickPoint(Selection selection,bool allowLinks,string prompt)
         {
-            var r=selection.PickObject(ObjectType.PointOnElement,new MeasurementSurfaceSelection(document,allowLinks),prompt);
-            return ReadPickedPoint(r);
+            return ReadPickedPoint(PickPhysicalReference(selection,allowLinks,prompt));
         }
         XYZ ReadPickedPoint(Reference r)
         {

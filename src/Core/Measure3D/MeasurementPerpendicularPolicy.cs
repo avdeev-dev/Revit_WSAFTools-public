@@ -10,6 +10,15 @@ namespace VKiPT.Utilities
         internal MeasurementLockedHit(MeasurePoint point,bool inside){Point=point;Inside=inside;}
     }
 
+    internal readonly struct MeasurementSurfaceCandidate
+    {
+        internal readonly MeasurePoint Point,Direction;
+        internal readonly bool Face,Planar;
+        internal MeasurementSurfaceCandidate(MeasurePoint point,MeasurePoint direction,bool face,bool planar)
+        {Point=point;Direction=direction;Face=face;Planar=planar;}
+    }
+    internal enum MeasurementSurfaceStatus { Confirmed, Missing, Ambiguous }
+
     internal enum MeasurementPerpendicularStatus { Confirmed, Invalid, OutsideTarget, NotPerpendicular, WrongDirection }
 
     // The target's exact finite-geometry membership is obtained from Revit,
@@ -46,6 +55,50 @@ namespace VKiPT.Utilities
         }
         static MeasurePoint Along(MeasurePoint origin,MeasurePoint unit,double t)
             =>new MeasurePoint(origin.X+unit.X*t,origin.Y+unit.Y*t,origin.Z+unit.Z*t);
+
+        internal const double ClickTolerance=3.0/MeasurementMath.FeetToMm;
+
+        // Native adapter supplies only verified finite near-click geometry.
+        // Select closest evidence; within 0.1mm ties require equivalent
+        // coplanar faces. Edge/corner ambiguity is never guessed.
+        internal static MeasurementSurfaceStatus ChooseNearSurface(MeasurePoint click,IList<MeasurementSurfaceCandidate> candidates,
+            out List<int> indices)
+        {
+            indices=new List<int>();
+            if(!click.Finite||candidates==null||candidates.Count>128)return MeasurementSurfaceStatus.Missing;
+            double best=double.PositiveInfinity;
+            try
+            {
+                for(int i=0;i<candidates.Count;i++)
+                {
+                    var c=candidates[i];
+                    if(!c.Point.Finite||!c.Direction.Finite||Length(c.Direction)<1e-12)continue;
+                    double d=Length(Difference(c.Point,click));
+                    if(d<=ClickTolerance&&d<best)best=d;
+                }
+                if(double.IsInfinity(best))return MeasurementSurfaceStatus.Missing;
+                for(int i=0;i<candidates.Count;i++)
+                {
+                    var c=candidates[i];
+                    if(!c.Point.Finite||!c.Direction.Finite||Length(c.Direction)<1e-12)continue;
+                    double d=Length(Difference(c.Point,click));
+                    if(d<=ClickTolerance&&d<=best+LinearTolerance)indices.Add(i);
+                }
+                if(indices.Count>1)
+                {
+                    var first=candidates[indices[0]];var n=Unit(first.Direction);
+                    foreach(var i in indices)
+                    {
+                        var c=candidates[i];var unit=Unit(c.Direction);
+                        if(!first.Face||!first.Planar||!c.Face||!c.Planar||Length(Cross(n,unit))>AngularTolerance||
+                            Math.Abs(Dot(Difference(c.Point,first.Point),n))>LinearTolerance)
+                        {indices.Clear();return MeasurementSurfaceStatus.Ambiguous;}
+                    }
+                }
+                return indices.Count>0?MeasurementSurfaceStatus.Confirmed:MeasurementSurfaceStatus.Missing;
+            }
+            catch(ArgumentException){indices.Clear();return MeasurementSurfaceStatus.Missing;}
+        }
 
         // Local station on the actual cylindrical axis. A search seed
         // only; the native face intersections provide both endpoints.

@@ -397,7 +397,9 @@ shortcut=vis[vis.index("internal string RunMeasurementShortcut("):vis.index("pub
 assert "CommandStripSession.MainMode,Permissions.Allowed(\"Measurement3D\")" in vis
 assert "s.MeasurementView=v is View3D&&!v.IsTemplate&&!doc.IsFamilyDocument;" in vis
 assert "SourceViewUid==view.UniqueId" in shortcut and "Equals(expected.SourceDocument,doc)" in shortcut
-assert shortcut.index("Bridge.TryRun(app=>")<shortcut.index("MeasurementShortcutActive=true;")<shortcut.index("MeasurementSession.RunShortcut(app,mode,settings)")
+assert "RunMeasurementAction(stillRequested,app=>MeasurementSession.RunShortcut(app,mode,settings))" in shortcut
+assert "RunMeasurementAction(stillRequested,MeasurementSession.ClearShortcut)" in shortcut
+assert shortcut.index("Bridge.TryRun(app=>")<shortcut.index("MeasurementShortcutActive=true;")<shortcut.index("action(app);")
 assert shortcut.count("SameContext(app)")>=2 and "!stillRequested()" in shortcut and "finally{MeasurementShortcutActive=false;_measurementPending=false;" in shortcut
 assert "SuspendAdaptiveForNativeOperation()" not in shortcut and "PauseAdaptiveForContext()" not in shortcut
 assert "if(app==null||VisApp.MeasurementShortcutActive)return;" in read("src/Core/CommandStrip/CommandStripSession.cs")
@@ -415,4 +417,19 @@ assert "MeasurementShortcutPolicy.TwoPoints" in strip and "MeasurementShortcutPo
 assert "adaptiveCompact?row:visibilityActions" in strip and "StartMeasurement(mode,false)" in strip and "StartMeasurement(mode,true)" in strip
 assert "measurementAvailable!=VisApp.MeasurementShortcutsVisible()" in strip
 assert "measurement shortcuts persist independent toggle" in read("tools/local-settings-tests/StripPreferencesTests.cs")
+# 4.8.54: the compact clear button follows the same active-view lease;
+# the actual clear slot changes only temporary result and screen overlay.
+assert "MeasurementShortcutPolicy.ShowClear(pointsVisible,floorVisible))AddMeasurementClearButton(measurements)" in strip
+clear_ui=strip[strip.index("private void AddMeasurementClearButton("):strip.index("private void UpdateMeasurementButtons(")]
+assert all(x in clear_ui for x in ('button.Width=button.Height','button.Click+=','if(!IsDispatchReady','ClearMeasurementShortcut(()=>IsDispatchReady)','AutomationProperties.SetName','ToolTipService.SetShowOnDisabled'))
+assert "if(measurementClearButton!=null)" in strip and "measurementClearButton.IsEnabled=enabled;" in strip
+clear_api=cmd[cmd.index("internal static void ClearShortcut("):cmd.index("MeasurementSession(UIApplication app")]
+assert all(x in clear_api for x in ("AppDomain.CurrentDomain.GetData(ClearSlot)","clear(ui)","Permissions.Allowed","CommandStripSession.MainMode","View3D","view.IsTemplate"))
+clear_handler=cmd[cmd.index("clearShortcut=ui=>"):cmd.index("window.Closed+=")]
+assert all(x in clear_handler for x in ("!SameView(ui)","if(busy)","if(!panel.HasResult)return;","ClearMeasurement(ui,","mainModeAtOpen!=CommandStripSession.MainMode","Permissions.Allowed"))
+assert "HasResult=true" in read("src/Core/Measure3D/MeasurementPanel.cs") and "HasResult=false" in read("src/Core/Measure3D/MeasurementPanel.cs")
+clear_impl=cmd[cmd.index("void ClearGraphics("):cmd.index("internal void Measure(")]
+assert all(x in clear_impl for x in ("graphics.Clear()","panel.ClearResult()","quickResult=false"))
+assert not any(x in clear_api+clear_handler+clear_impl for x in ("StartOrRoute(","window.Show(","activate()","PickObject(","new Transaction(",".Delete(","ClearShortcut(ui)"))
+assert "measurement clear appears alongside either or both" in read("tools/local-settings-tests/StripPreferencesTests.cs")
 print("PASS: optional persisted Work-only measurement shortcuts, active-view lease, stable layout, direct pick, explicit-only settings, concise errors and bounded ExternalEvent")

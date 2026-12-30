@@ -61,6 +61,7 @@ jobs:
       - run: dotnet run --project tools/measure3d-selection-tests/MeasurementSelectionTests.csproj -c Release
       - run: dotnet run --project tools/measure3d-preferences-tests/MeasurementPreferencesTests.csproj -c Release
       - run: dotnet run --project tools/measure3d-perpendicular-tests/MeasurementPerpendicularTests.csproj -c Release
+      - run: dotnet run --project tools/measure3d-resolver-tests/MeasurementResolverTests.csproj -c Release
       - run: python3 tools/measure3d-perpendicular-tests/source_audit.py
       - run: dotnet run --project tools/measure3d-native-tests/MeasurementNativeTests.csproj -c Release
       - run: dotnet run --project tools/measure3d-floor-tests/MeasurementFloorTests.csproj -c Release

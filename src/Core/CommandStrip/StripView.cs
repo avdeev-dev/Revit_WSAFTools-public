@@ -43,7 +43,8 @@ namespace VKiPT.Utilities
         private StripDensity density;
         private readonly StackPanel service;
         private readonly Button densityButton;
-        private Button temporaryViewButton;
+        private Button temporaryViewButton,measurementClearButton;
+        private const string MeasurementClearTip="Очистить результаты измерений (только временные линии и подписи; размеры Revit не удаляются).";
         private const string TemporaryViewTip="Временно изменять видимость и графику без снятия шаблона вида. При отключении временные изменения отменяются. Назначенный шаблон сохраняется.";
         private DateTime taskDate=DateTime.Today;
         private bool showTasks,showVisibility;
@@ -384,7 +385,7 @@ namespace VKiPT.Utilities
         }
         private void RenderVisibility()
         {
-            temporaryViewButton=null;measurementButtons.Clear();
+            temporaryViewButton=measurementClearButton=null;measurementButtons.Clear();
             advancedMenus=CommandStripSession.Enabled;measurementAvailable=VisApp.MeasurementShortcutsVisible();
             ClearRow(visibilityRow);
             ClearRow(visibilityActions);
@@ -407,8 +408,11 @@ namespace VKiPT.Utilities
                 // In a narrow adaptive copy keep optional long actions in
                 // the horizontal scroll row, not in the fixed-size suffix.
                 var measurements=adaptiveCompact?row:visibilityActions;
-                if(!hiddenButtons.Contains(MeasurementShortcutPolicy.TwoPoints))AddMeasurementButton(measurements,0);
-                if(!hiddenButtons.Contains(MeasurementShortcutPolicy.Floor))AddMeasurementButton(measurements,2);
+                bool pointsVisible=!hiddenButtons.Contains(MeasurementShortcutPolicy.TwoPoints);
+                bool floorVisible=!hiddenButtons.Contains(MeasurementShortcutPolicy.Floor);
+                if(pointsVisible)AddMeasurementButton(measurements,0);
+                if(floorVisible)AddMeasurementButton(measurements,2);
+                if(MeasurementShortcutPolicy.ShowClear(pointsVisible,floorVisible))AddMeasurementClearButton(measurements);
                 UpdateMeasurementButtons();
             }
             if(!hiddenButtons.Contains("temporary-view"))
@@ -426,7 +430,10 @@ namespace VKiPT.Utilities
         {
             if(!IsDispatchReady||visService==null)return;
             CloseMenu();
-            string error=visService.RunMeasurementShortcut(mode,settings,()=>IsDispatchReady);
+            FinishMeasurementRequest(visService.RunMeasurementShortcut(mode,settings,()=>IsDispatchReady));
+        }
+        private void FinishMeasurementRequest(string error)
+        {
             if(!string.IsNullOrEmpty(error))
             {
                 var ownerWindow=Window.GetWindow(this);
@@ -450,9 +457,40 @@ namespace VKiPT.Utilities
             };
             row.Children.Add(button);measurementButtons.Add(button);
         }
+        private void AddMeasurementClearButton(StackPanel row)
+        {
+            // EraseTool (Segoe MDL2 Assets), not the window-close glyph.
+            var button=Button("\uE75C",Ink,Surface);
+            SizeStripButton(button);
+            button.Width=button.Height;button.Padding=new Thickness(0);
+            button.FontFamily=new FontFamily("Segoe MDL2 Assets");button.FontSize=13;
+            var typeface=new Typeface(button.FontFamily,FontStyles.Normal,FontWeights.Normal,FontStretches.Normal);
+            if(!typeface.TryGetGlyphTypeface(out var glyphs)||!glyphs.CharacterToGlyphMap.ContainsKey(0xE75C))
+            {
+                // Vector fallback for a missing system glyph; same Fluent
+                // foreground, fixed footprint, no close-window ambiguity.
+                button.Content=new System.Windows.Shapes.Path{
+                    Data=Geometry.Parse("M2,9 L8,3 L13,8 L7,14 L2,9 Z M5,6 L10,11 M7,14 L14,14"),
+                    Stroke=Ink,StrokeThickness=1.35,Width=14,Height=14,Stretch=Stretch.Uniform};
+            }
+            System.Windows.Automation.AutomationProperties.SetName(button,"Очистить результаты измерений");
+            ToolTipService.SetShowOnDisabled(button,true);
+            button.Click+=(s,e)=>CrashLog.Safe(()=>{
+                if(!IsDispatchReady||visService==null)return;
+                CloseMenu();
+                FinishMeasurementRequest(visService.ClearMeasurementShortcut(()=>IsDispatchReady));
+            },"мультилента: очистка измерений");
+            row.Children.Add(button);measurementClearButton=button;
+        }
         private void UpdateMeasurementButtons()
         {
             bool enabled=adaptiveActive&&visService?.MeasurementShortcutReady()==true;
+            if(measurementClearButton!=null)
+            {
+                measurementClearButton.IsEnabled=enabled;
+                measurementClearButton.ToolTip=MeasurementClearTip+
+                    (enabled?"":"\nОткройте активный 3D-вид проекта в режиме «ВКиПТ» или дождитесь окончания операции.");
+            }
             foreach(var button in measurementButtons)
             {
                 button.IsEnabled=enabled;

@@ -27,6 +27,8 @@ internal static class StripPreferencesTests
                 !MeasurementShortcutPolicy.Visible(true,true,false)&&MeasurementShortcutPolicy.Visible(true,true,true),"measurement shortcuts gate strip, Work mode and permissions independently");
             check(!MeasurementShortcutPolicy.CanStart(false,true,false)&&!MeasurementShortcutPolicy.CanStart(true,false,false)&&
                 !MeasurementShortcutPolicy.CanStart(true,true,true)&&MeasurementShortcutPolicy.CanStart(true,true,false),"measurement shortcuts reject invalid or busy active view");
+            check(!MeasurementShortcutPolicy.ShowClear(false,false)&&MeasurementShortcutPolicy.ShowClear(true,false)&&
+                MeasurementShortcutPolicy.ShowClear(false,true)&&MeasurementShortcutPolicy.ShowClear(true,true),"measurement clear appears alongside either or both visible measurement shortcuts only");
             check(MeasurementShortcutPolicy.KnownMode(0)&&MeasurementShortcutPolicy.KnownMode(2)&&
                 !MeasurementShortcutPolicy.KnownMode(1)&&!MeasurementShortcutPolicy.KnownMode(-1),"measurement shortcuts public dispatch subset (no native dimension)");
             check(MeasurementShortcutPolicy.Caption(0,false)=="Две точки"&&MeasurementShortcutPolicy.Caption(2,false)=="Высота от пола"&&

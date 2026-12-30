@@ -127,4 +127,16 @@ Check(MeasurementPerpendicularPolicy.TrySegmentSeed(P(2,1,6),P(0,0,6),P(10,0,6),
     &&station.X==2&&station.Y==0&&station.Z==6,"straight duct side or edge uses bounded true centerline station");
 Check(!MeasurementPerpendicularPolicy.TrySegmentSeed(P(11,1,6),P(0,0,6),P(10,0,6),out _),
     "straight MEP seed cannot extend beyond actual finite axis");
+MeasurementSurfaceCandidate S(MeasurePoint point,MeasurePoint direction,bool planar=true,bool face=true)
+    =>new(point,direction,face,planar);
+var near=MeasurementPerpendicularPolicy.ChooseNearSurface(origin,new[]{S(P(0,0,.001),z),S(P(0,0,.005),z)},out var choices);
+Check(near==MeasurementSurfaceStatus.Confirmed&&choices.Count==1&&choices[0]==0,"nearest distinct finite surface is selected");
+near=MeasurementPerpendicularPolicy.ChooseNearSurface(origin,new[]{S(origin,z),S(origin,x)},out choices);
+Check(near==MeasurementSurfaceStatus.Ambiguous,"corner face ambiguity does not guess");
+near=MeasurementPerpendicularPolicy.ChooseNearSurface(origin,new[]{S(origin,z),S(origin,P(0,0,-1))},out choices);
+Check(near==MeasurementSurfaceStatus.Confirmed&&choices.Count==2,"equivalent coplanar split face accepted");
+near=MeasurementPerpendicularPolicy.ChooseNearSurface(origin,new[]{S(P(0,0,.1),z)},out choices);
+Check(near==MeasurementSurfaceStatus.Missing,"point not within physical click tolerance is refused");
+near=MeasurementPerpendicularPolicy.ChooseNearSurface(origin,new[]{S(origin,z,false),S(origin,z,false)},out choices);
+Check(near==MeasurementSurfaceStatus.Ambiguous,"different curved faces not assumed equivalent");
 Console.WriteLine($"{count} detached perpendicular-policy checks passed (not actual Revit geometry)");
