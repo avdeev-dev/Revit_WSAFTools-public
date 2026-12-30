@@ -45,6 +45,40 @@ Check(!Confirm(face,c,face.A,y,face.Value),"changed native axis rejected");
 Check(!Confirm(face,c,face.A,face.Axis,face.Value+.2),"changed native value rejected");
 Check(!Confirm(face,c,face.A,face.Axis,double.NaN),"non-finite native results rejected");
 try{MeasurementDimensionPolicy.Place(P(double.NaN,1,1),b,x,false);throw new Exception("nonfinite accepted");}catch(ArgumentException){Check(true,"invalid input point rejected");}
+// A local plane is generated from true reference and placement geometry.
+Check(MeasurementDimensionPolicy.TryWorkPlane(face,a,z,out var normal)&&Near(Math.Abs(normal.Dot(z)),1),
+    "horizontal face size has local horizontal work plane");
+Check(MeasurementDimensionPolicy.PlaneMatches(face,normal,face.A,normal*(-1)),
+    "work plane coplanar even if normal is reversed");
+Check(!MeasurementDimensionPolicy.PlaneMatches(face,normal,face.A+z*2,normal),
+    "reject remote work plane and require a local plane");
+Check(!MeasurementDimensionPolicy.PlaneMatches(face,normal,face.A,x),
+    "reject incompatible plane orientation even at same origin");
+Check(!MeasurementDimensionPolicy.TryWorkPlane(face,a,x,out _),
+    "edge-on horizontal work plane is rejected");
+Check(MeasurementDimensionPolicy.TryWorkPlane(v,a,y,out normal)&&Near(Math.Abs(normal.Dot(y)),1),
+    "vertical size uses vertical local work plane through first pick");
+Check(Axis(LinearEdge,LinearEdge,a,a+P(3,0,7),z,z,false,out ax),"verified line pair axis");
+var edge=MeasurementDimensionPolicy.PlaceNative(a,a+P(3,0,7),x,false,ax,LinearEdge,z);
+Check(Near(Math.Abs((edge.A-a).Z),edge.Offset)&&Near(edge.A.X,a.X)&&Near(edge.A.Y,a.Y),
+    "parallel vertical edge witnesses follow actual support direction, not offset in another plane");
+Check(MeasurementDimensionPolicy.TryWorkPlane(edge,a,y,out normal)&&Near(Math.Abs(normal.Dot(y)),1),
+    "parallel vertical edges and horizontal dimension share common vertical work plane");
+Check(MeasurementDimensionPolicy.PlaneMatches(edge,normal,a+P(3,0,7),normal),
+    "work plane contains both parallel edge picks");
+Check(!MeasurementDimensionPolicy.TryWorkPlane(zero,a,z,out _),
+    "zero length never creates sketch plane");
+var aa=P(0,0,10);var ab=P(10,0,10);var mm=MeasurementDimensionPolicy.FeetPerMm;
+Check(MeasurementDimensionPolicy.SameLineEndpoints(aa,ab,ab,aa,.5*mm),"real centerline refs can have reversed endpoint order");
+Check(!MeasurementDimensionPolicy.SameLineEndpoints(aa,ab,aa+P(0,1,0),ab+P(0,1,0),.5*mm),"offset straight edge not accepted as centreline");
+Check(!MeasurementDimensionPolicy.SameLineEndpoints(aa,ab,aa,ab+P(1,0,0),.5*mm),"collinear but nonmatching extent rejected");
+Check(!MeasurementDimensionPolicy.SameLineEndpoints(aa,aa,aa,aa,.5*mm),"degenerate axis centerline rejected");
+Check(MeasurementDimensionPolicy.TryAxisPoint(aa,ab,P(4,2,11),mm,out var hit,out var ad)&&Near(hit.X,4)&&Near(hit.Y,0)&&Near(hit.Z,10)&&Near(ad.X,1),
+    "real straight axis projection from surface click");
+Check(!MeasurementDimensionPolicy.TryAxisPoint(aa,ab,P(11,2,11),mm,out _,out _),"outside axial extent never used as a centreline pick");
+Check(MeasurementDimensionPolicy.TryAxisPoint(aa,ab,P(10+.5*mm,2,11),mm,out hit,out _)&&Near(hit.X,10),
+    "submillimetre endpoint tolerance clamps to actual centerline endpoint");
+Check(!MeasurementDimensionPolicy.TryAxisPoint(aa,ab,P(double.NaN,2,11),mm,out _,out _),"nonfinite centerline pick rejected");
 var rng=new Random(450);
 for(int i=0;i<500;i++)
 {

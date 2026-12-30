@@ -31,7 +31,7 @@ internal static class Program
     [STAThread]static int Main()
     {
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
-        Window owner=null,overlay=null;
+        Window owner=null,overlay=null,floating=null,panel=null;
         try
         {
             owner=new Window{Width=620,Height=440,Left=80,Top=80,WindowStartupLocation=WindowStartupLocation.Manual,Title="WFAS test owner",ShowInTaskbar=false};
@@ -67,10 +67,56 @@ internal static class Program
             Check((bool)type.GetMethod("MatchesOwnerPosition",Any).Invoke(overlay,null),"owner position confirmed");
             overlay.Hide();Pump(owner);Check(!overlay.IsVisible,"hidden overlay does not remain visible for selection");
             overlay.Close();overlay=null;Pump(owner);Check(!IsWindow(h),"overlay HWND destroyed on close");
+
+            // Real same-process, same-GUI-thread floating HWND whose viewport
+            // extends outside main. Its synthetic WPF document root deliberately
+            // matches the exact production AvalonDock root allowlist.
+            floating=new Xceed.Wpf.AvalonDock.Controls.LayoutDocumentFloatingWindowControl
+            {Owner=owner,Width=430,Height=300,Left=owner.Left+owner.Width-320,Top=owner.Top+owner.Height-100,
+                WindowStartupLocation=WindowStartupLocation.Manual,Title="WFAS test floating document",ShowInTaskbar=false};
+            floating.Show();Pump(floating);
+            var fh=new WindowInteropHelper(floating).Handle;
+            Check(fh!=ownerHandle&&fh!=IntPtr.Zero&&GetWindowRect(fh,out _),"actual separate floating document HWND");
+            GetWindowRect(fh,out var floatArea);
+            var floatView=new StripScreenRect(floatArea.L+10,floatArea.T+40,floatArea.R-10,floatArea.B-10);
+            Check(floatView.Right>area.R||floatView.Bottom>area.B||floatView.Left<area.L||floatView.Top<area.T,"floating viewport extends outside main owner");
+            var floatRoot=HwndSource.FromHwnd(fh)?.RootVisual as FrameworkElement;
+            Check(AdaptivePaneHost.TryFloatingBounds(floatRoot,fh,new[]{floatView},out var proven)&&proven.Equals(floatView),"real document-root and exact viewport validation");
+            var candidate=new AdaptiveNativeGuard.FloatingDocument{Handle=fh,Root=floatRoot,Bounds=proven};
+            var floatRect=Activator.CreateInstance(rectType,Any,null,new object[]{floatView.Left,floatView.Top,floatView.Right,floatView.Bottom},null);
+            panel=new Window{Owner=owner,Width=250,Height=180,Title="WFAS test panel",ShowInTaskbar=false};
+            panel.Show();Pump(panel);
+            var ph=new WindowInteropHelper(panel).Handle;
+            var select=native.GetMethod("SelectOwner",BindingFlags.Static|BindingFlags.NonPublic|BindingFlags.Public);
+            IntPtr Select(IntPtr prior,IntPtr foreground,AdaptiveNativeGuard.FloatingDocument[] candidates)
+            {
+                object[] args={ownerHandle,ph,prior,floatRect,foreground,candidates,null};
+                return (IntPtr)select.Invoke(null,args);
+            }
+            Check(Select(IntPtr.Zero,fh,new[]{candidate})==fh,"floating viewport exact foreground owner selected");
+            Check(Select(fh,ph,new[]{candidate})==fh&&Select(IntPtr.Zero,ph,new[]{candidate})==fh,"own panel retains verified floating owner; unique outside-main candidate");
+            Check(Select(fh,ownerHandle,new[]{candidate})==IntPtr.Zero,"main foreground cannot display detached viewport over main");
+            Check(Select(IntPtr.Zero,fh,new[]{candidate,candidate})==IntPtr.Zero,"ambiguous verified candidate refused");
+            Check(Select(IntPtr.Zero,fh,Array.Empty<AdaptiveNativeGuard.FloatingDocument>())==IntPtr.Zero,"same-process HWND without proof refused");
+            var panelRoot=HwndSource.FromHwnd(ph)?.RootVisual as FrameworkElement;
+            Check(!AdaptivePaneHost.TryFloatingBounds(panelRoot,ph,new[]{floatView},out _),"ordinary WPF dialogue is not a floating document");
+            overlay=(Window)Activator.CreateInstance(type,Any,null,new object[]{fh},null);
+            type.GetMethod("SetScene",Any).Invoke(overlay,new object[]{lines,projection});
+            Check((bool)type.GetMethod("Place",Any).Invoke(overlay,new object[]{floatRect,ph}),"overlay placed over detached viewport");
+            Pump(overlay);
+            var floatOverlay=new WindowInteropHelper(overlay).Handle;
+            Check(GetWindow(floatOverlay,4)==fh&&GetWindow(floatOverlay,4)!=ownerHandle&&(GetWindowLong(floatOverlay,-20)&bits)==bits&&
+                (GetWindowLong(floatOverlay,-20)&8)==0,"re-created overlay owned by actual floating HWND and remains click-through");
+            Check(GetWindowRect(floatOverlay,out var fa)&&Math.Abs(fa.L-floatView.Left)<=2&&Math.Abs(fa.R-floatView.Right)<=2&&
+                Math.Abs(fa.T-floatView.Top)<=2&&Math.Abs(fa.B-floatView.Bottom)<=2,"detached overlay actual bounds match viewport");
+            floating.Close();floating=null;Pump(owner);
+            Check(!IsWindow(floatOverlay)||!(bool)type.GetMethod("MatchesOwnerPosition",Any).Invoke(overlay,null),"floating owner closure invalidates overlay");
+            if(IsWindow(floatOverlay))overlay.Close();
+            overlay=null;
             Console.WriteLine(checks+" actual Windows overlay checks passed (simulated viewport, not Revit runtime)");
             return 0;
         }
         catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
-        finally{try{overlay?.Close();owner?.Close();}finally{app.Shutdown();}}
+        finally{try{overlay?.Close();panel?.Close();floating?.Close();owner?.Close();}finally{app.Shutdown();}}
     }
 }

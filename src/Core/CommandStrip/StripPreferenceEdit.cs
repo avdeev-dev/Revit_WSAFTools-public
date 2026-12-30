@@ -5,6 +5,22 @@ using System.Linq;
 
 namespace VKiPT.Utilities
 {
+    // Stable keys stored in the existing hidden-button preferences. The
+    // mode gate is session-only: hiding experimental shortcuts in Work
+    // must not turn into a permanent opt-out when Test becomes ready again.
+    internal static class MeasurementShortcutPolicy
+    {
+        internal const string TwoPoints="measure-two-points", Floor="measure-floor";
+        internal const string TwoPointsLabel="Две точки", FloorLabel="Высота от пола";
+        internal static bool Visible(bool stripEnabled,bool experimentalReady,bool permission)
+            =>stripEnabled&&experimentalReady&&permission;
+        internal static bool CanStart(bool visible,bool validSurface,bool pending)
+            =>visible&&validSurface&&!pending;
+        internal static bool KnownMode(int mode)=>mode==0||mode==2;
+        internal static string Caption(int mode,bool compact)
+            =>mode==0?(compact?"2 точки":TwoPointsLabel):(compact?"Высота":FloorLabel);
+    }
+
     // Pure snapshot of user-controlled preferences. Runtime crash markers and
     // activation guards are deliberately outside this editable set.
     internal sealed class StripPreferenceEdit

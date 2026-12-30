@@ -5,5 +5,11 @@
     <Compile Include="../../src/Core/Measure3D/MeasurementScreenOverlay.cs" Link="MeasurementScreenOverlay.cs"/>
     <Compile Include="../../src/Core/Measure3D/MeasurementScreenProjection.cs" Link="MeasurementScreenProjection.cs"/>
     <Compile Include="../../src/Core/Measure3D/MeasurementGraphicPrimitives.cs" Link="MeasurementGraphicPrimitives.cs"/>
+    <Compile Include="../../src/Core/CommandStrip/AdaptiveNativeGuard.cs" Link="AdaptiveNativeGuard.cs"/>
+    <Compile Include="../../src/Core/CommandStrip/AdaptivePaneHost.cs" Link="AdaptivePaneHost.cs"/>
+    <Compile Include="../../src/Core/CommandStrip/AdaptiveLayoutPolicy.cs" Link="AdaptiveLayoutPolicy.cs"/>
+    <Compile Include="../../src/Core/CommandStrip/StripPlacementGate.cs" Link="StripPlacementGate.cs"/>
+    <Compile Include="../../src/Core/CommandStrip/StripNative.cs" Link="StripNative.cs"/>
+    <Compile Include="../../src/Core/CommandStrip/StripGeometryGuard.cs" Link="StripGeometryGuard.cs"/>
   </ItemGroup>
 </Project>

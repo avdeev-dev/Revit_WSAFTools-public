@@ -85,6 +85,64 @@ namespace VKiPT.Utilities
             var start=a+side*offset;
             return new MeasurementLocalDimensionPlacement(start,start+direction*value,direction,value,offset);
         }
+        internal static bool SameLineEndpoints(DimensionVector a,DimensionVector b,DimensionVector c,DimensionVector d,double tolerance)
+        {
+            if(!a.Finite||!b.Finite||!c.Finite||!d.Finite||!Finite(tolerance)||tolerance<=0)return false;
+            if((a-b).Length<=2*tolerance||(c-d).Length<=2*tolerance)return false;
+            return ((a-c).Length<=tolerance&&(b-d).Length<=tolerance)||
+                   ((a-d).Length<=tolerance&&(b-c).Length<=tolerance);
+        }
+        internal static bool TryAxisPoint(DimensionVector a,DimensionVector b,DimensionVector clicked,double tolerance,
+            out DimensionVector point,out DimensionVector direction)
+        {
+            point=default;direction=default;
+            if(!a.Finite||!b.Finite||!clicked.Finite||!Finite(tolerance)||tolerance<=0)return false;
+            var delta=b-a;var length=delta.Length;var d=delta.Unit();
+            if(d.Length<.9||length<=2*tolerance||!Finite(length))return false;
+            var t=(clicked-a).Dot(d);
+            if(!Finite(t)||t< -tolerance||t>length+tolerance)return false;
+            point=a+d*Math.Max(0,Math.Min(length,t));direction=d;return point.Finite;
+        }
+
+        // A dimension plane must actually contain the dimension axis and its witness
+        // direction. Parallel line references lie in one common plane; offset along
+        // their supporting lines rather than away from them in a different plane.
+        internal static MeasurementLocalDimensionPlacement PlaceNative(DimensionVector a,DimensionVector b,
+            DimensionVector cameraRight,bool vertical,DimensionVector axis,DimensionReferenceKind kind,DimensionVector referenceDirection)
+        {
+            var p=Place(a,b,cameraRight,vertical,axis);
+            if(kind!=DimensionReferenceKind.LinearEdge)return p;
+            var side=referenceDirection.Unit();
+            if(side.Length<.9||Math.Abs(side.Dot(p.Axis))>DirectionTolerance)
+                throw new ArgumentException("Направление опорной линии не подтверждено.");
+            if(side.Dot(cameraRight)<0)side=side*(-1);
+            var start=a+side*p.Offset;
+            return new MeasurementLocalDimensionPlacement(start,start+p.Axis*p.Value,p.Axis,p.Value,p.Offset);
+        }
+
+        // Plane is local to the selected geometry, not the current Revit sketch
+        // plane. An edge-on plane cannot host a readable native dimension.
+        internal static bool TryWorkPlane(MeasurementLocalDimensionPlacement p,DimensionVector firstPoint,
+            DimensionVector viewDirection,out DimensionVector normal)
+        {
+            normal=default;
+            if(!p.A.Finite||!p.B.Finite||!firstPoint.Finite||!viewDirection.Finite||p.Value<=0)return false;
+            var axis=p.Axis.Unit();var side=(p.A-firstPoint).Unit();
+            if(axis.Length<.9||side.Length<.9||Math.Abs(side.Dot(axis))>DirectionTolerance)return false;
+            var n=axis.Cross(side).Unit();var camera=viewDirection.Unit();
+            if(n.Length<.9||camera.Length<.9||Math.Abs(n.Dot(camera))<1e-4)return false;
+            normal=n;return true;
+        }
+
+        internal static bool PlaneMatches(MeasurementLocalDimensionPlacement p,DimensionVector expectedNormal,
+            DimensionVector actualOrigin,DimensionVector actualNormal)
+        {
+            var n=actualNormal.Unit();var expected=expectedNormal.Unit();
+            if(!actualOrigin.Finite||n.Length<.9||expected.Length<.9||n.Cross(expected).Length>DirectionTolerance)return false;
+            return Math.Abs((p.A-actualOrigin).Dot(n))<=.1*FeetPerMm&&
+                   Math.Abs((p.B-actualOrigin).Dot(n))<=.1*FeetPerMm;
+        }
+
         internal static bool ConfirmPlacement(MeasurementLocalDimensionPlacement desired,DimensionVector actualOrigin,
             DimensionVector actualLineOrigin,DimensionVector actualDirection,double actualValue)
         {

@@ -23,7 +23,7 @@ namespace VKiPT.Utilities
             var options=new[]{
                 new[]{"mine","Мои задачи"},new[]{"late","Просрочено"},new[]{"today","Сегодня"},new[]{"chips","Карточки со сроками"},
                 new[]{"new","Новая задача"},new[]{"all","Все задачи"},new[]{"refresh","Обновить задачи"},
-                new[]{"Аннотации","Аннотации"},new[]{"Элементы","Элементы"},new[]{"Связи","Связанные файлы"},new[]{"РН связей","Рабочие наборы"},new[]{"Фильтры","Фильтры"},new[]{"temporary-view","Временный вид"},new[]{"vis-settings","Настройки видимости"}
+                new[]{"Аннотации","Аннотации"},new[]{"Элементы","Элементы"},new[]{"Связи","Связанные файлы"},new[]{"РН связей","Рабочие наборы"},new[]{"Фильтры","Фильтры"},new[]{MeasurementShortcutPolicy.TwoPoints,MeasurementShortcutPolicy.TwoPointsLabel+" (режим «Тест»)"},new[]{MeasurementShortcutPolicy.Floor,MeasurementShortcutPolicy.FloorLabel+" (режим «Тест»)"},new[]{"temporary-view","Временный вид"},new[]{"vis-settings","Настройки видимости"}
             };
             options=options.Concat(new[]{new[]{"quick-systems","Системы"},new[]{"quick-favorites","Избранные команды"},new[]{"quick-views","Избранные виды"},new[]{"quick-context","Контекст выделения"}}).ToArray();
             bool supported=AdaptiveLayoutPolicy.Supported(data.Application.Application.VersionNumber,data.Application.Application.VersionBuild);

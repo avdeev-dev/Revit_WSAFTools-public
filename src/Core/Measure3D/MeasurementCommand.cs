@@ -32,7 +32,7 @@ namespace VKiPT.Utilities
     // Only the explicit native dimensions mode may create a verified dimension.
     internal sealed class MeasurementSession
     {
-        internal const string ActivateSlot="VKiPT.Measure3D.Activate",StopSlot="VKiPT.Measure3D.Stop";
+        internal const string ActivateSlot="VKiPT.Measure3D.Activate",StopSlot="VKiPT.Measure3D.Stop",ShortcutSlot="VKiPT.Measure3D.Shortcut.v1",ClearSlot="VKiPT.Measure3D.Clear.v1";
         readonly UIApplication app;
         readonly Document document;
         readonly ElementId viewId;
@@ -41,32 +41,56 @@ namespace VKiPT.Utilities
         readonly TasksBridge bridge;
         readonly MeasurementScreenOverlay graphics;
         readonly Action activate,stop;
-        bool closed,disposed,busy,stopping,invalidated;
+        readonly Action<UIApplication,int,bool> shortcut;
+        readonly Action<UIApplication> clearShortcut;
+        SettingsSnapshot preferenceSnapshot;
+        bool closed,disposed,busy,stopping,invalidated,quickResult;
         string lastOverlayWarning="";
-        internal static void Open(UIApplication app,View3D view)
+        internal static void Open(UIApplication app,View3D view)=>RunShortcut(app,0,true);
+
+        // Entry for the existing strip ExternalEvent. Execute the picker in
+        // this valid API callback, not by opening the panel or nesting a second
+        // ExternalEvent. The hidden session owns the result and overlay.
+        internal static void RunShortcut(UIApplication ui,int mode,bool settings)
         {
-            if(AppDomain.CurrentDomain.GetData(ActivateSlot) is Action present){present();return;}
-            var session=new MeasurementSession(app,view);
+            if(!ExperimentalMode.Enabled||!Permissions.Allowed("Measurement3D"))
+                throw new InvalidOperationException("Измерения 3D доступны в режиме «Тест».");
+            if(mode!=0&&mode!=2)throw new ArgumentOutOfRangeException(nameof(mode));
+            if(!(ui?.ActiveUIDocument?.ActiveView is View3D view)||view.IsTemplate||ui.ActiveUIDocument.Document.IsFamilyDocument)
+                throw new InvalidOperationException("Откройте пространственный вид проекта.");
+            if(AppDomain.CurrentDomain.GetData(ShortcutSlot) is Action<UIApplication,int,bool> existing)
+            {existing(ui,mode,settings);return;}
+            // Old Core session can offer only the activation/stop contract.
+            if(AppDomain.CurrentDomain.GetData(StopSlot) is Action previous)previous();
+            if(AppDomain.CurrentDomain.GetData(ActivateSlot)!=null)
+                throw new InvalidOperationException("Предыдущий замер ещё выполняется. Дождитесь окончания.");
+            var session=new MeasurementSession(ui,view);
             try
             {
                 AppDomain.CurrentDomain.SetData(ActivateSlot,session.activate);AppDomain.CurrentDomain.SetData(StopSlot,session.stop);
+                AppDomain.CurrentDomain.SetData(ShortcutSlot,session.shortcut);AppDomain.CurrentDomain.SetData(ClearSlot,session.clearShortcut);
                 session.app.Idling+=session.OnIdle;session.app.Application.DocumentChanged+=session.OnDocumentChanged;
-                session.TryRefreshLinks();session.window.Show();
+                session.HandleShortcut(ui,mode,settings);
             }
             catch{session.StopInApi();throw;}
+        }
+        internal static void ClearShortcut(UIApplication ui)
+        {
+            if(AppDomain.CurrentDomain.GetData(ClearSlot) is Action<UIApplication> clear)clear(ui);
         }
         MeasurementSession(UIApplication app,View3D view)
         {
             this.app=app;document=view.Document;viewId=view.Id;
             window=new FluentDialog(app.MainWindowHandle,"Измерения 3D · "+VersionInfo.Version,530,620,370,430);
             graphics=new MeasurementScreenOverlay(app,window);
-            panel=new MeasurementPanel(window,Measure,()=>Request(ui=>ClearMeasurement(ui,"Измерения очищены."),false),()=>Request(ui=>TryRefreshLinks(),false),()=>window.Close(),ClearAfterModeChange);
+            panel=new MeasurementPanel(window,Measure,()=>Request(ui=>ClearMeasurement(ui,"Измерения очищены."),false),()=>Request(ui=>TryRefreshLinks(),false),()=>window.Close(),ClearAfterModeChange,SavePreferences);
             window.SetBody(panel);bridge=TasksBridge.Create();activate=()=>{
                 if(closed||disposed||busy)return;
                 if(window.WindowState==WindowState.Minimized)window.WindowState=WindowState.Normal;
                 if(!window.IsVisible)window.Show();window.Activate();
             };
-            stop=StopInApi;
+            stop=StopInApi;shortcut=HandleShortcut;
+            clearShortcut=ui=>{if(!busy&&!disposed&&SameView(ui)){quickResult=false;ClearMeasurement(ui,"Измерения очищены.");}};
             window.Closed+=(s,e)=>{
                 closed=true;
                 // The screen window must go away even before Revit is idle.
@@ -76,10 +100,81 @@ namespace VKiPT.Utilities
                 if(!busy&&!stopping&&!disposed)bridge.TryRun(ui=>ClearGraphics(ui),out _);
             };
         }
+        bool ReloadPreferences(out MeasurementPreferences preferences)
+        {
+            preferences=new MeasurementPreferences();
+            try
+            {
+                preferenceSnapshot=MeasurementPreferenceStore.Snapshot();
+                preferences=MeasurementPreferenceStore.Load(preferenceSnapshot);
+                panel.ApplyPreferences(preferences);return true;
+            }
+            catch(Exception ex)
+            {
+                panel.ApplyPreferences(preferences);
+                panel.SetStatus("Настройки измерений не прочитаны: "+ex.Message+" Сохраните параметры заново.");
+                CrashLog.Write(ex,"измерения 3D: чтение настроек");return false;
+            }
+        }
+        void SavePreferences(MeasurementPreferences preferences)
+        {
+            // No Revit API: called from the modeless settings WPF controls.
+            preferenceSnapshot=MeasurementPreferenceStore.Save(preferenceSnapshot??MeasurementPreferenceStore.Snapshot(),preferences);
+        }
+        void HandleShortcut(UIApplication ui,int mode,bool settings)
+        {
+            if(busy)throw new InvalidOperationException("Сначала завершите текущий замер.");
+            if(closed||disposed||!SameView(ui))
+            {
+                StopInApi();
+                if(AppDomain.CurrentDomain.GetData(ShortcutSlot)!=null)throw new InvalidOperationException("Предыдущий сеанс измерений ещё закрывается.");
+                RunShortcut(ui,mode,settings);return;
+            }
+            RequireView(ui);
+            panel.SelectMode(mode);
+            // Load the latest local saved choices; refresh linked instances
+            // in the actual active document, never reuse another view's list.
+            if(mode==2||settings)TryRefreshLinks();
+            bool valid=ReloadPreferences(out var preferences);
+            if(settings){quickResult=false;activate();return;}
+            var options=preferences.ForMode(mode);
+            if(!valid||(mode==2&&!panel.CanMeasureFloor))
+            {
+                if(valid&&mode==2&&!panel.SavedFloorUnavailable)panel.SetStatus("Не найден подходящий загруженный источник пола. Выберите связь в настройках.");
+                quickResult=false;activate();return; // display explicit error/reset, no substitution or pick
+            }
+            busy=true;panel.SetBusy(true);panel.SetStatus("Выберите точки в 3D-виде.");
+            bool show=false,cancelled=false,wasVisible=window.IsVisible;
+            try
+            {
+                graphics.Suspend();if(window.IsVisible)window.Hide();
+                bool numeric=Perform(ui,options);
+                quickResult=numeric;
+                if(!numeric||UnavailableOverlay(graphics.LastWarning)){quickResult=false;show=true;}
+            }
+            catch(Autodesk.Revit.Exceptions.OperationCanceledException)
+            {cancelled=true;show=wasVisible;panel.SetStatus("Выбор отменён. Предыдущий замер сохранён.");}
+            catch(Exception ex)
+            {
+                panel.SetStatus("Замер не выполнен: "+ex.Message);CrashLog.Write(ex,"измерения 3D: быстрая команда");
+                show=true;quickResult=false;
+            }
+            finally
+            {
+                busy=false;if(!closed&&!disposed)
+                {
+                    panel.SetBusy(false);
+                    if(show)activate();
+                    if(SameView(ui))UpdateGraphics(ui);
+                    if(cancelled&&!show&&!quickResult&&!window.IsVisible)StopInApi();
+                }
+            }
+        }
+        static bool UnavailableOverlay(string warning)=>!string.IsNullOrEmpty(warning)&&warning.IndexOf("число закреплено",StringComparison.OrdinalIgnoreCase)<0;
         bool SameView(UIApplication ui)=>document.IsValidObject&&ui.ActiveUIDocument?.Document!=null&&ui.ActiveUIDocument.Document.Equals(document)&&ui.ActiveUIDocument.ActiveView?.Id==viewId;
         View3D RequireView(UIApplication ui)
         {
-            if(closed||disposed||!ExperimentalMode.Enabled||!SameView(ui)||!(ui.ActiveUIDocument.ActiveView is View3D view)||view.IsTemplate)
+            if(closed||disposed||!ExperimentalMode.Enabled||!Permissions.Allowed("Measurement3D")||!SameView(ui)||!(ui.ActiveUIDocument.ActiveView is View3D view)||view.IsTemplate)
                 throw new InvalidOperationException("Исходный 3D-вид или режим «Тест» больше недоступен. Откройте инструмент снова.");
             return view;
         }
@@ -92,7 +187,7 @@ namespace VKiPT.Utilities
         void ClearAfterModeChange()
         {
             // Pure WPF overlay operation; no Revit API call from the control.
-            try{graphics.Clear();lastOverlayWarning="";}catch(Exception ex){CrashLog.Write(ex,"измерения 3D: очистка при смене режима");}
+            try{graphics.Clear();lastOverlayWarning="";quickResult=false;}catch(Exception ex){CrashLog.Write(ex,"измерения 3D: очистка при смене режима");}
         }
         void UpdateGraphics(UIApplication ui)
         {
@@ -101,6 +196,7 @@ namespace VKiPT.Utilities
                 graphics.Update(ui,(View3D)ui.ActiveUIDocument.ActiveView);
                 string warning=graphics.LastWarning??"";
                 if(warning!=lastOverlayWarning&&!closed&&warning.Length!=0)panel.SetStatus(warning);
+                if(quickResult&&!window.IsVisible&&UnavailableOverlay(warning)){quickResult=false;activate();}
                 lastOverlayWarning=warning;
             }
             catch(Exception ex)
@@ -108,6 +204,7 @@ namespace VKiPT.Utilities
                 CrashLog.Write(ex,"измерения 3D: обновление наложения");
                 try{graphics.Suspend();}catch{}
                 if(!closed)panel.SetStatus("Экранное наложение недоступно. Численный результат остаётся в окне.");
+                if(quickResult&&!window.IsVisible){quickResult=false;activate();}
             }
         }
         void OnIdle(object sender,IdlingEventArgs e)
@@ -116,8 +213,13 @@ namespace VKiPT.Utilities
             var ui=sender as UIApplication??app;
             try
             {
-                if(closed||!ExperimentalMode.Enabled||!SameView(ui)){StopInApi();return;}
-                if(invalidated){invalidated=false;ClearMeasurement(ui,"Модель изменилась. Выполните новый замер.");TryRefreshLinks();}
+                if(closed||!ExperimentalMode.Enabled||!Permissions.Allowed("Measurement3D")||!SameView(ui)){StopInApi();return;}
+                if(invalidated)
+                {
+                    invalidated=false;
+                    if(!window.IsVisible){StopInApi();return;}
+                    ClearMeasurement(ui,"Модель изменилась. Выполните новый замер.");TryRefreshLinks();
+                }
                 else UpdateGraphics(ui);
             }
             catch(Exception ex){CrashLog.Write(ex,"измерения 3D: жизненный цикл");StopInApi();}
@@ -136,6 +238,8 @@ namespace VKiPT.Utilities
             {
                 if(ReferenceEquals(AppDomain.CurrentDomain.GetData(ActivateSlot),activate))AppDomain.CurrentDomain.SetData(ActivateSlot,null);
                 if(ReferenceEquals(AppDomain.CurrentDomain.GetData(StopSlot),stop))AppDomain.CurrentDomain.SetData(StopSlot,null);
+                if(ReferenceEquals(AppDomain.CurrentDomain.GetData(ShortcutSlot),shortcut))AppDomain.CurrentDomain.SetData(ShortcutSlot,null);
+                if(ReferenceEquals(AppDomain.CurrentDomain.GetData(ClearSlot),clearShortcut))AppDomain.CurrentDomain.SetData(ClearSlot,null);
             }
         }
         void TryRefreshLinks()
@@ -189,26 +293,28 @@ namespace VKiPT.Utilities
                 }
             },out string error)){busy=false;panel.SetBusy(false);panel.SetStatus(error);}
         }
-        void ClearGraphics(UIApplication ui){graphics.Clear();lastOverlayWarning="";}
+        void ClearGraphics(UIApplication ui){graphics.Clear();lastOverlayWarning="";quickResult=false;}
         void ClearMeasurement(UIApplication ui,string text)
         {
             ClearGraphics(ui);if(!closed){panel.ClearResult();panel.SetStatus(string.IsNullOrEmpty(graphics.LastWarning)?text:text+" "+graphics.LastWarning);}
         }
-        internal void Measure(MeasurementOptions options)=>Request(ui=>{
+        internal void Measure(MeasurementOptions options)=>Request(ui=>{quickResult=false;Perform(ui,options);},true);
+        bool Perform(UIApplication ui,MeasurementOptions options)
+        {
             var view=RequireView(ui);var selection=ui.ActiveUIDocument.Selection;
             MeasurementReadout result;bool numeric=true,permanent=false;
             if(options.Mode==0)
             {
                 // PointOnElement obtains a real picked surface point. PickPoint
                 // would depend on the sketch plane and is deliberately not used.
-                XYZ a=PickPoint(selection,"Измерения 3D: укажите первую точку на поверхности (Esc — отмена)");
+                XYZ a=PickPoint(selection,options.PickLinked,"Измерения 3D: укажите первую точку на поверхности (Esc — отмена)");
                 RequireView(ui);
-                XYZ b=PickPoint(selection,"Измерения 3D: укажите вторую точку на поверхности (Esc — отмена)");
+                XYZ b=PickPoint(selection,options.PickLinked,"Измерения 3D: укажите вторую точку на поверхности (Esc — отмена)");
                 RequireView(ui);result=MeasurementElement.Between(a,b,options.Direction);
             }
             else if(options.Mode==1)
             {
-                result=MeasurementNativeDimension.Create(ui,view,options.DimensionVertical,options.PickLinked,out permanent);
+                result=MeasurementNativeDimension.Create(ui,view,options.DimensionVertical,options.PickLinked,options.DimensionKeepLocalPlane,options.DimensionAxes,out permanent);
             }
             else
             {
@@ -246,10 +352,11 @@ namespace VKiPT.Utilities
             string outcome=options.Mode==1?(permanent?"Размер Revit создан в активном виде.":"Временный размер рядом с элементами. Модель не изменена."):
                 numeric?"Замер завершён. Модель не изменена.":"Достоверная высота не получена. Модель не изменена.";
             panel.Result(result.Title,result.Detail);panel.SetStatus(warning.Length==0?outcome:outcome+" "+warning);
-        },true);
-        XYZ PickPoint(Selection selection,string prompt)
+            return numeric;
+        }
+        XYZ PickPoint(Selection selection,bool allowLinks,string prompt)
         {
-            var r=selection.PickObject(ObjectType.PointOnElement,new MeasurementSurfaceSelection(document,true),prompt);var p=r?.GlobalPoint;
+            var r=selection.PickObject(ObjectType.PointOnElement,new MeasurementSurfaceSelection(document,allowLinks),prompt);var p=r?.GlobalPoint;
             if(p==null||!MeasurementElement.Point(p).Finite)throw new InvalidOperationException("Revit не вернул пространственную точку на поверхности.");
             if(document.GetElement(r.ElementId) is RevitLinkInstance)Resolve(r,true); // validate linked hit coordinates, never guess a transform
             return p;

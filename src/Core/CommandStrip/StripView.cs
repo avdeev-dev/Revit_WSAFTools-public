@@ -48,7 +48,8 @@ namespace VKiPT.Utilities
         private DateTime taskDate=DateTime.Today;
         private bool showTasks,showVisibility;
         private bool fullLists,hoverMenus;
-        private bool advancedMenus;
+        private bool advancedMenus,measurementAvailable;
+        private readonly List<Button> measurementButtons=new List<Button>();
         private readonly HashSet<string> hiddenButtons;
         private readonly TkApp taskService;
         private readonly VisApp visService;
@@ -188,7 +189,7 @@ namespace VKiPT.Utilities
             if(!value)CloseMenu();
             adaptiveActive=value;IsEnabled=value;
             ToolTip=value?null:"Активируйте этот вид Revit";
-            UpdateTemporaryViewButton();
+            UpdateTemporaryViewButton();UpdateMeasurementButtons();
         }
         internal void UseHostBackground(FrameworkElement header)
         {
@@ -383,8 +384,8 @@ namespace VKiPT.Utilities
         }
         private void RenderVisibility()
         {
-            temporaryViewButton=null;
-            advancedMenus=CommandStripSession.Enabled;
+            temporaryViewButton=null;measurementButtons.Clear();
+            advancedMenus=CommandStripSession.Enabled;measurementAvailable=VisApp.MeasurementShortcutsVisible();
             ClearRow(visibilityRow);
             ClearRow(visibilityActions);
             if(visService==null||!showVisibility)return;
@@ -401,6 +402,15 @@ namespace VKiPT.Utilities
                 if(new[]{"quick-favorites","quick-views","quick-context"}.Any(x=>!hiddenButtons.Contains(x)))
                     AddMenu(row,"Инструменты ▾",Accent,Surface,QuickToolsMenu);
             }
+            if(measurementAvailable)
+            {
+                // In a narrow adaptive copy keep optional long actions in
+                // the horizontal scroll row, not in the fixed-size suffix.
+                var measurements=adaptiveCompact?row:visibilityActions;
+                if(!hiddenButtons.Contains(MeasurementShortcutPolicy.TwoPoints))AddMeasurementButton(measurements,0);
+                if(!hiddenButtons.Contains(MeasurementShortcutPolicy.Floor))AddMeasurementButton(measurements,2);
+                UpdateMeasurementButtons();
+            }
             if(!hiddenButtons.Contains("temporary-view"))
             {
                 temporaryViewButton=Button("Временный вид",Ink,Surface);
@@ -411,6 +421,45 @@ namespace VKiPT.Utilities
                 UpdateTemporaryViewButton();
             }
             if(!hiddenButtons.Contains("vis-settings"))AddAction(visibilityActions,"⚙",()=>visService.ShowStripSettings(new WindowWrapper(owner)),"Настройки видимости",pauseForDialog:true);
+        }
+        private void StartMeasurement(int mode,bool settings)
+        {
+            if(!IsDispatchReady||visService==null)return;
+            CloseMenu();
+            string error=visService.RunMeasurementShortcut(mode,settings,()=>IsDispatchReady);
+            if(!string.IsNullOrEmpty(error))
+            {
+                var ownerWindow=Window.GetWindow(this);
+                if(ownerWindow!=null)MessageBox.Show(ownerWindow,error,"Измерения 3D",MessageBoxButton.OK,MessageBoxImage.Warning);
+                else MessageBox.Show(error,"Измерения 3D",MessageBoxButton.OK,MessageBoxImage.Warning);
+            }
+            UpdateMeasurementButtons();
+        }
+        private void AddMeasurementButton(StackPanel row,int mode)
+        {
+            var button=Button(MeasurementShortcutPolicy.Caption(mode,adaptiveCompact),Accent,Surface);
+            SizeStripButton(button);
+            button.Tag=mode;
+            ToolTipService.SetShowOnDisabled(button,true);
+            button.Click+=(s,e)=>CrashLog.Safe(()=>StartMeasurement(mode,false),"мультилента: измерение");
+            // Use the existing native-modal bridge, not another unmanaged
+            // ContextMenu HWND. Right-click opens saved mode settings only.
+            button.PreviewMouseRightButtonUp+=(s,e)=>{
+                e.Handled=true;
+                CrashLog.Safe(()=>StartMeasurement(mode,true),"мультилента: настройки измерения");
+            };
+            row.Children.Add(button);measurementButtons.Add(button);
+        }
+        private void UpdateMeasurementButtons()
+        {
+            bool enabled=adaptiveActive&&visService?.MeasurementShortcutReady()==true;
+            foreach(var button in measurementButtons)
+            {
+                button.IsEnabled=enabled;
+                button.ToolTip=MeasurementShortcutPolicy.Caption((int)button.Tag,false)+
+                    " — ЛКМ: измерить с сохранёнными настройками. ПКМ: настройки."+
+                    (enabled?"":"\nОткройте активный 3D-вид проекта в режиме «Тест» или дождитесь окончания операции.");
+            }
         }
         private void UpdateTemporaryViewButton()
         {
@@ -518,6 +567,8 @@ namespace VKiPT.Utilities
             {
                 foreach(var key in groups.Keys)choices[key]=VisibilityGroupLabel(key);
                 if(CommandStripSession.Enabled){choices["quick-systems"]="Системы";choices["quick-favorites"]="Избранные команды";choices["quick-views"]="Избранные виды";choices["quick-context"]="Контекст выделения";}
+                choices[MeasurementShortcutPolicy.TwoPoints]=MeasurementShortcutPolicy.TwoPointsLabel+" (режим «Тест»)";
+                choices[MeasurementShortcutPolicy.Floor]=MeasurementShortcutPolicy.FloorLabel+" (режим «Тест»)";
                 choices["temporary-view"]="Временный вид";
                 choices["vis-settings"]="Настройки видимости";
             }
@@ -545,6 +596,18 @@ namespace VKiPT.Utilities
                 if(SaveMenuPreferences(changes,edit)){CloseMenu();CommandStripSession.ReloadSettings();}
             };
             stack.Children.Add(apply);
+            if(showVisibility&&measurementAvailable)
+            {
+                stack.Children.Add(Label("Настройки измерений 3D",Ink,true));
+                foreach(var shortcutMode in new[]{0,2})
+                {
+                    var settingMode=shortcutMode;
+                    var settingsButton=Button(MeasurementShortcutPolicy.Caption(settingMode,false)+" — настройки",Ink,Surface);
+                    settingsButton.IsEnabled=visService?.MeasurementShortcutReady()==true;
+                    settingsButton.Click+=(s,e)=>CrashLog.Safe(()=>StartMeasurement(settingMode,true),"мультилента: настройки измерений");
+                    stack.Children.Add(settingsButton);
+                }
+            }
             return FluentScroll.Create(stack,PopupSurface,BorderBrushSoft,Accent,600);
         }
         private void ReleaseVisibility()
@@ -1131,8 +1194,8 @@ namespace VKiPT.Utilities
         internal void Pulse()
         {
             if(closed)return;
-            if(advancedMenus!=CommandStripSession.Enabled){CloseMenu();RenderTasks();RenderVisibility();}
-            UpdateTemporaryViewButton();
+            if(advancedMenus!=CommandStripSession.Enabled||measurementAvailable!=VisApp.MeasurementShortcutsVisible()){CloseMenu();RenderTasks();RenderVisibility();}
+            UpdateTemporaryViewButton();UpdateMeasurementButtons();
             if(showTasks&&!flyout.IsOpen&&(taskSignature!=TaskSignature()||taskDate!=DateTime.Today)){taskDate=DateTime.Today;CloseMenu();RenderTasks();RenderVisibility();}
             StripNative.GetWindowThreadProcessId(StripNative.GetForegroundWindow(),out var fg);
             StripNative.GetWindowThreadProcessId(owner,out var own);

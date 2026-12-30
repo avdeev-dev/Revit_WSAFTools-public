@@ -20,6 +20,23 @@ internal static class StripPreferencesTests
             var empty=Capture();
             check(empty.DensityIndex==1&&empty.Hover&&empty.FullLists&&empty.Top(true)&&empty.Top(false),"strip previous default preference semantics");
             check(empty.Hidden.SetEquals(new[]{"quick-commands","quick-links","quick-favorites"}),"strip unavailable controls remain hidden");
+            // Optional shortcut visibility uses stable IDs and never
+            // persists a temporary Work/Test gate as a user preference.
+            check(!empty.Hidden.Contains(MeasurementShortcutPolicy.TwoPoints)&&!empty.Hidden.Contains(MeasurementShortcutPolicy.Floor),"measurement shortcuts visible by default when Test is ready");
+            check(!MeasurementShortcutPolicy.Visible(true,false,true)&&!MeasurementShortcutPolicy.Visible(false,true,true)&&
+                !MeasurementShortcutPolicy.Visible(true,true,false)&&MeasurementShortcutPolicy.Visible(true,true,true),"measurement shortcuts gate strip, Test readiness and permissions independently");
+            check(!MeasurementShortcutPolicy.CanStart(false,true,false)&&!MeasurementShortcutPolicy.CanStart(true,false,false)&&
+                !MeasurementShortcutPolicy.CanStart(true,true,true)&&MeasurementShortcutPolicy.CanStart(true,true,false),"measurement shortcuts reject invalid or busy active view");
+            check(MeasurementShortcutPolicy.KnownMode(0)&&MeasurementShortcutPolicy.KnownMode(2)&&
+                !MeasurementShortcutPolicy.KnownMode(1)&&!MeasurementShortcutPolicy.KnownMode(-1),"measurement shortcuts public dispatch subset (no native dimension)");
+            check(MeasurementShortcutPolicy.Caption(0,false)=="Две точки"&&MeasurementShortcutPolicy.Caption(2,false)=="Высота от пола"&&
+                MeasurementShortcutPolicy.Caption(2,true)=="Высота","measurement shortcuts compact and full captions");
+            var measurementEdit=Capture();
+            measurementEdit.Save(measurementEdit.HiddenChanges(new[]{Pair(MeasurementShortcutPolicy.TwoPoints,false),Pair(MeasurementShortcutPolicy.Floor,true)}));
+            check(Capture().Hidden.Contains(MeasurementShortcutPolicy.TwoPoints)&&!Capture().Hidden.Contains(MeasurementShortcutPolicy.Floor),"measurement shortcuts persist independent toggle");
+            var measurementRestore=Capture();
+            measurementRestore.Save(measurementRestore.HiddenChanges(new[]{Pair(MeasurementShortcutPolicy.TwoPoints,true),Pair(MeasurementShortcutPolicy.Floor,false)}));
+            check(!Capture().Hidden.Contains(MeasurementShortcutPolicy.TwoPoints)&&Capture().Hidden.Contains(MeasurementShortcutPolicy.Floor),"measurement shortcuts restore or hide independently after reload");
             File.WriteAllText(PathOf(StripPreferenceEdit.LegacyPositionFile),"bottom");
             File.WriteAllText(PathOf(StripPreferenceEdit.VisibilityPositionFile),"top");
             var positions=Capture();

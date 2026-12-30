@@ -24,6 +24,7 @@ namespace VKiPT.Utilities
     internal sealed class VisSnapshot
     {
         public bool ViewOk, Workshared, IsTemp, TemporaryPropertiesActive, CanChangeTemporaryProperties;
+        internal bool MeasurementView;
         public string ViewName = "", Template = "", Problem = "";
         // Identity only; the WPF thread never reads Revit objects. Rechecked inside ExternalEvent.
         internal Document SourceDocument;
@@ -68,6 +69,46 @@ namespace VKiPT.Utilities
                 if(!v.EnableTemporaryViewPropertiesMode(active?ElementId.InvalidElementId:v.Id))
                     throw new InvalidOperationException("Revit не применил режим временных свойств.");
             }),msg=>{_temporaryPending=false;TemporaryViewError=msg??"";});
+        }
+
+        private bool _measurementPending;
+        internal static bool MeasurementShortcutsVisible()=>MeasurementShortcutPolicy.Visible(
+            CommandStripSession.Enabled,ExperimentalMode.Enabled,Permissions.Allowed("Measurement3D"));
+        internal bool MeasurementShortcutReady()=>MeasurementShortcutPolicy.CanStart(
+            MeasurementShortcutsVisible(),!_disposed&&!_stripDirty&&_stripSnapshot?.MeasurementView==true,_measurementPending);
+        internal string RunMeasurementShortcut(int mode,bool settings,Func<bool> stillRequested)
+        {
+            if(!MeasurementShortcutPolicy.KnownMode(mode)||!MeasurementShortcutReady()||stillRequested==null||!stillRequested())
+                return "Измерения доступны на активном 3D-виде проекта в режиме «Тест».";
+            var expected=_stripSnapshot;_measurementPending=true;
+            bool SameContext(UIApplication app)
+            {
+                var doc=app.ActiveUIDocument?.Document;
+                var view=ActiveView(app);
+                return doc!=null&&!doc.IsFamilyDocument&&view is View3D&&!view.IsTemplate&&
+                    Equals(expected.SourceDocument,doc)&&expected.SourceViewUid==view.UniqueId;
+            }
+            if(!Bridge.TryRun(app=>{
+                try
+                {
+                    if(_disposed||!stillRequested()||!MeasurementShortcutsVisible()||!SameContext(app))
+                        throw new InvalidOperationException("Модель, вид или режим изменились. Повторите действие.");
+                    // Native point picking is modal inside Revit. Detach
+                    // validated adaptive rows before beginning native input.
+                    if(!CommandStripSession.SuspendAdaptiveForNativeOperation())
+                        throw new InvalidOperationException("Не удалось безопасно снять мультиленту. Перезапустите Revit.");
+                    if(!SameContext(app))throw new InvalidOperationException("Активный вид изменился. Повторите действие.");
+                    MeasurementSession.RunShortcut(app,mode,settings);
+                }
+                catch(Autodesk.Revit.Exceptions.OperationCanceledException){}
+                catch(Exception ex)
+                {
+                    CrashLog.Write(ex,"мультилента: измерения 3D");
+                    TaskDialog.Show("Измерения 3D",ex.Message);
+                }
+                finally{_measurementPending=false;CommandStripSession.RequestAdaptiveIdle();}
+            },out var reason)){_measurementPending=false;return reason;}
+            return null;
         }
 
         public static VisApp Ensure(UIApplication app)
@@ -238,6 +279,7 @@ namespace VKiPT.Utilities
                 if (doc == null || v == null) { s.Problem = "Нет открытой модели."; return s; }
                 s.ViewName = v.Name;
                 s.SourceDocument=doc;s.SourceViewUid=v.UniqueId;
+                s.MeasurementView=v is View3D&&!v.IsTemplate&&!doc.IsFamilyDocument;
                 if (!Supported(v)) { s.Problem = "Откройте план, разрез, фасад или 3D-вид."; return s; }
                 s.SourceDocument = doc; s.SourceViewUid = v.UniqueId;
                 s.ViewOk = true;

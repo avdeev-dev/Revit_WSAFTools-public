@@ -16,7 +16,7 @@ namespace VKiPT.Utilities
         internal readonly double Dx,Dy,Dz,Horizontal,Spatial;
         internal MeasureDistance(double dx,double dy,double dz,double horizontal,double spatial){Dx=dx;Dy=dy;Dz=dz;Horizontal=horizontal;Spatial=spatial;}
     }
-    internal enum MeasurementDirection { Auto, Horizontal, Vertical, Spatial }
+    internal enum MeasurementDirection { Auto, Horizontal, Vertical, Spatial, X, Y }
     internal readonly struct MeasureProjection
     {
         internal readonly MeasurementDirection Direction;
@@ -57,21 +57,32 @@ namespace VKiPT.Utilities
             if(!Finite(dx)||!Finite(dy)||!Finite(dz)||!Finite(horizontal)||!Finite(spatial))throw new ArgumentException("Расстояние вне допустимого диапазона.");
             return new MeasureDistance(dx,dy,dz,horizontal,spatial);
         }
-        // Orthogonality is defined in model space, not in the camera plane.
-        // Auto chooses the larger component; the explicit switches also allow
-        // measuring the other component (including an actual zero).
+        // A horizontal resultant sqrt(dx²+dy²) is not an orthogonal
+        // model-axis dimension. Auto now snaps to exactly one X/Y/Z axis.
+        // Ties are deterministic X, then Y, then Z. Horizontal picks X or Y.
         internal static MeasureProjection Project(MeasurePoint a,MeasurePoint b,MeasurementDirection direction)
         {
             var d=Distance(a,b);
+            var horizontal=Math.Abs(d.Dx)>=Math.Abs(d.Dy)?MeasurementDirection.X:MeasurementDirection.Y;
             if(direction==MeasurementDirection.Auto)
-                direction=Math.Abs(d.Dz)>d.Horizontal?MeasurementDirection.Vertical:MeasurementDirection.Horizontal;
+                direction=Math.Abs(d.Dz)>Math.Max(Math.Abs(d.Dx),Math.Abs(d.Dy))?MeasurementDirection.Vertical:horizontal;
+            else if(direction==MeasurementDirection.Horizontal)direction=horizontal;
             switch(direction)
             {
-                case MeasurementDirection.Horizontal:return new MeasureProjection(direction,new MeasurePoint(b.X,b.Y,a.Z),d.Horizontal);
+                case MeasurementDirection.X:return new MeasureProjection(direction,new MeasurePoint(b.X,a.Y,a.Z),Math.Abs(d.Dx));
+                case MeasurementDirection.Y:return new MeasureProjection(direction,new MeasurePoint(a.X,b.Y,a.Z),Math.Abs(d.Dy));
                 case MeasurementDirection.Vertical:return new MeasureProjection(direction,new MeasurePoint(a.X,a.Y,b.Z),Math.Abs(d.Dz));
                 case MeasurementDirection.Spatial:return new MeasureProjection(direction,b,d.Spatial);
                 default:throw new ArgumentOutOfRangeException(nameof(direction));
             }
+        }
+        // Witness path also consists only of model-axis segments. There is
+        // never a diagonal connector in an orthogonal measurement.
+        internal static MeasurePoint[] Witness(MeasurePoint projected,MeasurePoint b)
+        {
+            Distance(projected,b); // finite/overflow guard, even for zero legs
+            return new[]{projected,new MeasurePoint(b.X,projected.Y,projected.Z),
+                new MeasurePoint(b.X,b.Y,projected.Z),b};
         }
         internal static string Mm(double feet,bool signed=false)
         {
