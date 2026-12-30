@@ -148,6 +148,7 @@ namespace VKiPT.Utilities
             AutoInsulation.Enabled=false;
             AutoInsulation.UpdateButton();
             MultiBuild.Stop(app);
+            if(AppDomain.CurrentDomain.GetData(MeasurementSession.StopSlot) is Action stopMeasure)stopMeasure();
         }
 
         public static void StartBackground(UIApplication app)

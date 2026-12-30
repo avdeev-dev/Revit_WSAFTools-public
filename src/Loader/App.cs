@@ -100,6 +100,9 @@ namespace VKiPT.Utilities.Loader
             testNet.AddItem(Button("VKiPT_GwsLength", "Расчёт длины ГВС\nот шахты", asm, typeof(GwsLengthCommand), "risers",
                     "Экспериментальная проверка длины ГВС от выбранных шахт до сантехнических приборов в том же лоте. " +
                     "Учитываются УЧП, низ перекрытия КР, высоты подключения, предел 12 м и обход конструктивных препятствий."));
+            RibbonPanel measurePanel = app.CreateRibbonPanel(TabName,"Измерения — тест");
+            measurePanel.AddItem(Button("VKiPT_Measurement3D","Измерения\n3D",asm,typeof(Measurement3DCommand),"measure3d",
+                "Временные измерения на 3D-виде: расстояние между точками, размеры элемента и высота от пола АР до его нижней поверхности. Модель не изменяется."));
             var netActions=net.AddStackedItems(
                 Button("VKiPT_CopyInsert", "Копировать с врезкой", asm, typeof(CopyInsertCommand), "copyinsert",
                 "Копирование узла (тройник с заглушкой, арматура…) с врезкой в трубу по свободным соосным коннекторам: " + "в указанные места или по стояку на уровнях; тип системы и параметры — как у трубы."),
@@ -332,6 +335,8 @@ namespace VKiPT.Utilities.Loader
             app.ViewActivated -= PipeGapPreview.ViewActivated;
             app.ControlledApplication.DocumentChanged -= PipeGapPreview.DocumentChanged;
             PipeGapPreview.Stop();
+            try { if(AppDomain.CurrentDomain.GetData("VKiPT.Measure3D.Stop") is Action stopMeasure)stopMeasure(); }
+            catch(Exception ex){System.Diagnostics.Trace.WriteLine("WFAS measure shutdown: "+ex);}
             foreach (string key in new[] { "VKiPT.TasksApp", "VKiPT.VisApp" })
             {
                 try { (AppDomain.CurrentDomain.GetData(key) as IDisposable)?.Dispose(); }
@@ -353,6 +358,7 @@ namespace VKiPT.Utilities.Loader
         {
             [ViewNamingPanel] = "Разрезы, переименование видов и листов, нумерация листов и условные обозначения систем.",
             ["Связанные файлы"] = "Настройки связанных файлов.",
+            ["Измерения — тест"] = "Временные 3D-измерения между точками, размеры элементов и просвет над полом АР.",
             ["Сети — тест"] = "Экспериментальные инструменты: анализ сетей, нумерация стояков, автоизоляция и мультипостроение.",
             ["Сети"] = "Работа с трубопроводными сетями: копирование узлов с врезкой, изоляция труб, заполнение параметров, наследование отметки и копирование со смещением.",
             ["Экспорт вида"] = "Выгрузка активного вида (или выделенных в диспетчере проекта видов) в PDF и DWG без размещения на листе; " +
@@ -490,7 +496,7 @@ namespace VKiPT.Utilities.Loader
         internal static bool TestMode => AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.TestMode") is bool test && test;
         static bool _stopExperimental;
         static readonly HashSet<string> TestPanels = new HashSet<string>(StringComparer.Ordinal)
-        { "Связанные файлы", "Сети — тест", "Расстановка отверстий", "Оформление" };
+        { "Связанные файлы", "Сети — тест", "Расстановка отверстий", "Оформление", "Измерения — тест" };
         static ToolRegistry _toolsRegistry;
 
         static void InitializeToolsRegistry()
@@ -865,6 +871,12 @@ namespace VKiPT.Utilities.Loader
     public class SectionCommand : ProxyCommand
     {
         protected override string TargetType => "VKiPT.Utilities.SectionCommand";
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public class Measurement3DCommand : ProxyCommand
+    {
+        protected override string TargetType => "VKiPT.Utilities.Measurement3DCommand";
     }
 
     [Transaction(TransactionMode.ReadOnly)]

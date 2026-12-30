@@ -1,0 +1,36 @@
+using VKiPT.Utilities;
+int passed=0;
+void Check(bool ok,string name){if(!ok)throw new Exception("FAIL "+name);passed++;Console.WriteLine("PASS "+name);}
+MeasurePoint3 P(double x,double y,double z)=>new MeasurePoint3(x,y,z);
+var right=P(1,0,0);var up=P(0,0,1);var forward=P(0,1,0);var eye=P(0,-20,0);
+MeasurementDetachedLine L(MeasurePoint3 a,MeasurePoint3 b,int c=0,string t="")=>new MeasurementDetachedLine(a,b,c,t);
+List<MeasurementStroke> Draw(IEnumerable<MeasurementDetachedLine> lines,double scale=.01,bool perspective=false,MeasurePoint3? axis=null,MeasurePoint3? camera=null)
+    =>MeasurementGraphicPrimitives.Build(lines,right,up,axis??forward,camera??eye,scale,20,perspective);
+bool Equal(MeasurePoint3 a,MeasurePoint3 b)=>(a-b).Norm<1e-8;
+var a=P(10,20,30);var b=P(20,25,32);var line=L(a,b,2,"1234 мм");
+var drawn=Draw(new[]{line});
+Check(drawn.Count>5,"measured number rendered as vector strokes");
+Check(Equal(drawn[0].A,a)&&Equal(drawn[0].B,b),"actual segment endpoints are not moved by labels");
+Check(drawn.All(x=>x.Color==2&&x.A.IsFinite&&x.B.IsFinite),"floor color and all finite coordinates");
+Check(drawn.Skip(1).Take(4).Count()==4,"two endpoint crosses");
+Check(drawn.Skip(5).All(x=>Math.Abs(x.A.Y-x.B.Y)<1e-9),"label lies in the camera-facing plane");
+var plain=Draw(new[]{L(a,b)});
+Check(plain.Count==5,"no-label segment with four marker strokes");
+var contact=Draw(new[]{L(a,a,0,"0 мм")});
+Check(contact.Count>2&&contact.All(x=>(x.A-x.B).Norm>0),"zero clearance still draws a point marker and 0 label, no degenerate line");
+var bad=Draw(new[]{L(a,P(double.NaN,0,0)),L(a,P(double.PositiveInfinity,0,0)),L(a,b,5)});
+Check(bad.Count==0,"invalid coordinates and colors are dropped");
+Check(MeasurementGraphicPrimitives.Supported("ΔZ −123,5 мм")&&MeasurementGraphicPrimitives.Supported("1\u202f234.5 мм"),"numeric labels include delta signs decimal and narrow-space grouping");
+Check(!MeasurementGraphicPrimitives.Supported("Невозможно")&&!MeasurementGraphicPrimitives.Supported(new string('1',25)),"unsupported prose and oversize labels refused rather than misrepresented");
+Check(Draw(new[]{L(a,b,0,"Невозможно")}).Count==5,"unsupported label leaves accurate segment and markers");
+Check(Draw(new[]{line},scale:0).Count==1&&Draw(new[]{line},axis:P(0,0,0)).Count==1,"camera unavailable returns exact base segment only");
+var near=Draw(new[]{L(P(0,0,0),P(4,0,0),0,"100 мм")},.001,true);
+var far=Draw(new[]{L(P(0,20,0),P(4,20,0),0,"100 мм")},.001,true);
+Check(Math.Abs((far[1].B-far[1].A).Norm/(near[1].B-near[1].A).Norm-2)<1e-6,"perspective marker scales with camera distance");
+Check(Draw(new[]{L(P(0,-50,0),P(4,-50,0),0,"100 мм")},.001,true).Count==1,"behind-camera labels omitted");
+var farOrigin=Draw(new[]{L(P(100000000,100000000,100),P(100000000.1,100000000,101),1,"304.8 мм")});
+Check(farOrigin.Count>5&&farOrigin.All(x=>x.A.IsFinite&&x.B.IsFinite),"large shared coordinates retained as finite doubles");
+var stress=Draw(Enumerable.Repeat(L(a,b,1,new string('8',24)),1000));
+Check(stress.Count<=MeasurementGraphicPrimitives.MaximumStrokes&&stress.Count==MeasurementGraphicPrimitives.MaximumLines*(5+24*7),"bounded line/name/stroke counts under dense inputs");
+Check(stress.All(x=>(x.A-x.B).Norm>1e-10),"stress no zero-length native line primitive");
+Console.WriteLine($"TOTAL PASS {passed}");

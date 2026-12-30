@@ -21,5 +21,8 @@
     <Compile Include="../../src/Core/Sheets/ViewNamingRules.cs" Link="ViewNamingRules.cs"/>
     <Compile Include="../../src/Core/Sheets/SheetNamingRules.cs" Link="SheetNamingRules.cs"/>
     <Compile Include="../../src/Core/Sheets/SheetNamingPane.cs" Link="SheetNamingPane.cs"/>
+    <Compile Include="../../src/Core/Measure3D/MeasurementMath.cs" Link="MeasurementMath.cs"/>
+    <Compile Include="../../src/Core/Measure3D/MeasurementPanel.cs" Link="MeasurementPanel.cs"/>
+    <Compile Include="../../src/Loader/FluentRibbonIcons.cs" Link="FluentRibbonIcons.cs"/>
   </ItemGroup>
 </Project>

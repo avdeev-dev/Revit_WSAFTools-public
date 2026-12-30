@@ -65,6 +65,7 @@ namespace VKiPT.Utilities
             ["viewfilters"] = new[] { "M4,5 H28 L19,16 V26 L13,29 V16 Z", "M9,9 H23" },
             ["vispane"] = new[] { "M3,13 Q16,1 29,13 Q16,25 3,13 Z M16,9 A4,4 0 1 1 15.99,9 Z", "M7,25 H25 M12,22 V28" },
             ["ceiling"] = new[] { "M4,8 L16,3 L28,8 L16,13 Z M4,8 V13 L16,19 L28,13 V8 M4,21 L16,27 L28,21", "M16,19 V27" },
+            ["measure3d"] = new[] { "M4,24 L24,4 L29,9 L9,29 Z M8,20 L12,24 M13,15 L17,19 M18,10 L22,14 M23,5 L27,9", "M3,7 V15 M3,7 H11 M25,24 V29 H30" },
             ["network"] = new[] { "M6,16 H15 L25,6 M15,16 L25,26 M6,13 A3,3 0 1 1 5.99,13 Z M25,3 A3,3 0 1 1 24.99,3 Z M25,23 A3,3 0 1 1 24.99,23 Z", "M15,13 A3,3 0 1 1 14.99,13 Z" },
             ["docaudit"] = new[] { "M4,3 H22 V28 H4 Z M8,8 H18 M8,13 H18 M8,18 H13", "M22,18 A5,5 0 1 1 21.99,18 Z M25,27 L29,30" },
             ["alignlink"] = new[] { "M4,5 V27 M28,5 V27 M9,10 H23 M9,22 H23", "M12,13 L9,16 L12,19 M20,13 L23,16 L20,19 M9,16 H23" },
@@ -79,6 +80,7 @@ namespace VKiPT.Utilities
         {
             ["ceiling"] = "lowheight",
             ["network"] = "risers",
+            ["measure3d"] = "autodim",
             ["docaudit"] = "autotag",
             ["alignlink"] = "align",
             ["rollback"] = "repeat",
@@ -160,7 +162,7 @@ namespace VKiPT.Utilities
                 case "Экспорт вида": return "blue";
                 case "Выравнивание": return "red";
                 case "Зазоры": return "purple";
-                case "Вид": case "Фильтры видов": return "teal";
+                case "Вид": case "Фильтры видов": case "Измерения — тест": return "teal";
                 case "Условные обозначения": case "Оформление": case "Листы и виды": return "gold";
                 case "Расстановка отверстий": return "orange";
                 case "Инструменты": case "Связанные файлы": return "indigo";
