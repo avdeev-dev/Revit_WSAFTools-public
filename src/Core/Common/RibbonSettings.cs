@@ -58,6 +58,10 @@ namespace VKiPT.Utilities
             var root=new C.DockPanel{LastChildFill=true};
             var top=new C.StackPanel();
             top.Children.Add(d.Text("Отмеченные блоки и функции отображаются на вкладке плагина. Скрытие блока не сбрасывает выбор его отдельных функций. Переименование видов доступно в режиме «ВКиПТ» независимо от этих настроек, в том числе переименование листов.",13,d.Muted));
+            bool compactSupported=AppDomain.CurrentDomain.GetData(RibbonCaptionPolicy.ApplySlot) is Func<UIApplication,bool,string>;
+            var compact=d.Check("Компактная вкладка — 💧 вместо полного названия",RibbonSettingsPolicy.CompactTabEnabled(tipsSnapshot.Lines()));
+            compact.IsEnabled=compactSupported;compact.ToolTip="Меняет только отображаемый заголовок. Если Revit не сохранит доступ к командам, будет восстановлено полное название.";
+            top.Children.Add(compact);
             var buttons=new C.WrapPanel();
             var all=d.MakeButton("Все");var expand=d.MakeButton("Развернуть всё");var collapse=d.MakeButton("Свернуть всё");
             buttons.Children.Add(all);buttons.Children.Add(expand);buttons.Children.Add(collapse);top.Children.Add(buttons);
@@ -111,13 +115,13 @@ namespace VKiPT.Utilities
             };
             UpdateCount();d.SetBody(root);d.SetActions("Применить",()=>true);
             if(d.ShowDialog()!=true)return Result.Cancelled;
-            bool showTips=tips.IsChecked==true;
+            bool showTips=tips.IsChecked==true;bool compactTab=compact.IsChecked==true;
             var hiddenPanels=RibbonSettingsPolicy.Updated(savedPanels,groups.Select(g=>new KeyValuePair<string,bool>(g.Panel.Name,g.Box.IsChecked==true)));
             var hiddenItems=RibbonSettingsPolicy.Updated(savedItems,rows.Select(r=>new KeyValuePair<string,bool>(r.Item.Name,r.Box.IsChecked==true)));
             LocalSettingsFiles.Save(new[]{
                 new SettingsWrite(panelSnapshot,hiddenPanels),
                 new SettingsWrite(itemSnapshot,hiddenItems),
-                new SettingsWrite(tipsSnapshot,RibbonSettingsPolicy.UpdateTips(tipsSnapshot.Lines(),showTips))
+                new SettingsWrite(tipsSnapshot,compactSupported?RibbonSettingsPolicy.UpdateCompactTab(RibbonSettingsPolicy.UpdateTips(tipsSnapshot.Lines(),showTips),compactTab):RibbonSettingsPolicy.UpdateTips(tipsSnapshot.Lines(),showTips))
             });
             UiTips.ApplySaved(showTips,data.Application);
             // The pinned Loader owns ribbon mode/visibility. Don't bypass it in
@@ -129,6 +133,11 @@ namespace VKiPT.Utilities
             }
             catch(Exception ex)
             {TaskDialog.Show("Настройка ленты","Настройки сохранены, но изменить текущую ленту не удалось. При следующем запуске Revit они будут применены. "+ex.Message);}
+            if(compactSupported&&AppDomain.CurrentDomain.GetData(RibbonCaptionPolicy.ApplySlot) is Func<UIApplication,bool,string> applyCaption)
+            {
+                var outcome=applyCaption(data.Application,compactTab);
+                if(!string.IsNullOrEmpty(outcome))TaskDialog.Show("Настройка вкладки",outcome);
+            }
             return Result.Succeeded;
         }
         static void SetExpanded(Group group,bool open)

@@ -49,3 +49,12 @@ assert 'VKiPT.Utilities.RibbonSettingsPolicy.Migrate(hidden,items,true)' in l an
 assert 'name=="VKiPT_ViewNamingV2"' in r and 'panels.Any(p=>p.Name=="Листы и виды")' in r
 assert 'RibbonSettingsPolicy.cs' in read("src/Loader/VKiPT.Utilities.csproj")
 print("PASS: grouped Work panel shares legacy visibility migration and keeps rename available")
+
+caption=read("src/Loader/RibbonTabCaption.cs")
+assert 'RibbonCaptionPolicy.ApplySlot' in l and 'RibbonCaptionPolicy.ApplySlot' in r and 'CompactTabEnabled()' in l
+assert 'LocalSettingsFiles.Save' in r and r.index('LocalSettingsFiles.Save')<r.index('applyCaption(data.Application,compactTab)')
+assert 'controlled.GetRibbonPanels(RibbonCaptionPolicy.FullName)' in caption and 'ui.GetRibbonPanels(RibbonCaptionPolicy.FullName)' in caption and 'SamePanelSignature' in caption
+assert 'tab.Title=value' in caption and 'RestoreFull(' in caption and 'tab.Id=' not in caption and 'tab.Name=' not in caption and 'tab.IsVisible=' not in caption
+assert 'RibbonTabCaption.Find(App.TabName)' in read("src/Loader/QatFunctions.cs") and 'RibbonTabCaption.Find(tabName)' in read("src/Loader/RibbonTune.cs")
+assert 'CompactTabEnabled' in read("src/Core/Common/RibbonSettingsPolicy.cs") and 'RibbonCaptionPolicy.cs' in read("src/Loader/VKiPT.Utilities.csproj")
+print("PASS: optional native caption only, stable API panel roster and exact rollback, settings saved before apply, QAT identity")

@@ -303,6 +303,7 @@ namespace VKiPT.Utilities.Loader
                 QatFunctions.RefreshMode();
             };
             AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.Refresh", (Action)(() => ApplyHiddenPanels(app)));
+            AppDomain.CurrentDomain.SetData(RibbonCaptionPolicy.ApplySlot,(Func<UIApplication,bool,string>)((ui,compact)=>RibbonTabCaption.Apply(app,ui,compact)));
             app.Idling += StopExperimentalOnIdle;
             InitializeToolsRegistry();
             ApplyHiddenPanels(app);
@@ -324,6 +325,8 @@ namespace VKiPT.Utilities.Loader
             }
             app.Idling -= StopExperimentalOnIdle;
             AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.Refresh", null);
+            AppDomain.CurrentDomain.SetData(RibbonCaptionPolicy.ApplySlot,null);
+            RibbonTabCaption.RestoreOnShutdown();
             AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.ExperimentalReady", false);
             AppDomain.CurrentDomain.SetData("VKiPT.Ribbon.TestMode", false);
             app.Idling -= StartTasksAndCommandStripPump;
@@ -388,6 +391,17 @@ namespace VKiPT.Utilities.Loader
             return true;
         }
 
+        static bool CompactTabEnabled()
+        {
+            try
+            {
+                string path=UiIni;
+                if(!File.Exists(path))path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"VKiPT_Utilities","ui.ini");
+                return File.Exists(path)&&RibbonSettingsPolicy.CompactTabEnabled(File.ReadAllLines(path,System.Text.Encoding.UTF8));
+            }
+            catch{return false;}
+        }
+
         /// <summary>Запомнить подсказку кнопки (для переключения подсказок из ядра без перезапуска).</summary>
         internal static void RememberTip(string itemName, string tip)
         {
@@ -448,6 +462,15 @@ namespace VKiPT.Utilities.Loader
                 MultiToggle.RefreshIcons();
                 RibbonTune.KeepText(TabName); // Revit не должен прятать подписи кнопок плагина при нехватке ширины
                 QatFunctions.Init();          // выбранные функции плагина — на панели быстрого доступа
+                // Apply the persisted optional display title only after the actual native tab is ready.
+                try
+                {
+                    if(CompactTabEnabled()&&AppDomain.CurrentDomain.GetData(RibbonCaptionPolicy.ApplySlot) is Func<UIApplication,bool,string> caption)
+                    {
+                        var warning=caption(uiapp,true);if(!string.IsNullOrEmpty(warning))System.Diagnostics.Trace.WriteLine("WFAS ribbon caption: "+warning);
+                    }
+                }
+                catch(Exception ex){System.Diagnostics.Trace.WriteLine("WFAS ribbon caption: "+ex);}
                 try
                 {
                     var core = CoreLoader.Get();

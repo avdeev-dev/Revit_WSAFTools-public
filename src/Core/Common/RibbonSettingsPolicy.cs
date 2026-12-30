@@ -35,6 +35,13 @@ namespace VKiPT.Utilities
                 if(l.StartsWith("Tooltips\t",StringComparison.Ordinal))return !l.EndsWith("0",StringComparison.Ordinal);
             return true;
         }
+        internal static bool CompactTabEnabled(IEnumerable<string> lines)
+        {
+            // Fail closed on malformed or duplicate preference values.
+            var values=lines.Where(l=>l.StartsWith("CompactTab\t",StringComparison.Ordinal)).ToArray();
+            return values.Length==1&&values[0]=="CompactTab\t1";
+        }
+        internal static string[] UpdateCompactTab(IEnumerable<string> lines,bool enabled)=>lines.Where(l=>!l.StartsWith("CompactTab\t",StringComparison.Ordinal)).Concat(new[]{"CompactTab\t"+(enabled?"1":"0")}).ToArray();
         internal static string[] UpdateTips(IEnumerable<string> lines,bool enabled) =>
             lines.Where(l=>!l.StartsWith("Tooltips\t",StringComparison.Ordinal)).Concat(new[]{"Tooltips\t"+(enabled?"1":"0")}).ToArray();
     }

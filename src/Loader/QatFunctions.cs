@@ -113,7 +113,7 @@ namespace VKiPT.Utilities.Loader
         {
             try
             {
-                var tab = AW.ComponentManager.Ribbon?.Tabs.FirstOrDefault(t => t.Title == App.TabName || t.Id == App.TabName);
+                var tab = RibbonTabCaption.Find(App.TabName);
                 if (tab == null) return null;
                 foreach (var panel in tab.Panels)
                 {

@@ -11,6 +11,7 @@
     <Reference Include="System.Drawing"/>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all"/>
     <Compile Include="../../src/Core/Common/FluentPalette.cs" Link="FluentPalette.cs"/>
+    <Compile Include="../../src/Core/Common/RibbonCaptionPolicy.cs" Link="RibbonCaptionPolicy.cs"/>
     <Compile Include="../../src/Core/Common/FluentDialog.cs" Link="FluentDialog.cs"/>
     <Compile Include="../../src/Core/Tasks/ToastStackLayout.cs" Link="ToastStackLayout.cs"/>
     <Compile Include="../../src/Core/Common/FluentTable.cs" Link="FluentTable.cs"/>

@@ -17,7 +17,7 @@ namespace VKiPT.Utilities.Loader
         {
             try
             {
-                var tab = AW.ComponentManager.Ribbon?.Tabs.FirstOrDefault(t => t.Title == tabName || t.Id == tabName);
+                var tab = RibbonTabCaption.Find(tabName);
                 if (tab == null) return;
                 foreach (var panel in tab.Panels)
                     try { Walk(panel.Source?.Items); } catch { }
@@ -39,7 +39,7 @@ namespace VKiPT.Utilities.Loader
                     Active.Remove(buttonId);
                 }
                 if(!on||System.Windows.SystemParameters.HighContrast)return;
-                var tab=AW.ComponentManager.Ribbon?.Tabs.FirstOrDefault(t=>t.Title==tabName||t.Id==tabName);
+                var tab=RibbonTabCaption.Find(tabName);
                 if(tab==null)return;
                 var matches=tab.Panels.SelectMany(p=>Find(p.Source?.Items,buttonId)).Distinct().ToArray();
                 if(matches.Length!=1)return;

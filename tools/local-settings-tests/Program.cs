@@ -28,6 +28,21 @@ internal static class Program
             Check(!RibbonSettingsPolicy.TipsEnabled(new SettingsSnapshot(tips,legacy).Lines()),"canonical wins over legacy");
             Check(!RibbonSettingsPolicy.TipsEnabled(new[]{"Tooltips\t0","Tooltips\t1"}),"loader first matching prefix semantics preserved");
             Check(RibbonSettingsPolicy.UpdateTips(new[]{"Tooltips\t0","Other","Tooltips\t1"},false).SequenceEqual(new[]{"Other","Tooltips\t0"}),"duplicate tooltip records normalized");
+            Check(!RibbonSettingsPolicy.CompactTabEnabled(Array.Empty<string>()),"compact tab defaults to full name");
+            Check(RibbonSettingsPolicy.CompactTabEnabled(new[]{"Other","CompactTab\t1"})&&!RibbonSettingsPolicy.CompactTabEnabled(new[]{"CompactTab\t1","CompactTab\t0"})&&!RibbonSettingsPolicy.CompactTabEnabled(new[]{"CompactTab\t11"}),"compact preference requires one exact enabled record");
+            var compact=RibbonSettingsPolicy.UpdateCompactTab(RibbonSettingsPolicy.UpdateTips(new[]{"Tooltips\t0","Other","CompactTab\t0","CompactTab\t1"},true),true);
+            Check(compact.SequenceEqual(new[]{"Other","Tooltips\t1","CompactTab\t1"}),"atomic combined tooltip and tab preference preserves unrelated record");
+            Check(RibbonSettingsPolicy.UpdateTips(compact,false).Contains("CompactTab\t1"),"tooltip-only update preserves compact preference");
+            Check(RibbonCaptionPolicy.SamePanelSignature(new[]{"A","B"},new[]{"B","A"})&&!RibbonCaptionPolicy.SamePanelSignature(new[]{"A","B"},new[]{"B"})&&!RibbonCaptionPolicy.SamePanelSignature(new[]{"A","A"},new[]{"A","A"}),"canonical ribbon signature exact and unambiguous");
+            string title=RibbonCaptionPolicy.FullName;int writes=0;
+            void SetTitle(string t){title=t;writes++;}
+            Check(RibbonCaptionPolicy.Apply(true,()=>title,SetTitle,()=>true)==""&&title==RibbonCaptionPolicy.Drop&&writes==1,"native caption toggle only writes display glyph");
+            Check(RibbonCaptionPolicy.Apply(false,()=>title,SetTitle,()=>true)==""&&title==RibbonCaptionPolicy.FullName,"full title restored by setting");
+            Check(RibbonCaptionPolicy.Apply(true,()=>title,SetTitle,()=>title==RibbonCaptionPolicy.FullName).Length>0&&title==RibbonCaptionPolicy.FullName,"canonical API lookup failure rolls back compact caption");
+            title="Другой плагин";writes=0;Check(RibbonCaptionPolicy.Apply(true,()=>title,SetTitle,()=>true).Length>0&&writes==0,"foreign title never altered");
+            title=RibbonCaptionPolicy.FullName;writes=0;Check(RibbonCaptionPolicy.Apply(true,()=>title,SetTitle,()=>false).Length>0&&writes==0,"unverified original panel roster never altered");
+            void FaultyTitle(string t){title=t;if(t==RibbonCaptionPolicy.Drop)throw new IOException("injected setter after write");}
+            Check(RibbonCaptionPolicy.Apply(true,()=>title,FaultyTitle,()=>true).Length>0&&title==RibbonCaptionPolicy.FullName,"setter fault after write rolls back exact original title");
             var panels=new HashSet<string>(new[]{"Мультилента","Найти выбранное","Поворот элемента по оси","Старая панель"});
             var items=new HashSet<string>(new[]{"VKiPT_MultiStrip","Unknown"});
             RibbonSettingsPolicy.Migrate(panels,items);
