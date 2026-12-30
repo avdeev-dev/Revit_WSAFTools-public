@@ -188,9 +188,9 @@ namespace VKiPT.Utilities.Loader
             AutoGapButton=gapTools[0] as PushButton;
             var previewTools=gaps.AddStackedItems(
                 Button("VKiPT_PipeGapPreview", "Отображение зазора", asm, typeof(PipeGapPreviewCommand), "gappreview",
-                    "Временное измерение межосевого расстояния в проекции активного плана при перетаскивании предварительно выделенной трубы."),
+                    "Живой зазор в проекции плана или разреза при перетаскивании предварительно выделенной трубы."),
                 Button("VKiPT_PipeGapPreviewSettings", "Настройки отображения зазора…", asm, typeof(PipeGapPreviewSettingsCommand), "settings",
-                    "Максимальное межосевое расстояние поиска ближайшей трубы."));
+                    "Радиус поиска, чистый или межосевой зазор, связанные модели."));
             PipeGapPreview.Button = previewTools[0] as PushButton;
             PipeGapPreview.Init();
 
@@ -288,6 +288,8 @@ namespace VKiPT.Utilities.Loader
             else { Update2Boundary.Register(); app.Idling += Update2Boundary.OnIdle; }
             app.Idling += PipeGapPreview.OnIdle;
             app.ViewActivated += PipeGapPreview.ViewActivated;
+            app.SelectionChanged += PipeGapPreview.SelectionChanged;
+            app.ControlledApplication.DocumentClosing += PipeGapPreview.DocumentClosing;
             app.ControlledApplication.DocumentChanged += PipeGapPreview.DocumentChanged;
 
 
@@ -335,6 +337,8 @@ namespace VKiPT.Utilities.Loader
             Update2Boundary.Unregister();
             app.Idling -= PipeGapPreview.OnIdle;
             app.ViewActivated -= PipeGapPreview.ViewActivated;
+            app.SelectionChanged -= PipeGapPreview.SelectionChanged;
+            app.ControlledApplication.DocumentClosing -= PipeGapPreview.DocumentClosing;
             app.ControlledApplication.DocumentChanged -= PipeGapPreview.DocumentChanged;
             PipeGapPreview.Stop();
             try { if(AppDomain.CurrentDomain.GetData("VKiPT.Measure3D.Stop") is Action stopMeasure)stopMeasure(); }

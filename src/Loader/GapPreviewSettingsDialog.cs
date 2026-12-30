@@ -8,10 +8,10 @@ using System.Windows.Media;
 
 namespace VKiPT.Utilities.Loader
 {
-    // Only the settings dialog is WPF. The transparent, non-activating preview overlay is unchanged.
+    // Fluent settings for the detached WPF live preview.
     internal static class GapPreviewSettingsDialog
     {
-        internal static bool TryShow(IntPtr owner,string title,double current,out double distance)
+        internal static bool TryShow(IntPtr owner,string title,double current,bool axis,bool links,out double distance,out bool axisOnly,out bool includeLinks)
         {
             var palette=FluentPaletteFactory.Make(App.Dark);
             bool hc=SystemParameters.HighContrast;
@@ -31,7 +31,7 @@ namespace VKiPT.Utilities.Loader
             var panel=new StackPanel{Margin=new Thickness(16)};
             window.Content=panel;
             TextBlock Label(string value,Brush color)=>new TextBlock{Text=value,Foreground=color,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)};
-            panel.Children.Add(Label("Максимальное межосевое расстояние поиска, мм",ink));
+            panel.Children.Add(Label("Максимальный зазор поиска, мм",ink));
             var field=new TextBox{MinHeight=32,VerticalContentAlignment=VerticalAlignment.Center,Text=current.ToString("0.#",CultureInfo.CurrentCulture)};
             StripFluentStyle.StyleSearch(field,card,ink,border,accent);
             var row=new DockPanel{LastChildFill=true,Margin=new Thickness(0,0,0,10)};
@@ -59,7 +59,10 @@ namespace VKiPT.Utilities.Loader
             DockPanel.SetDock(decrease,Dock.Right);row.Children.Add(decrease);
             row.Children.Add(field);panel.Children.Add(row);
             field.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Up||e.Key==Key.Down){Step(e.Key==Key.Up?100:-100);e.Handled=true;}};
-            panel.Children.Add(Label("Измеряется расстояние между осями в проекции активного плана, не чистый просвет между наружными поверхностями. Значение обновляется по положению курсора при перетаскивании.",muted));
+            var axes=new CheckBox{Content="Межосевое расстояние вместо чистого зазора",IsChecked=axis,Foreground=ink,Margin=new Thickness(0,4,0,8)};
+            var linked=new CheckBox{Content="Учитывать видимые связанные модели",IsChecked=links,Foreground=ink,Margin=new Thickness(0,0,0,8)};
+            panel.Children.Add(axes);panel.Children.Add(linked);
+            panel.Children.Add(Label("Выделите прямую трубу, затем перетащите её за тело на плане или разрезе. Зазоры до прямых инженерных трасс (и стен на плане) показываются с двух сторон. Значение приблизительное: в проекции вида, с учётом наружного профиля и изоляции, без изменения модели.",muted));
             var error=Label("Введите расстояние от 10 до 100 000 мм.",ink);
             error.Visibility=Visibility.Collapsed;panel.Children.Add(error);
             var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
@@ -69,7 +72,7 @@ namespace VKiPT.Utilities.Loader
             ok.Click+=(s,e)=>{if(!Parse(out double value)){error.Visibility=Visibility.Visible;field.Focus();return;}result=Math.Round(value,1);window.DialogResult=true;};
             field.TextChanged+=(s,e)=>error.Visibility=Visibility.Collapsed;
             window.Loaded+=(s,e)=>{field.Focus();field.SelectAll();};
-            bool accepted=window.ShowDialog()==true;distance=result;return accepted;
+            bool accepted=window.ShowDialog()==true;distance=result;axisOnly=accepted?axes.IsChecked==true:axis;includeLinks=accepted?linked.IsChecked==true:links;return accepted;
         }
     }
 }

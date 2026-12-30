@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net8.0</TargetFramework><OutputType>Exe</OutputType><LangVersion>latest</LangVersion></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Shared/PipeSpacingGeometry.cs" Link="PipeSpacingGeometry.cs"/>
+    <Compile Include="../../src/Shared/PipeGapProjection.cs" Link="PipeGapProjection.cs"/>
+  </ItemGroup>
+</Project>

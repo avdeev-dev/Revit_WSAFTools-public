@@ -90,9 +90,20 @@ if "var other=p.Mid.Dot(n)" in geometry:
     raise SystemExit("Gap preview still measures between segment midpoints")
 if "double otherFraction=(t-p.A.Dot(u))/otherAlong;" not in geometry:
     raise SystemExit("Gap preview is not measuring at the cursor station")
-if "G.Nearest(moved,f.Others,f.Model(cursor),_max/Foot,out var m)" not in preview:
-    raise SystemExit("Cursor preview no longer calls shared nearest-axis geometry")
-print("PASS: preview measures local axis distance at cursor station")
+renderer = read("src/Loader/GapPreviewRenderer.cs")
+projection = read("src/Shared/PipeGapProjection.cs")
+assert "P.Nearest(moved,f.Others,f.Model(cursor),f.Maximum,f.AxisOnly)" in renderer
+assert "Dispatcher.Run()" in renderer and "ApartmentState.STA" in renderer
+assert "Autodesk.Revit" not in renderer and "System.Windows.Forms" not in renderer
+assert "ViewPlan||v is ViewSection" in preview and "SelectionChanged" in preview
+assert "f.At" not in renderer and "Clock.ElapsedMilliseconds-f.At" not in preview
+assert "RBS_PIPE_OUTER_DIAMETER" in preview and "InsulationLiningBase.GetInsulationIds" in preview
+assert "new FilteredElementCollector(doc,v.Id,link.Id)" in preview
+assert "new BoundingBoxIntersectsFilter(search)" in preview
+assert "GapPreviewNative.Styles" in renderer and "UsesPerPixelOpacity=true" in renderer
+assert "TransactionMode.ReadOnly" in preview and "new Transaction(" not in preview
+assert "Math.Max(0,lo-offset)" in projection
+print("PASS: live detached two-sided projected surface clearance, plan/section, native scope, no input or model mutation")
 
 if "foreach(var it in p.GetItems())" not in qat_settings or "it is PulldownButton" not in qat_settings:
     raise SystemExit("QAT settings no longer enumerate direct panel buttons")

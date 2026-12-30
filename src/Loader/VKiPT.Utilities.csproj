@@ -52,6 +52,7 @@
     <Compile Include="..\Shared\ToolsRegistry.cs" Link="Shared\ToolsRegistry.cs" />
     <Compile Include="..\Shared\ToolsRegistryCatalog.cs" Link="Shared\ToolsRegistryCatalog.cs" />
     <Compile Include="..\Shared\PipeSpacingGeometry.cs" Link="Shared\PipeSpacingGeometry.cs" />
+    <Compile Include="..\Shared\PipeGapProjection.cs" Link="Shared\PipeGapProjection.cs" />
     <Compile Include="..\Shared\InheritElevationActivationGate.cs" Link="Shared\InheritElevationActivationGate.cs" />
     <Compile Include="..\Shared\VersionSnapshots.cs" Link="Shared\VersionSnapshots.cs" />
     <Compile Include="..\Shared\MetadataWorkerPackage.cs" Link="Shared\MetadataWorkerPackage.cs" />
