@@ -458,7 +458,7 @@ namespace VKiPT.Utilities
                 button.IsEnabled=enabled;
                 button.ToolTip=MeasurementShortcutPolicy.Caption((int)button.Tag,false)+
                     " — ЛКМ: измерить с сохранёнными настройками. ПКМ: настройки."+
-                    (enabled?"":"\nОткройте активный 3D-вид проекта в режиме «Тест» или дождитесь окончания операции.");
+                    (enabled?"":"\nОткройте активный 3D-вид проекта в режиме «ВКиПТ» или дождитесь окончания операции.");
             }
         }
         private void UpdateTemporaryViewButton()
@@ -567,8 +567,8 @@ namespace VKiPT.Utilities
             {
                 foreach(var key in groups.Keys)choices[key]=VisibilityGroupLabel(key);
                 if(CommandStripSession.Enabled){choices["quick-systems"]="Системы";choices["quick-favorites"]="Избранные команды";choices["quick-views"]="Избранные виды";choices["quick-context"]="Контекст выделения";}
-                choices[MeasurementShortcutPolicy.TwoPoints]=MeasurementShortcutPolicy.TwoPointsLabel+" (режим «Тест»)";
-                choices[MeasurementShortcutPolicy.Floor]=MeasurementShortcutPolicy.FloorLabel+" (режим «Тест»)";
+                choices[MeasurementShortcutPolicy.TwoPoints]=MeasurementShortcutPolicy.TwoPointsLabel;
+                choices[MeasurementShortcutPolicy.Floor]=MeasurementShortcutPolicy.FloorLabel;
                 choices["temporary-view"]="Временный вид";
                 choices["vis-settings"]="Настройки видимости";
             }

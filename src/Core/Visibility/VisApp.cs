@@ -73,13 +73,13 @@ namespace VKiPT.Utilities
 
         private bool _measurementPending;
         internal static bool MeasurementShortcutsVisible()=>MeasurementShortcutPolicy.Visible(
-            CommandStripSession.Enabled,ExperimentalMode.Enabled,Permissions.Allowed("Measurement3D"));
+            CommandStripSession.Enabled,CommandStripSession.MainMode,Permissions.Allowed("Measurement3D"));
         internal bool MeasurementShortcutReady()=>MeasurementShortcutPolicy.CanStart(
             MeasurementShortcutsVisible(),!_disposed&&!_stripDirty&&_stripSnapshot?.MeasurementView==true,_measurementPending);
         internal string RunMeasurementShortcut(int mode,bool settings,Func<bool> stillRequested)
         {
             if(!MeasurementShortcutPolicy.KnownMode(mode)||!MeasurementShortcutReady()||stillRequested==null||!stillRequested())
-                return "Измерения доступны на активном 3D-виде проекта в режиме «Тест».";
+                return "Измерения доступны на активном 3D-виде проекта в режиме «ВКиПТ».";
             var expected=_stripSnapshot;_measurementPending=true;
             bool SameContext(UIApplication app)
             {

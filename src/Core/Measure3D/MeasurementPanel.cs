@@ -38,8 +38,8 @@ namespace VKiPT.Utilities
             guide=d.Text("Укажите две точки на поверхностях в 3D-виде.",12,d.Muted);guide.Margin=new Thickness(4);top.Children.Add(guide);
             options=new StackPanel();pointOptions=new StackPanel();dimensionOptions=new StackPanel();elementOptions=new StackPanel();floorOptions=new StackPanel();
             free=d.Check("Свободное измерение (без ортогональности)",false);pointOptions.Children.Add(free);
-            Label(pointOptions,"Направление ортогонального измерения");
-            directions=FluentTable.Combo(d,new[]{"Авто (ось X/Y/Z)","Горизонталь (ось X или Y)","Вертикаль Z","Ось X","Ось Y"});directions.SelectedIndex=0;
+            Label(pointOptions,"Направление перпендикуляра к второй опоре");
+            directions=FluentTable.Combo(d,new[]{"Авто (точный перпендикуляр)","Только горизонтальный","Только вертикальный Z","Только по X","Только по Y"});directions.SelectedIndex=0;
             pointOptions.Children.Add(directions);free.Checked+=(s,e)=>directions.IsEnabled=false;free.Unchecked+=(s,e)=>directions.IsEnabled=true;options.Children.Add(pointOptions);
             Label(dimensionOptions,"Направление размера");
             dimensionDirection=FluentTable.Combo(d,new[]{"Горизонтальный размер","Вертикальный размер"});dimensionDirection.SelectedIndex=0;
@@ -85,7 +85,7 @@ namespace VKiPT.Utilities
             elementOptions.Visibility=Visibility.Visible;
             floorOptions.Visibility=mode==2?Visibility.Visible:Visibility.Collapsed;
             refresh.Visibility=mode==2?Visibility.Visible:Visibility.Collapsed;
-            guide.Text=mode==0?"Укажите две точки на поверхностях. По умолчанию — замер строго вдоль одной оси X, Y или Z модели.":mode==1?"Укажите две опорные грани/линии или точки рядом с элементами. Размер будет размещён локально, в выбранном направлении. При поддерживаемой привязке создаётся штатный размер Revit на локальной плоскости; иначе показывается временный размер.":"Укажите точку на элементе. Измеряется вертикальный просвет до верхней поверхности пола АР или плиты КР ниже элемента.";
+            guide.Text=mode==0?"Укажите точку на первом элементе, затем поверхность или ребро второй опоры. В ортогональном режиме угол к второй опоре равен 90°. Свободный режим измеряет две выбранные точки.":mode==1?"Укажите две опорные грани/линии или точки рядом с элементами. Размер будет размещён локально, в выбранном направлении. При поддерживаемой привязке создаётся штатный размер Revit на локальной плоскости; иначе показывается временный размер.":"Укажите точку на элементе. Измеряется вертикальный просвет до верхней поверхности пола АР или плиты КР ниже элемента.";
             begin.Content=mode==0?"Выбрать две точки":mode==1?"Поставить размер":"Измерить высоту";UpdateButtons();
         }
         bool Structural=>structural.IsChecked==true;

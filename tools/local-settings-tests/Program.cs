@@ -55,6 +55,16 @@ internal static class Program
             Check(mergedItems.SetEquals(new[]{"VKiPT_SectionMenu","VKiPT_SystemLegend","Unknown"}),"old section/legend visibility preserved independently; rename always available");
             RibbonSettingsPolicy.Migrate(mergedPanels,mergedItems,true);
             Check(mergedItems.SetEquals(new[]{"VKiPT_SectionMenu","VKiPT_SystemLegend","Unknown"}),"merged ribbon migration is idempotent");
+            var measurementPanels=new HashSet<string>(new[]{"Измерения — тест","Сети — тест"},StringComparer.Ordinal);
+            var measurementItems=new HashSet<string>(new[]{"VKiPT_FindSelected"},StringComparer.Ordinal);
+            RibbonSettingsPolicy.MigrateMeasurement(measurementPanels,measurementItems);
+            Check(measurementPanels.SetEquals(new[]{"Сети — тест"})&&measurementItems.SetEquals(new[]{"VKiPT_FindSelected","VKiPT_Measurement3D"}),"promoted measurement panel hide migrates only its item; other panels and buttons preserved");
+            RibbonSettingsPolicy.MigrateMeasurement(measurementPanels,measurementItems);
+            Check(measurementItems.Count==2&&!measurementPanels.Contains("Инструменты"),"promoted measurement migration idempotent and does not hide shared Tools");
+            var measurementShown=new HashSet<string>();
+            RibbonSettingsPolicy.MigrateMeasurement(new HashSet<string>(),measurementShown);
+            Check(measurementShown.Count==0,"promoted measurement defaults visible");
+
             var updated=RibbonSettingsPolicy.Updated(items,new[]{new KeyValuePair<string,bool>("VKiPT_FindSelected",true),new KeyValuePair<string,bool>("New",false)});
             Check(!updated.Contains("VKiPT_FindSelected")&&updated.Contains("Unknown")&&updated.Contains("New"),"only displayed keys edited");
             File.WriteAllText(p,"old panels");File.WriteAllText(i,"old items");

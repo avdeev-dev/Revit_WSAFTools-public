@@ -23,6 +23,13 @@ registry_source = (root / "src/Shared/ToolsRegistryCatalog.cs").read_text(encodi
 experimental = re.search(r'Experimental\s*=\s*new HashSet<string>[^;]*;', registry_source, re.S)
 if not experimental or '"SystemLegend"' in experimental.group(0):
     raise SystemExit("SystemLegend must be a working tool, not Experimental")
+# Promoted measurement retains native ID and is registered only in shared Work Tools.
+assert 'CreateRibbonPanel(TabName,"Измерения — тест")' not in app_source
+assert '"Измерения — тест"' not in test_panels.group(0) and '"Measurement3D"' not in experimental.group(0)
+assert app_source.count('Button("VKiPT_Measurement3D"')==1 and 'tk.AddItem(Button("VKiPT_Measurement3D"' in app_source
+assert 'if(id=="VKiPT_Measurement3D")return true;' in app_source
+assert 'protected override string TargetType => "VKiPT.Utilities.Measurement3DCommand";' in app_source
+print("PASS promoted Work measurement, same native button/proxy identity and Test visibility gate")
 # Retired Fish must not register in either mode, even through stale shortcuts.
 assert 'CreateRibbonPanel(TabName, "Рыба для схем")' not in app_source
 assert 'Button("VKiPT_Fish"' not in app_source

@@ -100,9 +100,6 @@ namespace VKiPT.Utilities.Loader
             testNet.AddItem(Button("VKiPT_GwsLength", "Расчёт длины ГВС\nот шахты", asm, typeof(GwsLengthCommand), "risers",
                     "Экспериментальная проверка длины ГВС от выбранных шахт до сантехнических приборов в том же лоте. " +
                     "Учитываются УЧП, низ перекрытия КР, высоты подключения, предел 12 м и обход конструктивных препятствий."));
-            RibbonPanel measurePanel = app.CreateRibbonPanel(TabName,"Измерения — тест");
-            measurePanel.AddItem(Button("VKiPT_Measurement3D","Измерения\n3D",asm,typeof(Measurement3DCommand),"measure3d",
-                "Временные измерения на 3D-виде: расстояние между точками, размеры элемента и высота от пола АР до его нижней поверхности. Модель не изменяется."));
             var netActions=net.AddStackedItems(
                 Button("VKiPT_CopyInsert", "Копировать с врезкой", asm, typeof(CopyInsertCommand), "copyinsert",
                 "Копирование узла (тройник с заглушкой, арматура…) с врезкой в трубу по свободным соосным коннекторам: " + "в указанные места или по стояку на уровнях; тип системы и параметры — как у трубы."),
@@ -283,6 +280,8 @@ namespace VKiPT.Utilities.Loader
             tk.AddStackedItems(
                 Button("VKiPT_MultiStripSettings","Настройки мультиленты",asm,typeof(MultiStripSettingsCommand),"settings","Размер, положение, режим списков и видимые кнопки обеих лент."),
                 Button("VKiPT_FindSelected","Найти выбранное",asm,typeof(FindSelectedCommand),"findsel","Выделите элемент (в том числе элемент связи) — активный вид приблизится к нему, вид не переключается."));
+            tk.AddItem(Button("VKiPT_Measurement3D","Измерения\n3D",asm,typeof(Measurement3DCommand),"measure3d",
+                "Измерения на 3D-виде: две точки, локальные размеры и высота от пола АР или плиты КР. Две точки и высота не меняют модель; режим размеров может создать штатную аннотацию Revit."));
             AppDomain.CurrentDomain.SetData("VKiPT.CommandStrip.Enabled",commandStrip);
             app.Idling += StartTasksAndCommandStripPump;
             if(!Update2Boundary.Active) app.Idling += HotUpdateQueue.OnIdle;
@@ -361,7 +360,6 @@ namespace VKiPT.Utilities.Loader
         {
             [ViewNamingPanel] = "Разрезы, переименование видов и листов, нумерация листов и условные обозначения систем.",
             ["Связанные файлы"] = "Настройки связанных файлов.",
-            ["Измерения — тест"] = "Временные 3D-измерения между точками, размеры элементов и просвет над полом АР.",
             ["Сети — тест"] = "Экспериментальные инструменты: анализ сетей, нумерация стояков, автоизоляция и мультипостроение.",
             ["Сети"] = "Работа с трубопроводными сетями: копирование узлов с врезкой, изоляция труб, заполнение параметров, наследование отметки и копирование со смещением.",
             ["Экспорт вида"] = "Выгрузка активного вида (или выделенных в диспетчере проекта видов) в PDF и DWG без размещения на листе; " +
@@ -369,7 +367,7 @@ namespace VKiPT.Utilities.Loader
             ["Выравнивание"] = "Выравнивание труб по связям; поворот плана, рамки 3D-вида и элементов вокруг оси.",
             ["Расстановка отверстий"] = "Боксы отверстий в местах пересечения сетей с конструкциями связей КР и АР: зазоры (в т.ч. по ЗнП), ориентация по конструкции, объединение, шахты.",
             ["Оформление"] = "Оформление планов: марки и размеры на виде, выравнивание марок, размещение видов на листах и переименование.",
-            ["Инструменты"] = "Ленты задач и видимости, общие настройки мультиленты и приближение к выбранным элементам.",
+            ["Инструменты"] = "Ленты задач и видимости, настройки мультиленты, приближение к выбранным элементам и измерения в 3D-виде.",
             ["Зазоры"] = "Задание, автоматическое выставление и отображение межосевого расстояния труб.",
             ["Фильтры видов"] = "Видимость связей и категорий, 10 быстрых кнопок с настройками вида, быстрое создание фильтров видов.",
             ["Задачи"] = "Личные и общие задачи со сроками и напоминаниями, с привязкой к видам, листам и элементам модели.",
@@ -519,7 +517,7 @@ namespace VKiPT.Utilities.Loader
         internal static bool TestMode => AppDomain.CurrentDomain.GetData("VKiPT.Ribbon.TestMode") is bool test && test;
         static bool _stopExperimental;
         static readonly HashSet<string> TestPanels = new HashSet<string>(StringComparer.Ordinal)
-        { "Связанные файлы", "Сети — тест", "Расстановка отверстий", "Оформление", "Измерения — тест" };
+        { "Связанные файлы", "Сети — тест", "Расстановка отверстий", "Оформление" };
         static ToolRegistry _toolsRegistry;
 
         static void InitializeToolsRegistry()
@@ -541,6 +539,9 @@ namespace VKiPT.Utilities.Loader
 
         private static bool MainOnlyMultiribbonControl(string id)
         {
+            // Measurement keeps its native command identity after moving
+            // from Test to the shared Tools panel; only Work can expose it.
+            if(id=="VKiPT_Measurement3D")return true;
 #if REVIT2024
             return id=="VKiPT_Tasks"||id=="VKiPT_VisPane"||id=="VKiPT_MultiStripSettings";
 #else
@@ -588,6 +589,7 @@ namespace VKiPT.Utilities.Loader
             var items=Hidden("ribbon_hidden_items.txt");
             // Shared migration preserves independent hiding of the old panels.
             VKiPT.Utilities.RibbonSettingsPolicy.Migrate(hidden,items,true);
+            VKiPT.Utilities.RibbonSettingsPolicy.MigrateMeasurement(hidden,items);
             string namingState="Панель не найдена";
             try { if(_viewNamingFallback!=null)_viewNamingFallback.Visible=!TestMode; }
             catch(Exception ex){System.Diagnostics.Trace.WriteLine("WFAS naming fallback: "+ex);}

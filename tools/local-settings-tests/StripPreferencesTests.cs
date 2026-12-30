@@ -22,9 +22,9 @@ internal static class StripPreferencesTests
             check(empty.Hidden.SetEquals(new[]{"quick-commands","quick-links","quick-favorites"}),"strip unavailable controls remain hidden");
             // Optional shortcut visibility uses stable IDs and never
             // persists a temporary Work/Test gate as a user preference.
-            check(!empty.Hidden.Contains(MeasurementShortcutPolicy.TwoPoints)&&!empty.Hidden.Contains(MeasurementShortcutPolicy.Floor),"measurement shortcuts visible by default when Test is ready");
+            check(!empty.Hidden.Contains(MeasurementShortcutPolicy.TwoPoints)&&!empty.Hidden.Contains(MeasurementShortcutPolicy.Floor),"measurement shortcuts visible by default in Work");
             check(!MeasurementShortcutPolicy.Visible(true,false,true)&&!MeasurementShortcutPolicy.Visible(false,true,true)&&
-                !MeasurementShortcutPolicy.Visible(true,true,false)&&MeasurementShortcutPolicy.Visible(true,true,true),"measurement shortcuts gate strip, Test readiness and permissions independently");
+                !MeasurementShortcutPolicy.Visible(true,true,false)&&MeasurementShortcutPolicy.Visible(true,true,true),"measurement shortcuts gate strip, Work mode and permissions independently");
             check(!MeasurementShortcutPolicy.CanStart(false,true,false)&&!MeasurementShortcutPolicy.CanStart(true,false,false)&&
                 !MeasurementShortcutPolicy.CanStart(true,true,true)&&MeasurementShortcutPolicy.CanStart(true,true,false),"measurement shortcuts reject invalid or busy active view");
             check(MeasurementShortcutPolicy.KnownMode(0)&&MeasurementShortcutPolicy.KnownMode(2)&&

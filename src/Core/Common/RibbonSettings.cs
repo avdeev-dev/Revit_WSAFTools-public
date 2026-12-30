@@ -54,6 +54,8 @@ namespace VKiPT.Utilities
             var savedPanels=new HashSet<string>(panelSnapshot.Lines(),StringComparer.Ordinal);
             var savedItems=new HashSet<string>(itemSnapshot.Lines(),StringComparer.Ordinal);
             RibbonSettingsPolicy.Migrate(savedPanels,savedItems,panels.Any(p=>p.Name=="Листы и виды"));
+            if(panels.Any(p=>p.Name=="Инструменты"&&p.GetItems().Any(it=>it.Name=="VKiPT_Measurement3D")))
+                RibbonSettingsPolicy.MigrateMeasurement(savedPanels,savedItems);
             var d=new FluentDialog(data.Application.MainWindowHandle,"Настройка ленты — "+VersionInfo.Full,650,740,470,440);
             var root=new C.DockPanel{LastChildFill=true};
             var top=new C.StackPanel();

@@ -60,7 +60,7 @@ print("PASS: link type, explicit workset settings, pending guard, wrapped names;
 assert 'advancedMenus=CommandStripSession.Enabled;' in strip
 assert 'if(advancedMenus)' in strip and 'QuickVisibilityMenu(true)' in strip
 assert 'AddMenu(row,"Группы связей ▾"' not in strip and 'if(!hoverMenus||pinned||closed||!IsEnabled)return;' in strip
-assert 'if(advancedMenus!=CommandStripSession.Enabled)' in strip
+assert 'if(advancedMenus!=CommandStripSession.Enabled||measurementAvailable!=VisApp.MeasurementShortcutsVisible()){CloseMenu();RenderTasks();RenderVisibility();}' in strip
 assert 'RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM' in app and 'InsulationLiningBase' in app
 assert 'RequireQuickVisibility();' in app and 'Bridge.TryRun(app=>' in app
 assert 'v.IsolateElementsTemporary(ids)' not in app and 'v.HideElementsTemporary(ids)' not in app

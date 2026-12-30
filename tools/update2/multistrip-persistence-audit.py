@@ -394,7 +394,7 @@ print("PASS: bounded context recovery, actual presentation readiness, guarded na
 # 4.8.51: direct measurement bridge in the existing active-strip service.
 vis=read("src/Core/Visibility/VisApp.cs")
 shortcut=vis[vis.index("internal string RunMeasurementShortcut("):vis.index("public static VisApp Ensure(")]
-assert "ExperimentalMode.Enabled,Permissions.Allowed(\"Measurement3D\")" in vis
+assert "CommandStripSession.MainMode,Permissions.Allowed(\"Measurement3D\")" in vis
 assert "s.MeasurementView=v is View3D&&!v.IsTemplate&&!doc.IsFamilyDocument;" in vis
 assert "SourceViewUid==view.UniqueId" in shortcut and "Equals(expected.SourceDocument,doc)" in shortcut
 assert shortcut.index("Bridge.TryRun(app=>")<shortcut.index("SuspendAdaptiveForNativeOperation()")<shortcut.index("MeasurementSession.RunShortcut(app,mode,settings)")
@@ -403,4 +403,4 @@ assert "MeasurementShortcutPolicy.TwoPoints" in strip and "MeasurementShortcutPo
 assert "adaptiveCompact?row:visibilityActions" in strip and "StartMeasurement(mode,false)" in strip and "StartMeasurement(mode,true)" in strip
 assert "measurementAvailable!=VisApp.MeasurementShortcutsVisible()" in strip
 assert "measurement shortcuts persist independent toggle" in read("tools/local-settings-tests/StripPreferencesTests.cs")
-print("PASS: optional persisted Test-only measurement shortcuts, active-view lease, native-operation suspension and bounded ExternalEvent")
+print("PASS: optional persisted Work-only measurement shortcuts, active-view lease, native-operation suspension and bounded ExternalEvent")

@@ -6,14 +6,14 @@ using System.Linq;
 namespace VKiPT.Utilities
 {
     // Stable keys stored in the existing hidden-button preferences. The
-    // mode gate is session-only: hiding experimental shortcuts in Work
-    // must not turn into a permanent opt-out when Test becomes ready again.
+    // mode gate is session-only: hiding Work shortcuts in Test
+    // must not turn into a permanent opt-out when Work becomes active again.
     internal static class MeasurementShortcutPolicy
     {
         internal const string TwoPoints="measure-two-points", Floor="measure-floor";
         internal const string TwoPointsLabel="Две точки", FloorLabel="Высота от пола";
-        internal static bool Visible(bool stripEnabled,bool experimentalReady,bool permission)
-            =>stripEnabled&&experimentalReady&&permission;
+        internal static bool Visible(bool stripEnabled,bool mainMode,bool permission)
+            =>stripEnabled&&mainMode&&permission;
         internal static bool CanStart(bool visible,bool validSurface,bool pending)
             =>visible&&validSurface&&!pending;
         internal static bool KnownMode(int mode)=>mode==0||mode==2;

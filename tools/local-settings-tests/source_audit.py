@@ -58,3 +58,8 @@ assert 'tab.Title=value' in caption and 'RestoreFull(' in caption and 'tab.Id=' 
 assert 'RibbonTabCaption.Find(App.TabName)' in read("src/Loader/QatFunctions.cs") and 'RibbonTabCaption.Find(tabName)' in read("src/Loader/RibbonTune.cs")
 assert 'CompactTabEnabled' in read("src/Core/Common/RibbonSettingsPolicy.cs") and 'RibbonCaptionPolicy.cs' in read("src/Loader/VKiPT.Utilities.csproj")
 print("PASS: optional native caption only, stable API panel roster and exact rollback, settings saved before apply, QAT identity")
+
+assert 'RibbonSettingsPolicy.MigrateMeasurement(hidden,items)' in l and 'RibbonSettingsPolicy.MigrateMeasurement(savedPanels,savedItems)' in r
+assert 'p.Name=="Инструменты"&&p.GetItems().Any(it=>it.Name=="VKiPT_Measurement3D")' in r
+assert 'panels.Remove("Измерения — тест")' in read("src/Core/Common/RibbonSettingsPolicy.cs")
+print("PASS promoted measurement hidden-panel migration is isolated from shared Tools")

@@ -20,13 +20,13 @@ internal static partial class Program
             var modes=Visuals<FluentChoice>(pane).Single();
             CheckBox C(string prefix)=>Visuals<CheckBox>(pane).Single(c=>c.Content is TextBlock t&&t.Text.StartsWith(prefix));
             Require(modes.SelectedIndex==0&&B("Выбрать две точки").IsEnabled,"3D point mode usable without links");
-            var free=C("Свободное измерение");var direction=Visuals<ComboBox>(pane).Single(c=>c.Items.Contains("Вертикаль Z"));
+            var free=C("Свободное измерение");var direction=Visuals<ComboBox>(pane).Single(c=>c.Items.Contains("Только вертикальный Z"));
             Require(free.IsChecked==false&&direction.IsEnabled&&direction.SelectedIndex==0,"orthogonal auto default; free mode off");
             Click(B("Выбрать две точки"));Require(request!=null&&request.Mode==0&&request.Direction==MeasurementDirection.Auto&&request.PickLinked,"default auto orthogonal request with links");
-            direction.SelectedItem="Вертикаль Z";Click(B("Выбрать две точки"));Require(request.Direction==MeasurementDirection.Vertical,"explicit vertical request");
-            direction.SelectedItem="Горизонталь (ось X или Y)";Click(B("Выбрать две точки"));Require(request.Direction==MeasurementDirection.Horizontal,"explicit horizontal request");
-            direction.SelectedItem="Ось X";Click(B("Выбрать две точки"));Require(request.Direction==MeasurementDirection.X,"explicit X request");
-            direction.SelectedItem="Ось Y";Click(B("Выбрать две точки"));Require(request.Direction==MeasurementDirection.Y,"explicit Y request");
+            direction.SelectedItem="Только вертикальный Z";Click(B("Выбрать две точки"));Require(request.Direction==MeasurementDirection.Vertical,"explicit vertical request");
+            direction.SelectedItem="Только горизонтальный";Click(B("Выбрать две точки"));Require(request.Direction==MeasurementDirection.Horizontal,"explicit horizontal request");
+            direction.SelectedItem="Только по X";Click(B("Выбрать две точки"));Require(request.Direction==MeasurementDirection.X,"explicit X request");
+            direction.SelectedItem="Только по Y";Click(B("Выбрать две точки"));Require(request.Direction==MeasurementDirection.Y,"explicit Y request");
             var linked=C("Выбирать также элементы из связей");linked.IsChecked=false;Pump(d);
             Click(B("Выбрать две точки"));Require(!request.PickLinked,"point mode host only override");
             free.IsChecked=true;Pump(d);Require(!direction.IsEnabled,"free checkbox disables orthogonal direction");
@@ -79,7 +79,7 @@ internal static partial class Program
             Require(bodyScrolls.Length>=2&&bodyScrolls.All(s=>s.ActualHeight>0),"options and results independently scroll at narrow dimensions");
             foreach(int size in new[]{16,32})
             {
-                BitmapSource icon=FluentRibbonIcons.Get("measure3d"+size+".png",dark,"Измерения — тест");
+                BitmapSource icon=FluentRibbonIcons.Get("measure3d"+size+".png",dark,"Инструменты");
                 Require(icon!=null&&icon.IsFrozen&&icon.PixelWidth==size&&icon.PixelHeight==size,"measurement icon dimensions and frozen cache");
                 byte[] pixels=new byte[size*size*4];icon.CopyPixels(pixels,size*4,0);Require(pixels.Where((_,i)=>i%4==3).Count(x=>x>16)>=size,"measurement icon is visible");
             }

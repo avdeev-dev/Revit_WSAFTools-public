@@ -22,6 +22,12 @@ namespace VKiPT.Utilities
                 panels.Remove("Виды");items.Remove("VKiPT_ViewNamingV2");
             }
         }
+        // Preserve the user's explicit opt-out from the old Test panel,
+        // without hiding the other Work tools now sharing a native panel.
+        internal static void MigrateMeasurement(HashSet<string> panels,HashSet<string> items)
+        {
+            if(panels.Remove("Измерения — тест"))items.Add("VKiPT_Measurement3D");
+        }
         internal static string[] Updated(IEnumerable<string> oldHidden,IEnumerable<KeyValuePair<string,bool>> displayed)
         {
             var hidden=new HashSet<string>(oldHidden,StringComparer.Ordinal);
