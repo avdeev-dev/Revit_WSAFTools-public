@@ -312,8 +312,9 @@ namespace VKiPT.Utilities
             {
                 // PointOnElement obtains a real picked surface point. PickPoint
                 // would depend on the sketch plane and is deliberately not used.
-                XYZ a=PickPoint(selection,options.PickLinked,"Измерения 3D: укажите первую точку на поверхности (Esc — отмена)");
-                RequireView(ui);
+                var first=selection.PickObject(ObjectType.PointOnElement,new MeasurementSurfaceSelection(document,options.PickLinked),
+                    "Измерения 3D: укажите первую точку на поверхности (Esc — отмена)");
+                XYZ a=ReadPickedPoint(first);RequireView(ui);
                 if(options.Direction==MeasurementDirection.Spatial)
                 {
                     XYZ b=PickPoint(selection,options.PickLinked,"Измерения 3D: укажите вторую точку на поверхности (Esc — отмена)");
@@ -321,12 +322,14 @@ namespace VKiPT.Utilities
                 }
                 else
                 {
-                    // The second click identifies the actual finite target
-                    // surface/edge, not the numerical endpoint of a diagonal.
+                    // Exactly two clicks, actual geometry of the chosen
+                    // reference is read from the selection (no separate plane).
                     var target=selection.PickObject(ObjectType.PointOnElement,new MeasurementSurfaceSelection(document,options.PickLinked),
-                        "Выберите вторую опорную поверхность или ребро, к которому нужен угол 90° (Esc — отмена)");
+                        options.PerpendicularFromFirst?"Выберите второй элемент, по нормали первой поверхности (Esc — отмена)":"Выберите второй элемент, к грани/ребру которого нужен угол 90° (Esc — отмена)");
                     RequireView(ui);
-                    try{result=MeasurementPerpendicular.Between(document,a,target,options.Direction,options.PickLinked);}
+                    try{result=options.PerpendicularFromFirst
+                        ?MeasurementPerpendicular.FromFirst(document,first,target,options.Direction,options.PickLinked)
+                        :MeasurementPerpendicular.Between(document,a,target,options.Direction,options.PickLinked);}
                     catch(InvalidOperationException ex)
                     {result=new MeasurementReadout{Title="Перпендикуляр не подтверждён",Detail=ex.Message};numeric=false;}
                 }
@@ -375,7 +378,12 @@ namespace VKiPT.Utilities
         }
         XYZ PickPoint(Selection selection,bool allowLinks,string prompt)
         {
-            var r=selection.PickObject(ObjectType.PointOnElement,new MeasurementSurfaceSelection(document,allowLinks),prompt);var p=r?.GlobalPoint;
+            var r=selection.PickObject(ObjectType.PointOnElement,new MeasurementSurfaceSelection(document,allowLinks),prompt);
+            return ReadPickedPoint(r);
+        }
+        XYZ ReadPickedPoint(Reference r)
+        {
+            var p=r?.GlobalPoint;
             if(p==null||!MeasurementElement.Point(p).Finite)throw new InvalidOperationException("Revit не вернул пространственную точку на поверхности.");
             if(document.GetElement(r.ElementId) is RevitLinkInstance)Resolve(r,true); // validate linked hit coordinates, never guess a transform
             return p;

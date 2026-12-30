@@ -18,7 +18,7 @@ namespace VKiPT.Utilities
         readonly FluentDialog window;
         readonly FluentChoice modes;
         readonly StackPanel options,pointOptions,dimensionOptions,elementOptions,floorOptions;
-        readonly ComboBox links,worksets,directions,dimensionDirection;
+        readonly ComboBox links,worksets,directions,normalSide,dimensionDirection;
         readonly TextBox search;
         readonly CheckBox free,structural,insulation,whole,pickLinked,keepLocalPlane,dimensionAxes;
         readonly Button begin,clear,refresh,save,resetSource;
@@ -38,9 +38,11 @@ namespace VKiPT.Utilities
             guide=d.Text("Укажите две точки на поверхностях в 3D-виде.",12,d.Muted);guide.Margin=new Thickness(4);top.Children.Add(guide);
             options=new StackPanel();pointOptions=new StackPanel();dimensionOptions=new StackPanel();elementOptions=new StackPanel();floorOptions=new StackPanel();
             free=d.Check("Свободное измерение (без ортогональности)",false);pointOptions.Children.Add(free);
-            Label(pointOptions,"Направление перпендикуляра к второй опоре");
+            Label(pointOptions,"К какой поверхности перпендикуляр");
+            normalSide=FluentTable.Combo(d,new[]{"От первой (как Navisworks)","Ко второй опоре"});normalSide.SelectedIndex=0;pointOptions.Children.Add(normalSide);
+            Label(pointOptions,"Ограничение направления");
             directions=FluentTable.Combo(d,new[]{"Авто (точный перпендикуляр)","Только горизонтальный","Только вертикальный Z","Только по X","Только по Y"});directions.SelectedIndex=0;
-            pointOptions.Children.Add(directions);free.Checked+=(s,e)=>directions.IsEnabled=false;free.Unchecked+=(s,e)=>directions.IsEnabled=true;options.Children.Add(pointOptions);
+            pointOptions.Children.Add(directions);free.Checked+=(s,e)=>{directions.IsEnabled=false;normalSide.IsEnabled=false;};free.Unchecked+=(s,e)=>{directions.IsEnabled=true;normalSide.IsEnabled=true;};options.Children.Add(pointOptions);
             Label(dimensionOptions,"Направление размера");
             dimensionDirection=FluentTable.Combo(d,new[]{"Горизонтальный размер","Вертикальный размер"});dimensionDirection.SelectedIndex=0;
             dimensionOptions.Children.Add(dimensionDirection);
@@ -85,7 +87,7 @@ namespace VKiPT.Utilities
             elementOptions.Visibility=Visibility.Visible;
             floorOptions.Visibility=mode==2?Visibility.Visible:Visibility.Collapsed;
             refresh.Visibility=mode==2?Visibility.Visible:Visibility.Collapsed;
-            guide.Text=mode==0?"Укажите точку на первом элементе, затем поверхность или ребро второй опоры. В ортогональном режиме угол к второй опоре равен 90°. Свободный режим измеряет две выбранные точки.":mode==1?"Укажите две опорные грани/линии или точки рядом с элементами. Размер будет размещён локально, в выбранном направлении. При поддерживаемой привязке создаётся штатный размер Revit на локальной плоскости; иначе показывается временный размер.":"Укажите точку на элементе. Измеряется вертикальный просвет до верхней поверхности пола АР или плиты КР ниже элемента.";
+            guide.Text=mode==0?"Укажите точку на первом элементе, затем второй элемент. По умолчанию нормаль первой поверхности фиксируется автоматически (как Navisworks); можно измерить под 90° ко второй опоре. Свободный режим измеряет две выбранные точки.":mode==1?"Укажите две опорные грани/линии или точки рядом с элементами. Размер будет размещён локально, в выбранном направлении. При поддерживаемой привязке создаётся штатный размер Revit на локальной плоскости; иначе показывается временный размер.":"Укажите точку на элементе. Измеряется вертикальный просвет до верхней поверхности пола АР или плиты КР ниже элемента.";
             begin.Content=mode==0?"Выбрать две точки":mode==1?"Поставить размер":"Измерить высоту";UpdateButtons();
         }
         bool Structural=>structural.IsChecked==true;
@@ -151,7 +153,7 @@ namespace VKiPT.Utilities
                 linkModes[0]=p.PointsLinks;linkModes[1]=p.DimensionLinks;linkModes[2]=p.FloorLinks;pickLinked.IsChecked=linkModes[mode];
                 free.IsChecked=p.PointDirection==MeasurementDirection.Spatial;
                 directions.SelectedIndex=p.PointDirection==MeasurementDirection.Horizontal?1:p.PointDirection==MeasurementDirection.Vertical?2:p.PointDirection==MeasurementDirection.X?3:p.PointDirection==MeasurementDirection.Y?4:0;
-                directions.IsEnabled=free.IsChecked!=true;
+                directions.IsEnabled=normalSide.IsEnabled=free.IsChecked!=true;normalSide.SelectedIndex=p.PerpendicularFromFirst?0:1;
                 dimensionDirection.SelectedIndex=p.DimensionVertical?1:0;keepLocalPlane.IsChecked=p.DimensionKeepLocalPlane;dimensionAxes.IsChecked=p.DimensionAxes;
                 structural.IsChecked=p.Structural;whole.IsChecked=p.Whole;insulation.IsChecked=p.Insulation;
                 search.Text=p.SearchMm.ToString("0.###",CultureInfo.GetCultureInfo("ru-RU"));
@@ -171,7 +173,7 @@ namespace VKiPT.Utilities
             if(!ValidSearch(out double mm))throw new FormatException("Глубина поиска должна быть от 100 до 30 000 мм.");
             if(SavedFloorUnavailable)throw new InvalidOperationException("Сохранённый источник пола недоступен. Выберите связь или рабочий набор заново.");
             linkModes[mode]=pickLinked.IsChecked==true;
-            return new MeasurementPreferences{PointDirection=PointDirection(),PointsLinks=linkModes[0],DimensionLinks=linkModes[1],FloorLinks=linkModes[2],
+            return new MeasurementPreferences{PointDirection=PointDirection(),PerpendicularFromFirst=normalSide.SelectedIndex==0,PointsLinks=linkModes[0],DimensionLinks=linkModes[1],FloorLinks=linkModes[2],
                 DimensionVertical=dimensionDirection.SelectedIndex==1,DimensionKeepLocalPlane=keepLocalPlane.IsChecked==true,DimensionAxes=dimensionAxes.IsChecked==true,
                 Structural=Structural,Whole=whole.IsChecked==true,Insulation=insulation.IsChecked==true,SearchMm=mm,
                 LinkId=ExplicitLink()?.Id??"",FloorWorkset=worksets.SelectedIndex>0?worksets.SelectedItem as string:""};
@@ -185,7 +187,7 @@ namespace VKiPT.Utilities
         void Start()
         {
             if(busy||!begin.IsEnabled)return;
-            var request=new MeasurementOptions{Mode=mode,Direction=PointDirection(),IncludeInsulation=insulation.IsChecked==true,Whole=whole.IsChecked==true,PickLinked=pickLinked.IsChecked==true,Structural=Structural,DimensionVertical=dimensionDirection.SelectedIndex==1,DimensionKeepLocalPlane=keepLocalPlane.IsChecked==true,DimensionAxes=dimensionAxes.IsChecked==true};
+            var request=new MeasurementOptions{Mode=mode,Direction=PointDirection(),PerpendicularFromFirst=normalSide.SelectedIndex==0,IncludeInsulation=insulation.IsChecked==true,Whole=whole.IsChecked==true,PickLinked=pickLinked.IsChecked==true,Structural=Structural,DimensionVertical=dimensionDirection.SelectedIndex==1,DimensionKeepLocalPlane=keepLocalPlane.IsChecked==true,DimensionAxes=dimensionAxes.IsChecked==true};
             if(mode==2)
             {
                 if(SavedFloorUnavailable||!ValidSearch(out double mm)||(ExplicitLink()==null&&Automatic().Length==0)){status.Text="Нужна подходящая или вручную выбранная связь и глубина от 100 до 30 000 мм.";return;}

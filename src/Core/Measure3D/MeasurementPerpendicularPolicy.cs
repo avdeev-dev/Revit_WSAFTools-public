@@ -1,7 +1,15 @@
 using System;
+using System.Collections.Generic;
 
 namespace VKiPT.Utilities
 {
+    internal readonly struct MeasurementLockedHit
+    {
+        internal readonly MeasurePoint Point;
+        internal readonly bool Inside;
+        internal MeasurementLockedHit(MeasurePoint point,bool inside){Point=point;Inside=inside;}
+    }
+
     internal enum MeasurementPerpendicularStatus { Confirmed, Invalid, OutsideTarget, NotPerpendicular, WrongDirection }
 
     // The target's exact finite-geometry membership is obtained from Revit,
@@ -36,6 +44,83 @@ namespace VKiPT.Utilities
             }
             return residual<=AngularTolerance&&residual*magnitude<=LinearTolerance;
         }
+        static MeasurePoint Along(MeasurePoint origin,MeasurePoint unit,double t)
+            =>new MeasurePoint(origin.X+unit.X*t,origin.Y+unit.Y*t,origin.Z+unit.Z*t);
+
+        // These extents only bound the native intersection query. They never
+        // supply a measured hit: only actual finite-geometry intersections do.
+        internal static bool TryBoundedAxis(MeasurePoint first,MeasurePoint normal,IEnumerable<MeasurePoint> extentCorners,
+            double margin,out MeasurePoint start,out MeasurePoint end)
+        {
+            start=end=default;
+            if(!first.Finite||!normal.Finite||extentCorners==null||!MeasurementMath.Finite(margin)||margin<=0)return false;
+            try
+            {
+                var unit=Unit(normal);if(Length(unit)<.9)return false;
+                double min=double.PositiveInfinity,max=double.NegativeInfinity;
+                int count=0;
+                foreach(var corner in extentCorners)
+                {
+                    if(!corner.Finite||++count>8)return false;
+                    double t=Dot(Difference(corner,first),unit);
+                    if(!MeasurementMath.Finite(t))return false;
+                    min=Math.Min(min,t);max=Math.Max(max,t);
+                }
+                if(count!=8)return false;
+                start=Along(first,unit,min-margin);end=Along(first,unit,max+margin);
+                return start.Finite&&end.Finite&&Length(Difference(end,start))>0;
+            }
+            catch(ArgumentException){return false;}
+        }
+
+        // Lock the normal of the FIRST face. Both signs are valid normal
+        // directions; the second click indicates the intended side and,
+        // among genuine hits, the nearest intersection. Equal scores are
+        // resolved by nearest start, then positive normal, then coordinates.
+        internal static MeasurementPerpendicularStatus ChooseLockedHit(MeasurePoint first,MeasurePoint normal,
+            MeasurePoint click,IEnumerable<MeasurementLockedHit> hits,MeasurementDirection direction,out MeasurePoint foot,out double magnitude)
+        {
+            foot=default;magnitude=0;
+            if(!first.Finite||!normal.Finite||!click.Finite||hits==null||direction==MeasurementDirection.Spatial)
+                return MeasurementPerpendicularStatus.Invalid;
+            try
+            {
+                var unit=Unit(normal);if(Length(unit)<.9)return MeasurementPerpendicularStatus.Invalid;
+                if(!DirectionMatches(unit,0,direction))return MeasurementPerpendicularStatus.WrongDirection;
+                double guide=Dot(Difference(click,first),unit);
+                double bestDistance=double.PositiveInfinity,bestT=0;bool found=false;
+                MeasurementPerpendicularStatus failure=MeasurementPerpendicularStatus.OutsideTarget;
+                foreach(var candidate in hits)
+                {
+                    var p=candidate.Point;
+                    var status=Validate(first,p,normal,true,candidate.Inside,direction,out var d);
+                    if(status!=MeasurementPerpendicularStatus.Confirmed)
+                    {
+                        if(status==MeasurementPerpendicularStatus.WrongDirection||status==MeasurementPerpendicularStatus.NotPerpendicular)
+                            failure=status;
+                        continue;
+                    }
+                    double t=Dot(Difference(p,first),unit);
+                    if((guide>LinearTolerance&&t< -LinearTolerance)||(guide< -LinearTolerance&&t>LinearTolerance))continue;
+                    double distance=Length(Difference(p,click));
+                    bool better=!found||distance<bestDistance-1e-10;
+                    if(!better&&Math.Abs(distance-bestDistance)<=1e-10)
+                    {
+                        if(d<magnitude-1e-10)better=true;
+                        else if(Math.Abs(d-magnitude)<=1e-10)
+                        {
+                            if(t>bestT+1e-10)better=true;
+                            else if(Math.Abs(t-bestT)<=1e-10)
+                                better=p.X<foot.X||(p.X==foot.X&&(p.Y<foot.Y||(p.Y==foot.Y&&p.Z<foot.Z)));
+                        }
+                    }
+                    if(better){found=true;foot=p;magnitude=d;bestDistance=distance;bestT=t;}
+                }
+                return found?MeasurementPerpendicularStatus.Confirmed:failure;
+            }
+            catch(ArgumentException){foot=default;magnitude=0;return MeasurementPerpendicularStatus.Invalid;}
+        }
+
         internal static MeasurementPerpendicularStatus Validate(MeasurePoint first,MeasurePoint foot,
             MeasurePoint normalOrTangent,bool face,bool inside,MeasurementDirection direction,out double magnitude)
         {

@@ -46,4 +46,60 @@ for(int i=0;i<500;i++)
     if(Validate(a,wrong,n)!=NotPerpendicular)throw new Exception("false right angle accepted "+i);
 }
 Check(true,"500 random rotated finite-face normals accepted, tangentially displaced alternatives rejected");
+// Start-face normal is independent of the normal of the target wall;
+// candidates here are synthetic, already verified geometry intersections.
+MeasurementLockedHit H(double a,double b,double c,bool inside=true)=>new MeasurementLockedHit(P(a,b,c),inside);
+var origin=P(0,0,0);
+bool Pick(MeasurePoint a,MeasurePoint n,MeasurePoint click,MeasurementLockedHit[] hits,MeasurementDirection d,out MeasurePoint pt,out double value)
+    =>MeasurementPerpendicularPolicy.ChooseLockedHit(a,n,click,hits,d,out pt,out value)==Confirmed;
+Check(Pick(origin,x,P(6,3,0),new[]{H(10,0,0),H(6,0,0)},Auto,out var foot,out var value)&&foot.X==6&&Math.Abs(value-6)<1e-10,
+    "start normal locked: nonparallel target wall intersection nearest second click");
+Check(Pick(origin,x,P(9,3,0),new[]{H(6,0,0),H(10,0,0)},Auto,out foot,out value)&&foot.X==10,
+    "second click chooses right intersection, not its own XY coordinates");
+Check(Pick(origin,x,P(-6,2,0),new[]{H(4,0,0),H(-7,0,0)},Auto,out foot,out value)&&foot.X==-7,
+    "normal axis can point to either side as indicated by second click");
+Check(!Pick(origin,x,P(-6,2,0),new[]{H(4,0,0)},Auto,out _,out _),
+    "no intersection on indicated side never jumps to opposite side");
+Check(!Pick(origin,x,P(6,2,0),Array.Empty<MeasurementLockedHit>(),Auto,out _,out _),
+    "no real intersection returns no value");
+Check(!Pick(origin,x,P(6,2,0),new[]{H(6,0,0,false)},Auto,out _,out _),
+    "intersection in target hole or outside finite geometry is rejected");
+Check(!Pick(origin,x,P(6,2,0),new[]{H(6,1,0)},Auto,out _,out _),
+    "candidate off actual first normal is rejected");
+Check(Pick(origin,P(1,1,0),P(4,3,2),new[]{H(4,4,0)},Horizontal,out foot,out value)&&Math.Abs(value-Math.Sqrt(32))<1e-10,
+    "rotated first face locks actual normal, not global X/Y axes");
+Check(!Pick(origin,P(1,1,0),P(4,3,2),new[]{H(4,4,0)},X,out _,out _),
+    "explicit X rejects angled first normal");
+Check(Pick(origin,z,P(2,2,9),new[]{H(0,0,8)},Vertical,out foot,out value)&&value==8,
+    "vertical first normal intersects second target");
+Check(Pick(origin,x,P(0,5,0),new[]{H(-4,0,0),H(4,0,0)},Auto,out foot,out value)&&foot.X==4,
+    "tie without directional cue deterministically prefers positive normal");
+Check(Pick(origin,x,P(0,5,0),new[]{H(4,0,0),H(-4,0,0)},Auto,out foot,out value)&&foot.X==4,
+    "tied intersection result independent of enumeration order");
+Check(Pick(origin,x,P(1,2,0),new[]{H(0,0,0)},Auto,out foot,out value)&&value==0,
+    "actual contact can yield zero with confirmed normal");
+var corners=Enumerable.Range(0,8).Select(i=>P((i&1)==0?100:104,(i&2)==0?10:12,(i&4)==0?3:8)).ToArray();
+Check(MeasurementPerpendicularPolicy.TryBoundedAxis(P(90,11,5),x,corners,.5,out var low,out var high)&&low.X==99.5&&high.X==104.5&&low.Y==11&&high.Z==5,
+    "finite native intersection line spans conservative extent along actual start normal");
+Check(!MeasurementPerpendicularPolicy.TryBoundedAxis(origin,x,corners.Take(7),.5,out _,out _),
+    "incomplete extent cannot claim bounded intersection search");
+Check(!MeasurementPerpendicularPolicy.TryBoundedAxis(origin,P(0,0,0),corners,.5,out _,out _),
+    "invalid normal cannot construct search line");
+Check(!MeasurementPerpendicularPolicy.TryBoundedAxis(origin,x,corners,-1,out _,out _),
+    "invalid range margin rejected");
+Check(Pick(T(origin),y,T(P(6,3,0)),new[]{new MeasurementLockedHit(T(P(6,0,0)),true)},Auto,out foot,out value)&&Math.Abs(value-6)<1e-10,
+    "linked transform preserves first-normal intersection and distance");
+for(int i=0;i<500;i++)
+{
+    double theta=rng.NextDouble()*Math.PI*2;
+    var n=P(Math.Cos(theta),Math.Sin(theta),0);var start=P(rng.NextDouble()*1000,rng.NextDouble()*1000,3);
+    double d=1+rng.NextDouble()*200;
+    var exact=P(start.X+d*n.X,start.Y+d*n.Y,start.Z);
+    var click=P(exact.X-.5*n.Y,exact.Y+.5*n.X,exact.Z+2);
+    var wrong=P(exact.X+.01*n.Y,exact.Y-.01*n.X,exact.Z);
+    if(!Pick(start,n,click,new[]{new MeasurementLockedHit(wrong,true),new MeasurementLockedHit(exact,true)},Auto,out var chosen,out var measured)||
+        MeasurementMath.Distance(exact,chosen).Spatial>1e-9||Math.Abs(measured-d)>1e-9)
+        throw new Exception("wrong first-normal hit selected "+i);
+}
+Check(true,"500 random first-lock intersections ignore invalid off-normal candidate and preserve exact distance");
 Console.WriteLine($"{count} detached perpendicular-policy checks passed (not actual Revit geometry)");

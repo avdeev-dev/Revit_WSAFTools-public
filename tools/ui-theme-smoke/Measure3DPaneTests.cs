@@ -22,16 +22,19 @@ internal static partial class Program
             Require(modes.SelectedIndex==0&&B("Выбрать две точки").IsEnabled,"3D point mode usable without links");
             var free=C("Свободное измерение");var direction=Visuals<ComboBox>(pane).Single(c=>c.Items.Contains("Только вертикальный Z"));
             Require(free.IsChecked==false&&direction.IsEnabled&&direction.SelectedIndex==0,"orthogonal auto default; free mode off");
-            Click(B("Выбрать две точки"));Require(request!=null&&request.Mode==0&&request.Direction==MeasurementDirection.Auto&&request.PickLinked,"default auto orthogonal request with links");
+            var side=Visuals<ComboBox>(pane).Single(c=>c.Items.Contains("От первой (как Navisworks)"));
+            Require(side.SelectedIndex==0,"Navisworks first-surface lock default");
+            Click(B("Выбрать две точки"));Require(request!=null&&request.Mode==0&&request.Direction==MeasurementDirection.Auto&&request.PickLinked&&request.PerpendicularFromFirst,"default auto first-normal request with links");
+            side.SelectedItem="Ко второй опоре";Click(B("Выбрать две точки"));Require(!request.PerpendicularFromFirst,"second-target perpendicular retained");
             direction.SelectedItem="Только вертикальный Z";Click(B("Выбрать две точки"));Require(request.Direction==MeasurementDirection.Vertical,"explicit vertical request");
             direction.SelectedItem="Только горизонтальный";Click(B("Выбрать две точки"));Require(request.Direction==MeasurementDirection.Horizontal,"explicit horizontal request");
             direction.SelectedItem="Только по X";Click(B("Выбрать две точки"));Require(request.Direction==MeasurementDirection.X,"explicit X request");
             direction.SelectedItem="Только по Y";Click(B("Выбрать две точки"));Require(request.Direction==MeasurementDirection.Y,"explicit Y request");
             var linked=C("Выбирать также элементы из связей");linked.IsChecked=false;Pump(d);
             Click(B("Выбрать две точки"));Require(!request.PickLinked,"point mode host only override");
-            free.IsChecked=true;Pump(d);Require(!direction.IsEnabled,"free checkbox disables orthogonal direction");
+            free.IsChecked=true;Pump(d);Require(!direction.IsEnabled&&!side.IsEnabled,"free checkbox disables both perpendicular locks and direction");
             Click(B("Выбрать две точки"));Require(request.Direction==MeasurementDirection.Spatial,"free spatial mode is opt-in");
-            free.IsChecked=false;Pump(d);Require(direction.IsEnabled,"orthogonal selection restored when unchecked");
+            free.IsChecked=false;Pump(d);Require(direction.IsEnabled&&side.IsEnabled,"orthogonal selection restored when unchecked");
             pane.Result("Старое измерение","Предыдущий замер");
             modes.Select(1);Pump(d);Click(B("Поставить размер"));Require(request.Mode==1&&!request.DimensionVertical,"local horizontal dimension default");
             Require(modeCleared==1&&Visuals<TextBlock>(pane).Any(t=>t.Text=="Нет измерений"),"switch mode clears stale graphical and numeric measurement");
@@ -65,7 +68,7 @@ internal static partial class Program
             pane.SetLinks(new[]{new MeasurementLinkChoice{Id="AR3",Caption="АР 3",IsArchitecture=true}});Pump(d);
             Require(link.SelectedIndex==0&&pane.SavedFloorUnavailable&&!B("Измерить высоту").IsEnabled,"removed manual link does not silently broaden");
             Click(B("Сбросить источник на авто"));Require(!pane.SavedFloorUnavailable&&B("Измерить высоту").IsEnabled,"explicit reset returns to automatic");
-            Click(B("Сохранить настройки"));Require(saved!=null&&!saved.PointsLinks&&saved.DimensionLinks&&!saved.FloorLinks&&saved.DimensionKeepLocalPlane&&saved.DimensionAxes&&saved.SearchMm==3000,"save captures independent modes and exact settings");
+            Click(B("Сохранить настройки"));Require(saved!=null&&!saved.PerpendicularFromFirst&&!saved.PointsLinks&&saved.DimensionLinks&&!saved.FloorLinks&&saved.DimensionKeepLocalPlane&&saved.DimensionAxes&&saved.SearchMm==3000,"save captures independent modes and exact settings");
             pane.ApplyPreferences(new MeasurementPreferences{PointDirection=MeasurementDirection.X,PointsLinks=true,FloorLinks=true,SearchMm=5000,LinkId="missing",FloorWorkset="missing"});
             Pump(d);Require(pane.SavedFloorUnavailable&&!B("Измерить высоту").IsEnabled,"persisted unavailable link/workset blocks shortcut, no broadening");
             Click(B("Сбросить источник на авто"));Click(B("Сохранить настройки"));Require(saved.LinkId==""&&saved.FloorWorkset==""&&saved.SearchMm==5000,"explicit reset saves automatic settings");
@@ -83,7 +86,7 @@ internal static partial class Program
                 Require(icon!=null&&icon.IsFrozen&&icon.PixelWidth==size&&icon.PixelHeight==size,"measurement icon dimensions and frozen cache");
                 byte[] pixels=new byte[size*size*4];icon.CopyPixels(pixels,size*4,0);Require(pixels.Where((_,i)=>i%4==3).Count(x=>x>16)>=size,"measurement icon is visible");
             }
-            Console.WriteLine("PASS "+Theme(dark)+" — measurement WPF modes, XYZ/free, local dimension plane/axis opt-in, mixed pick, saved settings and guarded floor override, busy/validation, narrow scroll, native ribbon icon");
+            Console.WriteLine("PASS "+Theme(dark)+" — measurement WPF modes, first/second normal lock and free, local dimension plane/axis opt-in, mixed pick, saved settings and guarded floor override, busy/validation, narrow scroll, native ribbon icon");
         }
         finally{d.Close();}
     }
