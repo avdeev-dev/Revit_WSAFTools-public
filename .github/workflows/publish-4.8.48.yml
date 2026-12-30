@@ -1,0 +1,136 @@
+name: Publish verified WFAS Tools 4.8.48 Revit 2024
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-4.8.48.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-4.8.48]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PINNED: 6e2cb6469bda5828c456d36340824fe978ef5d21
+      SOURCE: 6e34a06c0811ed8e5ad5f3a7c717d399372ec845
+      BUILD_RUN: '52715566168'
+      LOCAL_ARTIFACT: '18226381485'
+      FULL_ARTIFACT: '18226491130'
+      LOCAL_SHA: 02fbff0c52de7786089da3db1f7d9ef1608e531ea96091470f87b19a10806d4d
+      FULL_SHA: 325147703e843aec362094810be74dc0ee155891f9d87a9d2da17f2efae39dc1
+      MANIFEST_SHA: e6ac1e92991eb30ffd1b0482aa2b02d228cfd35f5324a63d195195ae5afbd884
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 6e2cb6469bda5828c456d36340824fe978ef5d21
+          persist-credentials: false
+      - name: Confirm exact successful CI and prepare byte-identical release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = 'avdeev-dev/Revit_WSAFTools-public'
+          test "$(git rev-parse HEAD)" = "$PINNED"
+          test "$(cat VERSION.txt)" = '4.8.48'
+          test "$(cat src/Loader/VERSION.txt)" = '4.7.23'
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN" > "$RUNNER_TEMP/build48.json"
+          gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN/jobs" > "$RUNNER_TEMP/jobs48.json"
+          gh api "repos/$GH_REPO/actions/artifacts/$LOCAL_ARTIFACT" > "$RUNNER_TEMP/local48.json"
+          gh api "repos/$GH_REPO/actions/artifacts/$FULL_ARTIFACT" > "$RUNNER_TEMP/full48.json"
+          python3 - <<'PY'
+          import os,json
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP']);source=os.environ['SOURCE'];run=int(os.environ['BUILD_RUN'])
+          get=lambda n:json.loads((root/n).read_text())
+          b=get('build48.json');assert b['id']==run and b['head_sha']==source and b['head_branch']=='main' and b['status']=='completed' and b['conclusion']=='success'
+          jobs={j['name']:j for j in get('jobs48.json')['jobs']}
+          for name in ('ui-audit','compile (2024)','pin-loader-4723','package-loader-4723'):
+              assert jobs[name]['conclusion']=='success' and jobs[name]['status']=='completed',name
+          for file,key,digest,n,size in [('local48.json','LOCAL_ARTIFACT','LOCAL_SHA','WFAS_Tools-LOCAL_UPDATE-CANDIDATE-Revit2024',1505443),('full48.json','FULL_ARTIFACT','FULL_SHA','Tools-Update3-CMD-FirstInstall-Revit2024',3132483)]:
+              a=get(file);assert a['id']==int(os.environ[key]) and a['name']==n and not a['expired'] and a['digest']=='sha256:'+os.environ[digest] and a['size_in_bytes']==size
+              assert a['workflow_run']['id']==run and a['workflow_run']['head_sha']==source and a['workflow_run']['head_branch']=='main'
+          print('PASS exact four successful jobs and immutable artifact identities')
+          PY
+          gh api "repos/$GH_REPO/actions/artifacts/$LOCAL_ARTIFACT/zip" > "$RUNNER_TEMP/local48.zip"
+          gh api "repos/$GH_REPO/actions/artifacts/$FULL_ARTIFACT/zip" > "$RUNNER_TEMP/full48.zip"
+          python3 tools/update3/prepare_release_assets.py --local "$RUNNER_TEMP/local48.zip" --full "$RUNNER_TEMP/full48.zip" --local-sha "$LOCAL_SHA" --full-sha "$FULL_SHA" --version 4.8.48 --commit "$PINNED" --pin tools/update3/components/Bootstrap-3.0.1/Loader-4.7.23/Revit2024/component.json --out "$RUNNER_TEMP/release48"
+          cd "$RUNNER_TEMP/release48"
+          sha256sum --check SHA256SUMS.txt
+          printf '%s  SHA256SUMS.txt\n' "$MANIFEST_SHA" | sha256sum --check -
+          cat > "$RUNNER_TEMP/RELEASE_NOTES48.md" <<'NOTES'
+          ## WFAS_Tools 4.8.48 — Revit 2024
+          - В настройках ленты появился выключенный по умолчанию вариант компактного заголовка вкладки 💧. Изменяется отображаемый заголовок; нативная регистрация и доступность команд проверяются, при несовместимости возвращается полное имя.
+          - Измерения 3D (раздел «Тест»): расстояние двух точек, размеры элемента, вертикальный замер от пола АР с учётом изоляции; временная графика без модельных элементов. Габариты и минимум по выборке являются оценкой.
+          - Переименование видов/листов, русские маски имён PDF/DWG, компактное отображение рабочих наборов и группировка блока «Листы и виды» включены из предыдущих сборок.
+          - Core 4.8.48 / Loader 4.7.23 / Bootstrap 3.0.1. После обновления нужен обычный перезапуск Revit; полная переустановка не нужна для совместимой установки Update 3.
+          - LOCAL_UPDATE: распаковать архив и использовать папку LOCAL_UPDATE в центре обновлений. FullInstall: закрыть Revit и выполнить три команды из CMD-INSTALL-RU.txt. Встроенное обновление с GitHub использует отдельный проверенный ZIP и release.txt.
+          - Проверки CI, Windows WPF, пакеты и SHA256 пройдены; реальное отображение нативной вкладки, измерений и инженерных сценариев подлежит практической приёмке Revit. Массовое развёртывание сотрудникам не выполнялось.
+          - CI: https://github.com/avdeev-dev/Revit_WSAFTools-public/actions/runs/52715566168
+          - Commit пакетов и тега: 6e2cb6469bda5828c456d36340824fe978ef5d21.
+          NOTES
+      - name: Publish new release only after checking exact uploaded assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = 'avdeev-dev/Revit_WSAFTools-public'
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          # Refuse to overwrite any existing release or tag, including drafts.
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | [.tag_name,.draft,.prerelease] | @tsv' > "$RUNNER_TEMP/releases48.tsv"
+          python3 - <<'PY'
+          import os,re
+          from pathlib import Path
+          for row in (Path(os.environ['RUNNER_TEMP'])/'releases48.tsv').read_text().splitlines():
+              tag,draft,pre=row.split('\t');assert tag!='v4.8.48','Release already exists; refusing overwrite'
+              if draft=='false' and pre=='false' and re.fullmatch(r'v\d+\.\d+\.\d+',tag):
+                  assert tuple(map(int,tag[1:].split('.')))<(4,8,48),'Existing normal release is newer'
+          PY
+          test -z "$(git ls-remote --tags origin refs/tags/v4.8.48)"
+          cd "$RUNNER_TEMP/release48"
+          gh release create v4.8.48 WFAS_Tools_4.8.48_LOCAL_UPDATE_Revit2024.zip WFAS_Tools_4.8.48_FullInstall_Revit2024.zip WFAS_Tools-v4.8.48-Revit2024.zip WFAS_Tools-v4.8.48-Revit2024-release.txt SHA256SUMS.txt --target "$PINNED" --title 'WFAS_Tools 4.8.48 — Revit 2024' --notes-file "$RUNNER_TEMP/RELEASE_NOTES48.md" --draft --latest=false
+          rid=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.tag_name=="v4.8.48") | .id')
+          [[ "$rid" =~ ^[0-9]+$ ]]
+          cat > "$RUNNER_TEMP/verify_release48.py" <<'PY'
+          import hashlib,json,os,sys
+          from pathlib import Path
+          p=Path(os.environ['RUNNER_TEMP']);d=json.loads(Path(sys.argv[1]).read_text());draft=sys.argv[2]=='draft'
+          assert d['tag_name']=='v4.8.48' and d['target_commitish']==os.environ['PINNED'] and d['draft'] is draft and not d['prerelease'], 'Release identity/state'
+          names=['WFAS_Tools_4.8.48_LOCAL_UPDATE_Revit2024.zip','WFAS_Tools_4.8.48_FullInstall_Revit2024.zip','WFAS_Tools-v4.8.48-Revit2024.zip','WFAS_Tools-v4.8.48-Revit2024-release.txt','SHA256SUMS.txt']
+          expected={n:(len((p/'release48'/n).read_bytes()),'sha256:'+hashlib.sha256((p/'release48'/n).read_bytes()).hexdigest()) for n in names}
+          a=d['assets'];assert len(a)==len(expected) and set(x['name'] for x in a)==set(expected),'Release exact asset inventory'
+          for x in a:
+              assert x['state']=='uploaded' and (x['size'],x.get('digest'))==expected[x['name']], 'Asset digest/size: '+x['name']
+          print('PASS '+sys.argv[2]+' release exact assets and digests: '+d['html_url'])
+          PY
+          verified=false
+          for n in 1 2 3 4 5 6; do
+            gh api "repos/$GH_REPO/releases/$rid" > "$RUNNER_TEMP/draft48.json"
+            if python3 "$RUNNER_TEMP/verify_release48.py" "$RUNNER_TEMP/draft48.json" draft; then verified=true;break;fi
+            sleep 5
+          done
+          test "$verified" = true
+          # Normal latest is intentional: Update3 checks GitHub's /releases/latest
+          # endpoint and validates the named descriptor + ZIP + tagged commit.
+          gh release edit v4.8.48 --draft=false --prerelease=false --latest=true
+          verified=false
+          for n in 1 2 3 4 5 6; do
+            if gh api "repos/$GH_REPO/releases/latest" > "$RUNNER_TEMP/latest48.json" && python3 "$RUNNER_TEMP/verify_release48.py" "$RUNNER_TEMP/latest48.json" published; then verified=true;break;fi
+            sleep 5
+          done
+          test "$verified" = true
+          gh api "repos/$GH_REPO/git/ref/tags/v4.8.48" > "$RUNNER_TEMP/tag48.json"
+          python3 - <<'PY'
+          import json,os,subprocess
+          from pathlib import Path
+          ref=json.loads((Path(os.environ['RUNNER_TEMP'])/'tag48.json').read_text());assert ref['ref']=='refs/tags/v4.8.48'
+          obj=ref['object']
+          if obj['type']=='tag':obj=json.loads(subprocess.check_output(['gh','api','repos/'+os.environ['GH_REPO']+'/git/tags/'+obj['sha']]))['object']
+          assert obj['type']=='commit' and obj['sha']==os.environ['PINNED'],'Release tag source mismatch'
+          print('PASS latest release v4.8.48 points to exact verified pin commit')
+          PY
+          gh release view v4.8.48 --json url,isDraft,isPrerelease,tagName,assets
