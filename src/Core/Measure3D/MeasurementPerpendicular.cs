@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using Autodesk.Revit.DB;
 
 namespace VKiPT.Utilities
@@ -13,6 +14,8 @@ namespace VKiPT.Utilities
             internal XYZ Foot,NormalOrTangent;
             internal bool Face,Inside;
             internal string Error;
+            internal GeometryObject Geometry;
+            internal Transform ToHost,ElementToHost;
         }
         static bool Finite(XYZ p)=>p!=null&&MeasurementMath.Finite(p.X)&&MeasurementMath.Finite(p.Y)&&MeasurementMath.Finite(p.Z);
         static bool Finite(UV p)=>p!=null&&MeasurementMath.Finite(p.U)&&MeasurementMath.Finite(p.V);
@@ -52,7 +55,11 @@ namespace VKiPT.Utilities
                 throw new InvalidOperationException("Не подтверждены координаты или геометрическая ссылка опоры.");
 
             var selected=element;var elementToHost=transform;
-            Func<GeometryObject,Transform,Target> probe=(g,t)=>evaluate(g,t,hit,selected,elementToHost);
+            Func<GeometryObject,Transform,Target> probe=(g,t)=>{
+                var value=evaluate(g,t,hit,selected,elementToHost);
+                if(value!=null){value.Geometry=g;value.ToHost=t;value.ElementToHost=elementToHost;}
+                return value;
+            };
             GeometryObject geo=null;
             try{geo=element.GetGeometryObjectFromReference(localRef);}
             catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
@@ -112,7 +119,44 @@ namespace VKiPT.Utilities
         internal static MeasurementReadout FromFirst(Document host,Reference first,Reference second,MeasurementDirection direction,bool allowLinks)
         {
             if(direction==MeasurementDirection.Spatial)throw new InvalidOperationException("Свободный замер не является перпендикуляром.");
-            var start=Resolve(host,first,allowLinks,"Первая",(g,t,hit,e,et)=>TryFirstFace(g,t,hit)).Target;
+            var initial=Resolve(host,first,allowLinks,"Первая",(g,t,hit,e,et)=>TryFirstFace(g,t,hit,direction==MeasurementDirection.Auto));
+            var start=initial.Target;
+            if(direction==MeasurementDirection.Auto)
+            {
+                // Pipe/plane: prefer the real target-normal clearance rather
+                // than an incidental oblique radial hit. A cylindrical axis
+                // supplies only a local search seed, never a measured point.
+                var elapsed=Stopwatch.StartNew();
+                if(start.Geometry is CylindricalFace||TryMepSeed(initial,out _))
+                {
+                    var secondSurface=Resolve(host,second,allowLinks,"Вторая",(g,t,hit,e,et)=>TryFirstFace(g,t,hit,true)).Target;
+                    if(secondSurface.Geometry is PlanarFace)
+                    {
+                        var clearance=TryReverse(host,initial,second,allowLinks,true,elapsed);
+                        if(clearance!=null)return clearance;
+                        // For local MEP/plane clearance, a radial diagonal
+                        // elsewhere on that plane would misrepresent a hole.
+                        throw new InvalidOperationException("Не подтверждён просвет по нормали второй грани: нет фактической опоры в проекции элемента либо не найдено пересечение с его телом. Проверьте проём/границу или выберите другое место.");
+                    }
+                }
+                try
+                {
+                    if(!start.Face)throw new InvalidOperationException("У первой выбранной кромки нет однозначной нормали.");
+                    return StrictFromFirst(host,initial,second,direction,allowLinks);
+                }
+                catch(InvalidOperationException failure)
+                {
+                    var clearance=TryReverse(host,initial,second,allowLinks,false,elapsed);
+                    if(clearance!=null)return clearance;
+                    throw new InvalidOperationException("Не подтверждён перпендикуляр ни от первой, ни ко второй фактической грани. "+failure.Message);
+                }
+            }
+            return StrictFromFirst(host,initial,second,direction,allowLinks);
+        }
+
+        static MeasurementReadout StrictFromFirst(Document host,Resolved initial,Reference second,MeasurementDirection direction,bool allowLinks)
+        {
+            var start=initial.Target;
             var firstPoint=start.Foot;var normal=start.NormalOrTangent;
             // Validate chosen direction before searching. A zero segment with
             // real normal uses directional compatibility in the pure policy.
@@ -130,7 +174,128 @@ namespace VKiPT.Utilities
             return result;
         }
 
-        static Target TryFirstFace(GeometryObject geometry,Transform toHost,XYZ hit)
+        // Try the exact second face as the normal authority; no synthetic
+        // geometry and no substitution for a finite hole/missed surface.
+        static bool TryMepSeed(Resolved initial,out XYZ seed)
+        {
+            seed=null;
+            try
+            {
+                if(!(initial.Element is MEPCurve)||!((initial.Element.Location as LocationCurve)?.Curve is Line axis)||!axis.IsBound)return false;
+                var toHost=initial.Target.ElementToHost;
+                var a=toHost.OfPoint(axis.GetEndPoint(0));var b=toHost.OfPoint(axis.GetEndPoint(1));
+                if(!MeasurementPerpendicularPolicy.TrySegmentSeed(P(initial.Target.Foot),P(a),P(b),out var station))return false;
+                seed=new XYZ(station.X,station.Y,station.Z);return Finite(seed);
+            }
+            catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
+            catch(Autodesk.Revit.Exceptions.OperationCanceledException){throw;}
+            catch{return false;}
+        }
+
+        static bool WithinBudget(Stopwatch elapsed)=>elapsed.ElapsedMilliseconds<=2500;
+        static MeasurementReadout TryReverse(Document host,Resolved initial,Reference second,bool allowLinks,bool planarOnly,Stopwatch elapsed)
+        {
+            try
+            {
+                if(!WithinBudget(elapsed))return null;
+                var start=initial.Target;var seed=start.Foot;
+                if(TryMepSeed(initial,out var mepStation))seed=mepStation;
+                else if(start.Geometry is CylindricalFace c)
+                {
+                    var origin=start.ToHost.OfPoint(c.Origin);
+                    var axis=start.ToHost.OfVector(c.Axis);
+                    if(!MeasurementPerpendicularPolicy.TryAxisSeed(P(seed),P(origin),P(axis),out var station))return null;
+                    seed=new XYZ(station.X,station.Y,station.Z);
+                }
+                var support=Resolve(host,second,allowLinks,"Вторая",(g,t,hit,e,et)=>TryTarget(g,t,seed,hit));
+                var target=support.Target;
+                if(!target.Face||(planarOnly&&!(target.Geometry is PlanarFace)))return null;
+                if(!Finite(target.Foot)||!Finite(target.NormalOrTangent))return null;
+                if(MeasurementPerpendicularPolicy.Validate(P(target.Foot),P(seed),P(target.NormalOrTangent),true,true,
+                    MeasurementDirection.Auto,out _)!=MeasurementPerpendicularStatus.Confirmed)return null;
+
+                var hits=new List<MeasurementLockedHit>();
+                // The selected face may be only a trimmed half of a pipe,
+                // or a duct side. Inspect actual first-element solid faces
+                // along this single local station, including the hidden
+                // lower face, but never a bounding-box endpoint.
+                using(var options=new Options{ComputeReferences=false,IncludeNonVisibleObjects=false})
+                {
+                    var geometry=initial.Element.get_Geometry(options);int visited=0;
+                    if(!CollectActualFaces(geometry,start.ElementToHost,initial.Element,start.ElementToHost,
+                        target.Foot,target.NormalOrTangent,hits,ref visited,0,elapsed))return null;
+                }
+                if(hits.Count==0&&start.Geometry is Face selectedFace)
+                {
+                    if(!WithinBudget(elapsed)||!TrySearchLine(initial.Element,start.ElementToHost,start.ToHost,
+                        target.Foot,target.NormalOrTangent,out var selectedRay))return null;
+                    using(selectedRay)if(!CollectFaceHits(selectedFace,start.ToHost,selectedRay,hits,elapsed))return null;
+                }
+
+                // Seed indicates the side of the second surface; choose the
+                // nearest real first-element hit on that side (clearance).
+                if(MeasurementPerpendicularPolicy.ChooseLockedHit(P(target.Foot),P(target.NormalOrTangent),
+                    P(seed),hits,MeasurementDirection.Auto,out var foot,out var magnitude,true)
+                    !=MeasurementPerpendicularStatus.Confirmed)return null;
+                var firstPoint=new XYZ(foot.X,foot.Y,foot.Z);
+                var result=new MeasurementReadout{Title="Авто — по нормали второй грани: "+MeasurementElement.Mm(magnitude),
+                    Detail="Перпендикуляр к фактической второй грани; начало уточнено на действительной поверхности первого элемента (ID "+
+                    initial.Element.Id.Value+"). Конец на выбранной конечной грани (ID "+support.Element.Id.Value+")."};
+                result.Lines.Add(new MeasurementGraphicLine{A=firstPoint,B=target.Foot,Label=MeasurementElement.Mm(magnitude),Color=0});
+                return result;
+            }
+            catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}
+            catch(Autodesk.Revit.Exceptions.OperationCanceledException){throw;}
+            catch{return null;}
+        }
+
+        static bool CollectActualFaces(GeometryElement geometry,Transform toHost,Element element,Transform elementToHost,
+            XYZ origin,XYZ normal,List<MeasurementLockedHit> hits,ref int visited,int depth,Stopwatch elapsed)
+        {
+            if(geometry==null||depth>8||!WithinBudget(elapsed)||!toHost.IsConformal||Math.Abs(toHost.Scale-1)>1e-8)return false;
+            // All faces at this instance transform share one bounded ray.
+            // Avoid repeated bounding geometry queries for each face.
+            if(!TrySearchLine(element,elementToHost,toHost,origin,normal,out var ray))return false;
+            using(ray)
+            {
+                foreach(var obj in geometry)
+                {
+                    if(++visited>4096||!WithinBudget(elapsed))return false;
+                    if(obj is GeometryInstance instance)
+                    {
+                        if(!CollectActualFaces(instance.GetSymbolGeometry(),toHost.Multiply(instance.Transform),element,elementToHost,
+                            origin,normal,hits,ref visited,depth+1,elapsed))return false;
+                    }
+                    else if(obj is Solid solid)
+                    {
+                        foreach(Face face in solid.Faces)
+                        {
+                            if(++visited>4096||!WithinBudget(elapsed)||!CollectFaceHits(face,toHost,ray,hits,elapsed))return false;
+                        }
+                    }
+                }
+            }
+            return WithinBudget(elapsed);
+        }
+
+        static bool CollectFaceHits(Face face,Transform toHost,Line ray,List<MeasurementLockedHit> hits,Stopwatch elapsed)
+        {
+            var comparison=face.Intersect(ray,out IntersectionResultArray intersections);
+            if(!WithinBudget(elapsed))return false;
+            if(comparison!=SetComparisonResult.Overlap||intersections==null)return true;
+            if(intersections.Size>256||hits.Count+intersections.Size>4096)return false;
+            foreach(IntersectionResult r in intersections)
+            {
+                if(!WithinBudget(elapsed))return false;
+                if(!FacePoint(face,r,out var foot)||!MeasurementMath.Finite(r.Parameter)||!ray.IsInside(r.Parameter)||
+                    ray.Evaluate(r.Parameter,false).DistanceTo(foot)>U.Mm(.1))continue;
+                var point=toHost.OfPoint(foot);
+                if(Finite(point))hits.Add(new MeasurementLockedHit(P(point),true));
+            }
+            return true;
+        }
+
+        static Target TryFirstFace(GeometryObject geometry,Transform toHost,XYZ hit,bool allowEdge=false)
         {
             if(geometry==null||!toHost.IsConformal||Math.Abs(toHost.Scale-1)>1e-8)return null;
             var localHit=toHost.Inverse.OfPoint(hit);if(!Finite(localHit))return null;
@@ -149,8 +314,12 @@ namespace VKiPT.Utilities
                 }
                 var curve=(geometry as Edge)?.AsCurve()??geometry as Curve;
                 if(curve==null||!curve.IsBound)return null;
-                if(CurvePoint(curve,curve.Project(localHit),out var q)&&q.DistanceTo(localHit)<=U.Mm(1))
+                var projection=curve.Project(localHit);
+                if(CurvePoint(curve,projection,out var q)&&q.DistanceTo(localHit)<=U.Mm(1))
+                {
+                    if(allowEdge)return new Target{Foot=toHost.OfPoint(q),Inside=true,Face=false};
                     return new Target{Error="Выберите грань первым щелчком: у кромки/кривой нет однозначной нормали поверхности."};
+                }
                 return null;
             }
             catch(Autodesk.Revit.Exceptions.RegenerationFailedException){throw;}

@@ -32,7 +32,7 @@ namespace VKiPT.Utilities
     // Only the explicit native dimensions mode may create a verified dimension.
     internal sealed class MeasurementSession
     {
-        internal const string ActivateSlot="VKiPT.Measure3D.Activate",StopSlot="VKiPT.Measure3D.Stop",ShortcutSlot="VKiPT.Measure3D.Shortcut.v1",ClearSlot="VKiPT.Measure3D.Clear.v1";
+        internal const string ActivateSlot="VKiPT.Measure3D.Activate",StopSlot="VKiPT.Measure3D.Stop",ShortcutSlot="VKiPT.Measure3D.Shortcut.v2",ClearSlot="VKiPT.Measure3D.Clear.v1";
         readonly UIApplication app;
         readonly Document document;
         readonly ElementId viewId;
@@ -136,46 +136,67 @@ namespace VKiPT.Utilities
                 StartOrRoute(ui,mode,settings);return;
             }
             RequireView(ui);
+            // Left click is always a quick command, even when a previous
+            // settings window is open. Only explicit settings may activate it.
+            if(!settings&&window.IsVisible)window.Hide();
             panel.SelectMode(mode);
             // Load the latest local saved choices; refresh linked instances
             // in the actual active document, never reuse another view's list.
             if(mode==2||settings)TryRefreshLinks();
             bool valid=ReloadPreferences(out var preferences);
-            if(settings){quickResult=false;activate();return;}
+            if(settings){activate();return;}
             var options=preferences.ForMode(mode);
             if(!valid||(mode==2&&!panel.CanMeasureFloor))
             {
-                if(valid&&mode==2&&!panel.SavedFloorUnavailable)panel.SetStatus("Не найден подходящий загруженный источник пола. Выберите связь в настройках.");
-                quickResult=false;activate();return; // display explicit error/reset, no substitution or pick
+                if(valid&&mode==2&&!panel.SavedFloorUnavailable)panel.SetStatus("Не найден подходящий загруженный источник пола.");
+                ReportShortcutDiagnostic(mode,panel.StatusText+"\nДля изменения параметров нажмите ПКМ по быстрой кнопке.");
+                return;
             }
             busy=true;panel.SetBusy(true);panel.SetStatus("Выберите точки в 3D-виде.");
-            bool show=false,cancelled=false,wasVisible=window.IsVisible;
+            bool cancelled=false,completed=false;
+            string diagnostic=null,diagnosticDetail=null;
             try
             {
                 graphics.Suspend();if(window.IsVisible)window.Hide();
                 bool numeric=Perform(ui,options);
-                quickResult=numeric;
-                if(!numeric||UnavailableOverlay(graphics.LastWarning)){quickResult=false;show=true;}
+                quickResult=numeric;completed=true;
+                if(MeasurementShortcutPolicy.ResultNeedsDiagnostic(numeric,lastOverlayWarning))
+                {
+                    diagnostic=panel.ResultHeading+"\n"+panel.StatusText;
+                    diagnosticDetail=panel.ResultDetails;
+                }
             }
             catch(Autodesk.Revit.Exceptions.OperationCanceledException)
-            {cancelled=true;show=wasVisible;panel.SetStatus("Выбор отменён. Предыдущий замер сохранён.");}
+            {cancelled=true;panel.SetStatus("Выбор отменён. Предыдущий замер сохранён.");}
             catch(Exception ex)
             {
                 panel.SetStatus("Замер не выполнен: "+ex.Message);CrashLog.Write(ex,"измерения 3D: быстрая команда");
-                show=true;quickResult=false;
+                diagnostic=panel.StatusText;
             }
             finally
             {
                 busy=false;if(!closed&&!disposed)
                 {
                     panel.SetBusy(false);
-                    if(show)activate();
                     if(SameView(ui))UpdateGraphics(ui);
-                    if(cancelled&&!show&&!quickResult&&!window.IsVisible)StopInApi();
+                    if(completed&&quickResult&&diagnostic==null&&MeasurementShortcutPolicy.OverlayUnavailable(lastOverlayWarning))
+                    {
+                        diagnostic=panel.ResultHeading+"\n"+panel.StatusText;
+                        diagnosticDetail=panel.ResultDetails;
+                    }
+                    if(cancelled&&!quickResult&&!window.IsVisible)StopInApi();
                 }
             }
+            // One short diagnostic after a failed direct action only. Never
+            // automatically open the main measurement window, including on idle.
+            if(!cancelled&&!closed&&!disposed&&diagnostic!=null)ReportShortcutDiagnostic(mode,diagnostic,diagnosticDetail);
         }
-        static bool UnavailableOverlay(string warning)=>!string.IsNullOrEmpty(warning)&&warning.IndexOf("число закреплено",StringComparison.OrdinalIgnoreCase)<0;
+        static void ReportShortcutDiagnostic(int mode,string text,string detail=null)
+        {
+            var dialog=new TaskDialog(MeasurementShortcutPolicy.Caption(mode,false)){MainContent=text,CommonButtons=TaskDialogCommonButtons.Ok};
+            if(!string.IsNullOrWhiteSpace(detail))dialog.ExpandedContent=detail;
+            dialog.Show();
+        }
         bool SameView(UIApplication ui)=>document.IsValidObject&&ui.ActiveUIDocument?.Document!=null&&ui.ActiveUIDocument.Document.Equals(document)&&ui.ActiveUIDocument.ActiveView?.Id==viewId;
         View3D RequireView(UIApplication ui)
         {
@@ -201,15 +222,16 @@ namespace VKiPT.Utilities
                 graphics.Update(ui,(View3D)ui.ActiveUIDocument.ActiveView);
                 string warning=graphics.LastWarning??"";
                 if(warning!=lastOverlayWarning&&!closed&&warning.Length!=0)panel.SetStatus(warning);
-                if(quickResult&&!window.IsVisible&&UnavailableOverlay(warning)){quickResult=false;activate();}
+                if(quickResult&&!window.IsVisible&&warning!=lastOverlayWarning&&MeasurementShortcutPolicy.OverlayUnavailable(warning))
+                    StripLocal.Log("MEASURE3D overlay unavailable: "+warning);
                 lastOverlayWarning=warning;
             }
             catch(Exception ex)
             {
                 CrashLog.Write(ex,"измерения 3D: обновление наложения");
                 try{graphics.Suspend();}catch{}
-                if(!closed)panel.SetStatus("Экранное наложение недоступно. Численный результат остаётся в окне.");
-                if(quickResult&&!window.IsVisible){quickResult=false;activate();}
+                lastOverlayWarning="Экранное наложение недоступно. Для просмотра результата откройте настройки измерения.";
+                if(!closed)panel.SetStatus(lastOverlayWarning);
             }
         }
         void OnIdle(object sender,IdlingEventArgs e)
@@ -303,7 +325,7 @@ namespace VKiPT.Utilities
         {
             ClearGraphics(ui);if(!closed){panel.ClearResult();panel.SetStatus(string.IsNullOrEmpty(graphics.LastWarning)?text:text+" "+graphics.LastWarning);}
         }
-        internal void Measure(MeasurementOptions options)=>Request(ui=>{quickResult=false;Perform(ui,options);},true);
+        internal void Measure(MeasurementOptions options)=>Request(ui=>{quickResult=Perform(ui,options);},true);
         bool Perform(UIApplication ui,MeasurementOptions options)
         {
             var view=RequireView(ui);var selection=ui.ActiveUIDocument.Selection;
@@ -325,7 +347,7 @@ namespace VKiPT.Utilities
                     // Exactly two clicks, actual geometry of the chosen
                     // reference is read from the selection (no separate plane).
                     var target=selection.PickObject(ObjectType.PointOnElement,new MeasurementSurfaceSelection(document,options.PickLinked),
-                        options.PerpendicularFromFirst?"Выберите второй элемент, по нормали первой поверхности (Esc — отмена)":"Выберите второй элемент, к грани/ребру которого нужен угол 90° (Esc — отмена)");
+                        options.PerpendicularFromFirst?(options.Direction==MeasurementDirection.Auto?"Выберите второй элемент — автоматический перпендикуляр (Esc — отмена)":"Выберите второй элемент, по нормали первой поверхности (Esc — отмена)"):"Выберите второй элемент, к грани/ребру которого нужен угол 90° (Esc — отмена)");
                     RequireView(ui);
                     try{result=options.PerpendicularFromFirst
                         ?MeasurementPerpendicular.FromFirst(document,first,target,options.Direction,options.PickLinked)
@@ -368,9 +390,10 @@ namespace VKiPT.Utilities
             {
                 graphics.Clear();
                 if(result.Lines.Count>0)graphics.Show(ui,view,result.Lines);
-                warning=graphics.LastWarning;lastOverlayWarning=warning??"";
+                warning=graphics.LastWarning;
             }
             catch(Exception ex){warning="Графика недоступна: "+ex.Message;CrashLog.Write(ex,"измерения 3D: временная графика");try{ClearGraphics(ui);}catch{}}
+            lastOverlayWarning=warning??"";
             string outcome=options.Mode==1?(permanent?"Размер Revit создан в активном виде.":"Временный размер рядом с элементами. Модель не изменена."):
                 numeric?"Замер завершён. Модель не изменена.":options.Mode==0?"Перпендикуляр не подтверждён. Модель не изменена.":"Достоверная высота не получена. Модель не изменена.";
             panel.Result(result.Title,result.Detail);panel.SetStatus(warning.Length==0?outcome:outcome+" "+warning);

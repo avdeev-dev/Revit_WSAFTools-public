@@ -182,7 +182,7 @@ namespace VKiPT.Utilities
             return ReferenceEquals(this,source)||IsAncestorOf(source)||
                 (flyout.IsOpen&&(ReferenceEquals(flyoutBody,source)||flyoutBody.IsAncestorOf(source)));
         }
-        internal bool IsDispatchReady=>AdaptiveLayoutPolicy.CanDispatch(closed,adaptiveActive,IsEnabled,IsVisible);
+        internal bool IsDispatchReady=>AdaptiveLayoutPolicy.CanDispatch(closed,adaptiveActive,IsEnabled,IsVisible)&&!VisApp.MeasurementShortcutActive;
         internal void SetAdaptiveActive(bool value)
         {
             if(!adaptiveCopy||closed||adaptiveActive==value)return;

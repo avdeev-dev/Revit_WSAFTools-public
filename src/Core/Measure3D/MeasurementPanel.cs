@@ -39,7 +39,7 @@ namespace VKiPT.Utilities
             options=new StackPanel();pointOptions=new StackPanel();dimensionOptions=new StackPanel();elementOptions=new StackPanel();floorOptions=new StackPanel();
             free=d.Check("Свободное измерение (без ортогональности)",false);pointOptions.Children.Add(free);
             Label(pointOptions,"К какой поверхности перпендикуляр");
-            normalSide=FluentTable.Combo(d,new[]{"От первой (как Navisworks)","Ко второй опоре"});normalSide.SelectedIndex=0;pointOptions.Children.Add(normalSide);
+            normalSide=FluentTable.Combo(d,new[]{"От первой (Авто — обе опоры)","Ко второй опоре"});normalSide.SelectedIndex=0;pointOptions.Children.Add(normalSide);
             Label(pointOptions,"Ограничение направления");
             directions=FluentTable.Combo(d,new[]{"Авто (точный перпендикуляр)","Только горизонтальный","Только вертикальный Z","Только по X","Только по Y"});directions.SelectedIndex=0;
             pointOptions.Children.Add(directions);free.Checked+=(s,e)=>{directions.IsEnabled=false;normalSide.IsEnabled=false;};free.Unchecked+=(s,e)=>{directions.IsEnabled=true;normalSide.IsEnabled=true;};options.Children.Add(pointOptions);
@@ -69,7 +69,7 @@ namespace VKiPT.Utilities
             footer.Children.Add(actions);SetDock(footer,Dock.Bottom);Children.Add(footer);
             var report=new StackPanel();title=d.Text("Нет измерений",19,d.Ink);title.FontWeight=FontWeights.SemiBold;title.Margin=new Thickness(4,4,4,6);report.Children.Add(title);
             details=d.Text("Временные замеры не изменяют модель. В режиме «Размеры» штатный размер Revit создаётся только при подтверждённых опорных ссылках.",13,d.Muted);details.Margin=new Thickness(4);report.Children.Add(details);
-            var copy=d.MakeButton("Копировать результат");copy.HorizontalAlignment=HorizontalAlignment.Left;copy.Click+=(s,e)=>{try{Clipboard.SetText(title.Text+"\n"+details.Text);status.Text="Результат скопирован.";}catch(Exception ex){status.Text="Не удалось скопировать: "+ex.Message;}};report.Children.Add(copy);
+            var copy=d.MakeButton("Копировать результат");copy.HorizontalAlignment=HorizontalAlignment.Left;copy.Click+=(s,e)=>CopyResult(copy);report.Children.Add(copy);
             Children.Add(d.Scroll(d.Panel(report)));
             modes.Changed+=i=>{
                 if(i==mode)return;
@@ -79,6 +79,29 @@ namespace VKiPT.Utilities
             structural.Checked+=(s,e)=>ResetRole();structural.Unchecked+=(s,e)=>ResetRole();
             ready=true;UpdateMode();UpdateSourceHint();
         }
+        // The system clipboard can be locked briefly by another process.
+        // Retry only that specific contention error, on the WPF dispatcher,
+        // without blocking Revit or copying a superseded result.
+        async void CopyResult(Button button)
+        {
+            string snapshot=title.Text+"\n"+details.Text;
+            button.IsEnabled=false;
+            try
+            {
+                for(int attempt=0;attempt<3;attempt++)
+                {
+                    if(!window.IsVisible||busy||snapshot!=title.Text+"\n"+details.Text)return;
+                    try{Clipboard.SetText(snapshot);status.Text="Результат скопирован.";return;}
+                    catch(System.Runtime.InteropServices.ExternalException ex) when(ex.HResult==unchecked((int)0x800401D0))
+                    {
+                        if(attempt==2){status.Text="Буфер обмена занят. Повторите копирование.";return;}
+                        await System.Threading.Tasks.Task.Delay(100*(attempt+1));
+                    }
+                }
+            }
+            catch(Exception ex){if(window.IsVisible)status.Text="Не удалось скопировать: "+ex.Message;}
+            finally{button.IsEnabled=true;}
+        }
         void Label(Panel container,string value){var t=window.Text(value,12,window.Muted);t.Margin=new Thickness(4,3,4,2);container.Children.Add(t);}
         void UpdateMode()
         {
@@ -87,7 +110,7 @@ namespace VKiPT.Utilities
             elementOptions.Visibility=Visibility.Visible;
             floorOptions.Visibility=mode==2?Visibility.Visible:Visibility.Collapsed;
             refresh.Visibility=mode==2?Visibility.Visible:Visibility.Collapsed;
-            guide.Text=mode==0?"Укажите точку на первом элементе, затем второй элемент. По умолчанию нормаль первой поверхности фиксируется автоматически (как Navisworks); можно измерить под 90° ко второй опоре. Свободный режим измеряет две выбранные точки.":mode==1?"Укажите две опорные грани/линии или точки рядом с элементами. Размер будет размещён локально, в выбранном направлении. При поддерживаемой привязке создаётся штатный размер Revit на локальной плоскости; иначе показывается временный размер.":"Укажите точку на элементе. Измеряется вертикальный просвет до верхней поверхности пола АР или плиты КР ниже элемента.";
+            guide.Text=mode==0?"Выберите две поверхности. «Авто» само подбирает реальный перпендикуляр от первой или ко второй грани; для трубы/воздуховода и плоскости — просвет между поверхностями. В проёме размер не подставляется. Остальные направления — строгие. Свободный режим измеряет две точки.":mode==1?"Укажите две опорные грани/линии или точки рядом с элементами. Размер будет размещён локально, в выбранном направлении. При поддерживаемой привязке создаётся штатный размер Revit на локальной плоскости; иначе показывается временный размер.":"Укажите точку на элементе. Измеряется вертикальный просвет до верхней поверхности пола АР или плиты КР ниже элемента.";
             begin.Content=mode==0?"Выбрать две точки":mode==1?"Поставить размер":"Измерить высоту";UpdateButtons();
         }
         bool Structural=>structural.IsChecked==true;
@@ -196,6 +219,9 @@ namespace VKiPT.Utilities
             submit(request);
         }
         internal void SetBusy(bool value){busy=value;UpdateButtons();}
+        internal string StatusText=>status.Text;
+        internal string ResultHeading=>title.Text;
+        internal string ResultDetails=>details.Text;
         internal void SetStatus(string text)=>status.Text=text??"";
         internal void Result(string heading,string text){title.Text=heading??"";details.Text=text??"";}
         internal void ClearResult(){Result("Нет измерений","Временные линии удалены. Выберите новый замер.");}

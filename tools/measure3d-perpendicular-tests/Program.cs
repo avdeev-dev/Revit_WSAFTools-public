@@ -102,4 +102,29 @@ for(int i=0;i<500;i++)
         throw new Exception("wrong first-normal hit selected "+i);
 }
 Check(true,"500 random first-lock intersections ignore invalid off-normal candidate and preserve exact distance");
+// Reverse-lock Auto: pipe-side click misses the floor with horizontal
+// radial normal; actual cylindrical station and first-solid intersections
+// are verified by the adapter. Numeric fixtures model those native hits.
+bool Gap(MeasurePoint support,MeasurePoint n,MeasurePoint seed,MeasurementLockedHit[] hits,out MeasurePoint pt,out double distance)
+    =>MeasurementPerpendicularPolicy.ChooseLockedHit(support,n,seed,hits,Auto,out pt,out distance,true)==Confirmed;
+Check(MeasurementPerpendicularPolicy.TryAxisSeed(P(2,1,6),P(0,0,6),x,out var station)&&station.X==2&&station.Y==0&&station.Z==6,
+    "pipe side click maps to local axis station only as search seed");
+Check(!MeasurementPerpendicularPolicy.TryAxisSeed(P(2,1,6),origin,P(0,0,0),out _),"invalid cylinder axis cannot supply seed");
+Check(Gap(P(2,0,0),z,station,new[]{H(2,0,7),H(2,0,5)},out foot,out value)&&foot.Z==5&&value==5,
+    "pipe-floor reverse normal selects real lower surface, not top or side click");
+Check(Gap(P(2,0,0),z,P(2,0,7),new[]{H(2,0,7),H(2,0,5)},out foot,out value)&&foot.Z==5,
+    "nearest floor clearance is independent of upper click position");
+Check(!Gap(P(2,0,0),z,station,new[]{H(2,0,5,false)},out _,out _),"no actual finite source hit must refuse");
+Check(!Gap(P(2,0,0),z,station,new[]{H(2,0,-5),H(3,0,5)},out _,out _),"wrong side and diagonal source hits refused");
+Check(Gap(P(0,2,4),x,P(6,2,4),new[]{H(7,2,4),H(5,2,4)},out foot,out value)&&value==5,
+    "reverse normal perpendicular to second wall picks real nearest first face");
+Check(Gap(T(P(2,0,0)),z,T(station),new[]{new MeasurementLockedHit(T(P(2,0,7)),true),new MeasurementLockedHit(T(P(2,0,5)),true)},out foot,out value)
+    &&Math.Abs(value-5)<1e-10,"linked rotated-translated pipe-floor case preserves vertical clearance");
+Check(MeasurementPerpendicularPolicy.TryAxisSeed(P(3,2,6),P(0,0,3),P(1,0,1),out var sloped)
+    &&Math.Abs(sloped.X-3)<1e-10&&Math.Abs(sloped.Y)<1e-10&&Math.Abs(sloped.Z-6)<1e-10,
+    "inclined cylinder uses actual axis station, not horizontal assumption");
+Check(MeasurementPerpendicularPolicy.TrySegmentSeed(P(2,1,6),P(0,0,6),P(10,0,6),out station)
+    &&station.X==2&&station.Y==0&&station.Z==6,"straight duct side or edge uses bounded true centerline station");
+Check(!MeasurementPerpendicularPolicy.TrySegmentSeed(P(11,1,6),P(0,0,6),P(10,0,6),out _),
+    "straight MEP seed cannot extend beyond actual finite axis");
 Console.WriteLine($"{count} detached perpendicular-policy checks passed (not actual Revit geometry)");

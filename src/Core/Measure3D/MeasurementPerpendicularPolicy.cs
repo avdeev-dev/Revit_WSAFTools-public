@@ -47,6 +47,39 @@ namespace VKiPT.Utilities
         static MeasurePoint Along(MeasurePoint origin,MeasurePoint unit,double t)
             =>new MeasurePoint(origin.X+unit.X*t,origin.Y+unit.Y*t,origin.Z+unit.Z*t);
 
+        // Local station on the actual cylindrical axis. A search seed
+        // only; the native face intersections provide both endpoints.
+        internal static bool TryAxisSeed(MeasurePoint click,MeasurePoint axisOrigin,MeasurePoint axisDirection,out MeasurePoint seed)
+        {
+            seed=default;
+            if(!click.Finite||!axisOrigin.Finite||!axisDirection.Finite)return false;
+            try
+            {
+                var unit=Unit(axisDirection);if(Length(unit)<.9)return false;
+                seed=Along(axisOrigin,unit,Dot(Difference(click,axisOrigin),unit));
+                return seed.Finite;
+            }
+            catch(ArgumentException){return false;}
+        }
+
+        // A straight MEPCurve station must lie within its actual finite
+        // centerline. This is a query seed, not a dimension endpoint.
+        internal static bool TrySegmentSeed(MeasurePoint click,MeasurePoint a,MeasurePoint b,out MeasurePoint seed)
+        {
+            seed=default;
+            if(!click.Finite||!a.Finite||!b.Finite)return false;
+            try
+            {
+                var delta=Difference(b,a);double length=Length(delta);
+                if(length<1e-12)return false;
+                var unit=Unit(delta);double t=Dot(Difference(click,a),unit);
+                if(t< -LinearTolerance||t>length+LinearTolerance)return false;
+                seed=Along(a,unit,Math.Max(0,Math.Min(length,t)));
+                return seed.Finite;
+            }
+            catch(ArgumentException){return false;}
+        }
+
         // These extents only bound the native intersection query. They never
         // supply a measured hit: only actual finite-geometry intersections do.
         internal static bool TryBoundedAxis(MeasurePoint first,MeasurePoint normal,IEnumerable<MeasurePoint> extentCorners,
@@ -78,7 +111,7 @@ namespace VKiPT.Utilities
         // among genuine hits, the nearest intersection. Equal scores are
         // resolved by nearest start, then positive normal, then coordinates.
         internal static MeasurementPerpendicularStatus ChooseLockedHit(MeasurePoint first,MeasurePoint normal,
-            MeasurePoint click,IEnumerable<MeasurementLockedHit> hits,MeasurementDirection direction,out MeasurePoint foot,out double magnitude)
+            MeasurePoint click,IEnumerable<MeasurementLockedHit> hits,MeasurementDirection direction,out MeasurePoint foot,out double magnitude,bool nearestOrigin=false)
         {
             foot=default;magnitude=0;
             if(!first.Finite||!normal.Finite||!click.Finite||hits==null||direction==MeasurementDirection.Spatial)
@@ -102,7 +135,7 @@ namespace VKiPT.Utilities
                     }
                     double t=Dot(Difference(p,first),unit);
                     if((guide>LinearTolerance&&t< -LinearTolerance)||(guide< -LinearTolerance&&t>LinearTolerance))continue;
-                    double distance=Length(Difference(p,click));
+                    double distance=nearestOrigin?d:Length(Difference(p,click));
                     bool better=!found||distance<bestDistance-1e-10;
                     if(!better&&Math.Abs(distance-bestDistance)<=1e-10)
                     {

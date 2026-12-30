@@ -397,10 +397,22 @@ shortcut=vis[vis.index("internal string RunMeasurementShortcut("):vis.index("pub
 assert "CommandStripSession.MainMode,Permissions.Allowed(\"Measurement3D\")" in vis
 assert "s.MeasurementView=v is View3D&&!v.IsTemplate&&!doc.IsFamilyDocument;" in vis
 assert "SourceViewUid==view.UniqueId" in shortcut and "Equals(expected.SourceDocument,doc)" in shortcut
-assert shortcut.index("Bridge.TryRun(app=>")<shortcut.index("SuspendAdaptiveForNativeOperation()")<shortcut.index("MeasurementSession.RunShortcut(app,mode,settings)")
-assert shortcut.count("SameContext(app)")>=2 and "!stillRequested()" in shortcut and "finally{_measurementPending=false;" in shortcut
+assert shortcut.index("Bridge.TryRun(app=>")<shortcut.index("MeasurementShortcutActive=true;")<shortcut.index("MeasurementSession.RunShortcut(app,mode,settings)")
+assert shortcut.count("SameContext(app)")>=2 and "!stillRequested()" in shortcut and "finally{MeasurementShortcutActive=false;_measurementPending=false;" in shortcut
+assert "SuspendAdaptiveForNativeOperation()" not in shortcut and "PauseAdaptiveForContext()" not in shortcut
+assert "if(app==null||VisApp.MeasurementShortcutActive)return;" in read("src/Core/CommandStrip/CommandStripSession.cs")
+assert "&& !VisApp.MeasurementShortcutActive".replace(" ", "") in strip
+cmd=read("src/Core/Measure3D/MeasurementCommand.cs")
+quick=cmd[cmd.index("void HandleShortcut("):cmd.index("bool SameView(")]
+idle_graphics=cmd[cmd.index("void UpdateGraphics("):cmd.index("void OnIdle(")]
+assert quick.count("activate();")==1 and "if(settings){activate();return;}" in quick
+assert "if(!settings&&window.IsVisible)window.Hide();" in quick and "bool numeric=Perform(ui,options)" in quick
+assert "bridge.TryRun(" not in quick and "window.Show(" not in quick
+assert "!cancelled&&!closed&&!disposed&&diagnostic!=null" in quick and "ReportShortcutDiagnostic(mode,diagnostic,diagnosticDetail)" in quick
+assert "activate()" not in idle_graphics and "window.Show(" not in idle_graphics
+assert "VKiPT.Measure3D.Shortcut.v2" in cmd
 assert "MeasurementShortcutPolicy.TwoPoints" in strip and "MeasurementShortcutPolicy.Floor" in strip and "MeasurementShortcutPolicy.TwoPoints" in settings and "MeasurementShortcutPolicy.Floor" in settings
 assert "adaptiveCompact?row:visibilityActions" in strip and "StartMeasurement(mode,false)" in strip and "StartMeasurement(mode,true)" in strip
 assert "measurementAvailable!=VisApp.MeasurementShortcutsVisible()" in strip
 assert "measurement shortcuts persist independent toggle" in read("tools/local-settings-tests/StripPreferencesTests.cs")
-print("PASS: optional persisted Work-only measurement shortcuts, active-view lease, native-operation suspension and bounded ExternalEvent")
+print("PASS: optional persisted Work-only measurement shortcuts, active-view lease, stable layout, direct pick, explicit-only settings, concise errors and bounded ExternalEvent")

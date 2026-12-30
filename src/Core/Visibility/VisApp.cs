@@ -72,6 +72,8 @@ namespace VKiPT.Utilities
         }
 
         private bool _measurementPending;
+        // UI-thread only; active exclusively inside the accepted Revit callback.
+        internal static bool MeasurementShortcutActive{get;private set;}
         internal static bool MeasurementShortcutsVisible()=>MeasurementShortcutPolicy.Visible(
             CommandStripSession.Enabled,CommandStripSession.MainMode,Permissions.Allowed("Measurement3D"));
         internal bool MeasurementShortcutReady()=>MeasurementShortcutPolicy.CanStart(
@@ -93,10 +95,11 @@ namespace VKiPT.Utilities
                 {
                     if(_disposed||!stillRequested()||!MeasurementShortcutsVisible()||!SameContext(app))
                         throw new InvalidOperationException("Модель, вид или режим изменились. Повторите действие.");
-                    // Native point picking is modal inside Revit. Detach
-                    // validated adaptive rows before beginning native input.
-                    if(!CommandStripSession.SuspendAdaptiveForNativeOperation())
-                        throw new InvalidOperationException("Не удалось безопасно снять мультиленту. Перезапустите Revit.");
+                    // Read-only picking does not change the document layout. Keep
+                    // the validated rows exactly where they are. Native pick may
+                    // pump messages; suppress strip refresh/dispatch only for
+                    // this bounded callback, not the native layout safety hooks.
+                    MeasurementShortcutActive=true;
                     if(!SameContext(app))throw new InvalidOperationException("Активный вид изменился. Повторите действие.");
                     MeasurementSession.RunShortcut(app,mode,settings);
                 }
@@ -106,7 +109,7 @@ namespace VKiPT.Utilities
                     CrashLog.Write(ex,"мультилента: измерения 3D");
                     TaskDialog.Show("Измерения 3D",ex.Message);
                 }
-                finally{_measurementPending=false;CommandStripSession.RequestAdaptiveIdle();}
+                finally{MeasurementShortcutActive=false;_measurementPending=false;CommandStripSession.RequestAdaptiveIdle();}
             },out var reason)){_measurementPending=false;return reason;}
             return null;
         }

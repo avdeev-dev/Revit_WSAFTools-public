@@ -22,7 +22,7 @@ internal static partial class Program
             Require(modes.SelectedIndex==0&&B("Выбрать две точки").IsEnabled,"3D point mode usable without links");
             var free=C("Свободное измерение");var direction=Visuals<ComboBox>(pane).Single(c=>c.Items.Contains("Только вертикальный Z"));
             Require(free.IsChecked==false&&direction.IsEnabled&&direction.SelectedIndex==0,"orthogonal auto default; free mode off");
-            var side=Visuals<ComboBox>(pane).Single(c=>c.Items.Contains("От первой (как Navisworks)"));
+            var side=Visuals<ComboBox>(pane).Single(c=>c.Items.Contains("От первой (Авто — обе опоры)"));
             Require(side.SelectedIndex==0,"Navisworks first-surface lock default");
             Click(B("Выбрать две точки"));Require(request!=null&&request.Mode==0&&request.Direction==MeasurementDirection.Auto&&request.PickLinked&&request.PerpendicularFromFirst,"default auto first-normal request with links");
             side.SelectedItem="Ко второй опоре";Click(B("Выбрать две точки"));Require(!request.PerpendicularFromFirst,"second-target perpendicular retained");

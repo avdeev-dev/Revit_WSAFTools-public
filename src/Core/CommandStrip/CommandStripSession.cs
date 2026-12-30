@@ -308,7 +308,9 @@ namespace VKiPT.Utilities
         // Called by the Loader's existing Idling handler. Never subscribe to Idling from inside Idling.
         internal static void OnIdling(UIApplication app)
         {
-            if(app==null)return;
+            // Native read-only measurement picking may pump UI messages. Never
+            // recreate, detach or replace the strip during that callback.
+            if(app==null||VisApp.MeasurementShortcutActive)return;
             if(!Enabled)
             {
                 if(AppDomain.CurrentDomain.GetData(Key) is CommandStripSession inactive&&!inactive.disposed)

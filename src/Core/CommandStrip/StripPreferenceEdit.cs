@@ -17,6 +17,8 @@ namespace VKiPT.Utilities
         internal static bool CanStart(bool visible,bool validSurface,bool pending)
             =>visible&&validSurface&&!pending;
         internal static bool KnownMode(int mode)=>mode==0||mode==2;
+        internal static bool OverlayUnavailable(string warning)=>!string.IsNullOrEmpty(warning)&&warning.IndexOf("число закреплено",StringComparison.OrdinalIgnoreCase)<0;
+        internal static bool ResultNeedsDiagnostic(bool numeric,string warning)=>!numeric||OverlayUnavailable(warning);
         internal static string Caption(int mode,bool compact)
             =>mode==0?(compact?"2 точки":TwoPointsLabel):(compact?"Высота":FloorLabel);
     }

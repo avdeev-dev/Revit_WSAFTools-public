@@ -31,6 +31,8 @@ internal static class StripPreferencesTests
                 !MeasurementShortcutPolicy.KnownMode(1)&&!MeasurementShortcutPolicy.KnownMode(-1),"measurement shortcuts public dispatch subset (no native dimension)");
             check(MeasurementShortcutPolicy.Caption(0,false)=="Две точки"&&MeasurementShortcutPolicy.Caption(2,false)=="Высота от пола"&&
                 MeasurementShortcutPolicy.Caption(2,true)=="Высота","measurement shortcuts compact and full captions");
+            check(!MeasurementShortcutPolicy.ResultNeedsDiagnostic(true,"")&&!MeasurementShortcutPolicy.ResultNeedsDiagnostic(true,"Перспектива: число закреплено на экране."),"quick measurement successful result visible without dialog");
+            check(MeasurementShortcutPolicy.ResultNeedsDiagnostic(false,"")&&MeasurementShortcutPolicy.ResultNeedsDiagnostic(true,"Графика недоступна"),"quick measurement failure or unavailable overlay requires concise diagnostic");
             var measurementEdit=Capture();
             measurementEdit.Save(measurementEdit.HiddenChanges(new[]{Pair(MeasurementShortcutPolicy.TwoPoints,false),Pair(MeasurementShortcutPolicy.Floor,true)}));
             check(Capture().Hidden.Contains(MeasurementShortcutPolicy.TwoPoints)&&!Capture().Hidden.Contains(MeasurementShortcutPolicy.Floor),"measurement shortcuts persist independent toggle");

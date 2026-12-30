@@ -13,3 +13,12 @@ extent=adapter.split('static bool TrySearchLine',1)[1].split('static Target TryL
 assert 'get_BoundingBox(' in extent and 'Line.CreateBound(start,end)' in extent and 'new MeasurementGraphicLine' not in extent
 assert 'TryBoundedAxis' in policy and 'ChooseLockedHit' in policy and 'candidate.Inside' in policy
 print('PASS first-face normal locked automatically, exact bounded face/curve intersection, extents for search only, direction and deterministic hit selection')
+
+assert 'direction==MeasurementDirection.Auto' in adapter and 'TryReverse(host,initial,second,allowLinks,true,elapsed)' in adapter
+assert 'secondSurface.Geometry is PlanarFace' in adapter and 'нет фактической опоры в проекции элемента' in adapter
+assert 'StrictFromFirst(host,initial,second,direction,allowLinks)' in adapter
+assert 'TrySegmentSeed' in adapter and 'axis.IsBound' in adapter and 'WithinBudget' in adapter and 'TryAxisSeed' in adapter and 'c.Origin' in adapter and 'c.Axis' in adapter
+assert 'CollectActualFaces' in adapter and 'CollectFaceHits' in adapter and 'target.Foot,target.NormalOrTangent,hits' in adapter
+assert 'out var foot,out var magnitude,true)' in adapter and 'nearestOrigin?d:' in policy
+assert 'MeasurementPerpendicular.FromFirst(document,first,target,options.Direction,options.PickLinked)' in (root/'src/Core/Measure3D/MeasurementCommand.cs').read_text(encoding='utf-8-sig')
+print('PASS Auto entrypoint, reverse target-normal source intersection and cylinder station; nearest real surface, exact finite target validation, unchanged strict/manual path')
