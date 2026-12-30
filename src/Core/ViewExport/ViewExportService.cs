@@ -13,7 +13,7 @@ namespace VKiPT.Utilities
     public class ViewExportOptions
     {
         public string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "VKiPT_Экспорт");
-        public string Mask = "{view}";
+        public string Mask = ExportNameMask.Default;
         public bool OpenFolder = true;
         public bool AskFolder = true;             // перед выгрузкой — окно выбора папки назначения (окно проводника)
         // PDF
@@ -96,10 +96,7 @@ namespace VKiPT.Utilities
 
         public static string FileName(Document doc, View v, string mask)
         {
-            string n = (string.IsNullOrWhiteSpace(mask) ? "{view}" : mask)
-                .Replace("{view}", v.Name).Replace("{project}", doc.Title)
-                .Replace("{scale}", v.Scale > 0 ? "1-" + v.Scale : "")
-                .Replace("{date}", DateTime.Now.ToString("yyyy-MM-dd")).Replace("{time}", DateTime.Now.ToString("HH-mm"));
+            string n=ExportNameMask.Expand(mask,v.Name,doc.Title,v.Scale,DateTime.Now);
             foreach (var c in Path.GetInvalidFileNameChars()) n = n.Replace(c, '_');
             n = n.Trim(' ', '.', '_');
             if(n.Length>120)n=n.Substring(0,120).TrimEnd(' ','.');

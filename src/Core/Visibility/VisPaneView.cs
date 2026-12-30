@@ -282,19 +282,27 @@ namespace VKiPT.Utilities
                         long id=ws.Id;
                         return Item(ws.Name,"",ws.On,_snap.Workshared,
                             ()=>RunAction(expected,app=>VisApp.ToggleWorkset(app,id,!ws.On)),
-                            "Рабочий набор основной модели"+(ws.Closed?" — закрыт; настройка вида не открывает набор.":""),true);
+                            ws.Name+"\nРабочий набор основной модели"+(ws.Closed?" — закрыт; настройка вида не открывает набор.":""),true);
                     }
-                    if(_strip&&_full&&_items is Grid wsGrid&&_maxWidth>=700)
+                    if(_strip)
                     {
-                        wsGrid.ColumnDefinitions.Add(new ColumnDefinition());wsGrid.ColumnDefinitions.Add(new ColumnDefinition());
-                        for(int col=0;col<2;col++)
+                        var sections=new List<StackPanel>();
+                        foreach(var group in worksets.GroupBy(IsLink).OrderByDescending(x=>x.Key))
                         {
                             var section=new StackPanel{Margin=new Thickness(4)};
-                            section.Children.Add(new TextBlock{Text=col==0?"Рабочие наборы связей":"Рабочие наборы модели",Foreground=_fg2,FontWeight=FontWeights.SemiBold,Margin=new Thickness(4,4,4,6)});
-                            foreach(var ws in worksets.Where(x=>IsLink(x)==(col==0)))section.Children.Add(WorksetItem(ws));
-                            Grid.SetColumn(section,col);wsGrid.Children.Add(section);
+                            section.Children.Add(new TextBlock{Text=group.Key?"Рабочие наборы связей":"Рабочие наборы модели",Foreground=_fg2,FontWeight=FontWeights.SemiBold,Margin=new Thickness(4,4,4,6),TextWrapping=TextWrapping.Wrap});
+                            foreach(var ws in group)section.Children.Add(WorksetItem(ws));
+                            sections.Add(section);
                         }
-                        Width=Math.Min(_maxWidth,1400);
+                        if(sections.Count==0)
+                        {
+                            var section=new StackPanel{Margin=new Thickness(4)};
+                            section.Children.Add(Note(_snap.Worksets.Count==0
+                                ? (_snap.Workshared?"В основной модели нет пользовательских рабочих наборов.":"Модель не является совместно используемой.")
+                                : "Рабочие наборы не найдены."));
+                            sections.Add(section);
+                        }
+                        Width=WorksetStripLayout.Apply(_items,sections,_full,_maxWidth);
                         return;
                     }
                     foreach(var group in worksets.GroupBy(IsLink).OrderByDescending(x=>x.Key))

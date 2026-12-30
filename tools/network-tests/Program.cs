@@ -205,6 +205,7 @@ static class Program
         SheetTests();
         SafetyTests();
         DwgOutputFilesTests.Run(Check);
+        ExportNameMaskTests.Run(Check);
         BundleTests.Run(Check);
         HotUpdateTests.Run(Check);
         PipeSpacingTests.Run(Check);

@@ -160,3 +160,13 @@ assert 'v.SetFilterVisibility(id,visible)' in bulk and 'v.SetCategoryHidden(id,!
 assert 'SetWorksetVisibility(ws' not in bulk and 'doc.Delete(' not in bulk
 assert 'enableAll.Click+=(s,e)=>Apply(true,systems,true)' in strip and 'disableAll.Click+=(s,e)=>Apply(false,false,true)' in strip
 print("PASS: scoped bulk visibility, atomic transaction and status guard")
+
+# Worksets alone use the measured content layout in both strip modes.
+layout=read("src/Core/Visibility/WorksetStripLayout.cs")
+assert 'Width=WorksetStripLayout.Apply(_items,sections,_full,_maxWidth);' in pane
+assert 'Width=Math.Min(_maxWidth,1400)' not in pane
+assert 'section.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity))' in layout
+assert 'sum<=available' in layout and 'Orientation.Vertical' in layout
+assert 'TextWrapping=TextWrapping.Wrap' in pane and 'ws.Name+"\\nРабочий набор основной модели"' in pane
+assert 'CheckWorksetStrip(dark);' in read("tools/ui-theme-smoke/Program.cs")
+print("PASS: workset-only natural content width and bounded responsive layout")

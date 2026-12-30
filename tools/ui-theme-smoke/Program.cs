@@ -131,6 +131,7 @@ internal static partial class Program
                 CheckLayout(dark);
                 CheckInteractionMatrix(dark);
                 CheckStripCheckbox(dark);
+                CheckWorksetStrip(dark);
                 CheckDataGridEditing(dark);
                 CheckNativeScroll(dark);
                 foreach(double scale in new[]{1.0,1.25,1.5,2.0})CheckDialogLayoutMatrix(dark,scale);

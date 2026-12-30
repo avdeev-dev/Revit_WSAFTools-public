@@ -92,8 +92,22 @@ namespace VKiPT.Utilities
             actions.Children.Add(Btn("Обзор…",()=>{using(var picker=new Forms.FolderBrowserDialog{SelectedPath=ViewExportFolderPicker.Existing(tbFolder.Text)})if(picker.ShowDialog(new WindowWrapper(new WindowInteropHelper(d).Handle))==Forms.DialogResult.OK)tbFolder.Text=picker.SelectedPath;}));
             actions.Children.Add(Btn("В избранное",()=>{var p=tbFolder.Text.Trim();if(p.Length>0&&!o.Favorites.Any(x=>string.Equals(x,p,StringComparison.OrdinalIgnoreCase))){o.Favorites.Add(p);tbFolder.Items.Add(p);}}));
             actions.Children.Add(Btn("Убрать из избранного",()=>{var p=tbFolder.Text.Trim();o.Favorites.RemoveAll(x=>string.Equals(x,p,StringComparison.OrdinalIgnoreCase));for(int k=tbFolder.Items.Count-1;k>=0;k--)if(string.Equals(tbFolder.Items[k] as string,p,StringComparison.OrdinalIgnoreCase))tbFolder.Items.RemoveAt(k);tbFolder.Text=p;}));
-            common.Children.Add(actions);Label(common,"Маска имени файла");var tbMask=d.Edit(o.Mask,int.MaxValue);common.Children.Add(tbMask);
-            Label(common,"{view} — имя вида, {project} — модель, {scale} — масштаб, {date}, {time}");
+            common.Children.Add(actions);Label(common,"Маска имени файла");var tbMask=d.Edit(ExportNameMask.Display(o.Mask),int.MaxValue);common.Children.Add(tbMask);
+            Label(common,"Вставить в маску:");
+            var maskActions=new WrapPanel();
+            foreach(var token in ExportNameMask.Tokens)
+            {
+                string value=token.Value;
+                var button=Btn(char.ToUpper(value[1])+value.Substring(2,value.Length-3),()=>{
+                    int start=tbMask.SelectionStart;
+                    tbMask.SelectedText=value;
+                    tbMask.Focus();tbMask.CaretIndex=start+value.Length;
+                });
+                button.ToolTip="Вставить "+value;
+                maskActions.Children.Add(button);
+            }
+            common.Children.Add(maskActions);
+            Label(common,"Например: {имя вида} — {дата}. Можно добавить свой текст и разделители.");
             var cbOpen=Check(common,"Открыть папку после выгрузки",o.OpenFolder);
             var cbAsk=Check(common,"Спрашивать папку назначения при экспорте DWG",o.AskFolder);
             Label(common,"PDF всегда показывает окно выбора папки и объединения файлов.");
@@ -124,7 +138,7 @@ namespace VKiPT.Utilities
             var pages=new UIElement[]{d.Scroll(d.Panel(common)),d.Scroll(d.Panel(pdf)),d.Scroll(d.Panel(dwg))};
             nav.Changed+=i=>host.Content=pages[i];host.Content=pages[0];d.SetBody(root);d.SetActions("Сохранить",()=>true);
             if(d.ShowDialog()!=true)return Result.Cancelled;
-                o.Folder = tbFolder.Text.Trim(); o.Mask = tbMask.Text.Trim(); o.OpenFolder = (cbOpen.IsChecked==true);
+                o.Folder = tbFolder.Text.Trim(); o.Mask = ExportNameMask.Storage(tbMask.Text.Trim()); o.OpenFolder = (cbOpen.IsChecked==true);
                 o.AskFolder = (cbAsk.IsChecked==true);
                 string paper = cmbPaper.SelectedItem as string ?? "Default";
                 o.Paper = paper == "по размеру вида" ? "Default" : paper;
