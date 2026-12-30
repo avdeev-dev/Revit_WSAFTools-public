@@ -67,7 +67,7 @@ namespace VKiPT.Utilities
         {
             internal XYZ Point;
             internal MeasurementProbeDecision Decision;
-            internal bool LevelRequired;
+            internal int CandidateCount;
         }
 
         // Used by both the UI and the calculation to avoid divergent name rules.
@@ -185,25 +185,25 @@ namespace VKiPT.Utilities
                     }
                     double lower = elementIntervals.Min(x => x.Low);
                     double top = elementIntervals.Max(x => x.High);
-                    bool requireLevel = MeasurementFloorPolicy.RequireLevel(level, lower, levelTol, depth);
+                    int rayCandidates = 0;
                     var floorIntervals = new List<MeasurementFloorSegment>();
                     foreach (var floor in candidates)
                     {
                         budget.Check();
                         if (!Contains(floor.Bounds, point, tol) || floor.Bounds.MaxZ < lower - depth - tol || floor.Bounds.MinZ > top + tol) continue;
-                        // Other levels may still physically intersect the element.
-                        // A floor definitely below it on another level cannot be the
-                        // requested floor and cannot penetrate this body, so can skip.
-                        bool sameLevel = level.HasValue && floor.Level.HasValue && Math.Abs(level.Value - floor.Level.Value) <= levelTol;
-                        if (requireLevel && !sameLevel && floor.Bounds.MaxZ < lower - tol) continue;
+                        // A nominal MEP reference level can be the storey above
+                        // this physical pipe. It is metadata for the report only:
+                        // never skip an actual candidate below due to its level.
+                        ++rayCandidates;
+                        bool sameLevel = MeasurementFloorPolicy.SameReferenceLevel(level, floor.Level, levelTol);
                         if (!ReadGeometry(floor, budget) || !Ray(floor, point, budget, out var intervals)) { uncertain = true; break; }
                         floorIntervals.AddRange(intervals.Select(seg => new MeasurementFloorSegment(floor.Element.Id.Value, seg, sameLevel, floor.LinkId)));
                     }
-                    probes.Add(new Probe { Point = point, LevelRequired = requireLevel,
-                        Decision = MeasurementFloorPolicy.Resolve(elementIntervals, floorIntervals, requireLevel, depth, tol, uncertain) });
+                    probes.Add(new Probe { Point = point, CandidateCount = rayCandidates,
+                        Decision = MeasurementFloorPolicy.Resolve(elementIntervals, floorIntervals, depth, tol, uncertain) });
                 }
                 return Finish(probes, whole, sampleDescription, insulationCount, includeInsulation,
-                    sources, floorLink != null, floorWorkset, maxSearchMm, level.HasValue, structural, candidates);
+                    sources, floorLink != null, floorWorkset, maxSearchMm, level, owner, structural, candidates);
             }
             catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
             catch (OperationCanceledException) { throw; }
@@ -419,7 +419,7 @@ namespace VKiPT.Utilities
         }
 
         static MeasurementFloorResult Finish(List<Probe> probes, bool whole, string description, int insulationCount,
-            bool includeInsulation, List<RevitLinkInstance> sources, bool manual, string workset, double depthMm, bool levelExists,
+            bool includeInsulation, List<RevitLinkInstance> sources, bool manual, string workset, double depthMm, double? referenceLevel, Element owner,
             bool structural, List<Body> candidates)
         {
             var confirmed = probes.Where(x => x.Decision.Status == MeasurementProbeStatus.Confirmed || x.Decision.Status == MeasurementProbeStatus.Contact)
@@ -427,7 +427,6 @@ namespace VKiPT.Utilities
             int penetration = probes.Count(x => x.Decision.Status == MeasurementProbeStatus.Penetration);
             int missing = probes.Count(x => x.Decision.Status == MeasurementProbeStatus.NoFloor || x.Decision.Status == MeasurementProbeStatus.Uncertain);
             int empty = probes.Count(x => x.Decision.Status == MeasurementProbeStatus.NoElement);
-            int withoutLevel = confirmed.Count(x => !x.LevelRequired);
             string discipline = structural ? "КР" : "АР";
             string surface = structural ? "плиты КР" : "пола АР";
             string detail = description + ". " + discipline + ": " +
@@ -435,34 +434,77 @@ namespace VKiPT.Utilities
                 (workset.Length == 0 ? ", все рабочие наборы" : ", набор «" + workset + "»") + ". Поиск вниз: " + depthMm.ToString("0") + " мм." +
                 (includeInsulation ? " Учтено объектов изоляции: " + insulationCount + "." : " Без изоляции.");
             if (!structural && workset.Length == 0) detail += " Верх фактической поверхности перекрытия; чистый пол отдельно не подтверждён.";
+            detail += " Измеряемый элемент: " + owner.Document.Title + ", ID " + owner.Id.Value + "."
+                + " Отметка уровня привязки в координатах основной модели: " + FormatElevation(referenceLevel) + "."
+                + " Перекрытий в области поиска: " + candidates.Count + ".";
             if (whole) detail += " Проб: " + probes.Count + ", подтверждено: " + confirmed.Count + ", без пола/достоверной геометрии: " + missing + ", вне тела: " + empty + ".";
-            if (penetration > 0) return Fail("Вертикальная проба пересекает элемент и перекрытие " + discipline + (whole ? " (проб: " + penetration + ")" : "") + ".", detail + " Положительный просвет не подтверждён.", probes.Count, confirmed.Count, missing);
+            if (penetration > 0)
+            {
+                var hit = probes.First(p => p.Decision.Status == MeasurementProbeStatus.Penetration);
+                detail += ProbeEvidence(hit) + SourceEvidence(hit, sources, candidates, referenceLevel);
+                return Fail("Вертикальная проба пересекает элемент и перекрытие " + discipline + (whole ? " (проб: " + penetration + ")" : "") + ".", detail + " Положительный просвет не подтверждён.", probes.Count, confirmed.Count, missing);
+            }
             if (confirmed.Count == 0)
             {
+                var noFloor = probes.FirstOrDefault(p => p.Decision.Status == MeasurementProbeStatus.NoFloor);
+                if (noFloor != null) detail += ProbeEvidence(noFloor);
                 string reason = probes.All(p => p.Decision.Status == MeasurementProbeStatus.NoElement) ? "Вертикаль не пересекает объёмное тело элемента; выберите другую точку." :
                     probes.Any(p => p.Decision.Status == MeasurementProbeStatus.Uncertain) ? "Полная геометрия не подтверждена; число не выдано." :
-                    probes.Any(p => p.LevelRequired) ? "Под элементом не найден верх " + surface + " соответствующего уровня в заданной глубине (возможное отверстие)." :
-                    "Под элементом в заданной глубине не найден верх " + surface + ".";
+                    "Под элементом в заданной глубине не найден фактический верх " + surface + " (возможное отверстие).";
                 return Fail(reason, detail, probes.Count, 0, missing);
             }
             var best = confirmed[0];
             double height = best.Decision.Status == MeasurementProbeStatus.Contact ? 0 : ToMm(best.Decision.Lower - best.Decision.Floor);
             bool partial = whole && (missing > 0 || (description.StartsWith("Выборка вдоль оси", StringComparison.Ordinal) && empty > 0));
             string title = (whole ? (partial ? "Частичный минимум подтверждённых проб: " : "Минимум выборки: ") : "Высота от " + surface + ": ") + height.ToString("0.0", CultureInfo.GetCultureInfo("ru-RU")) + " мм";
-            // ElementId is document-local; never identify a result by floor ID alone.
-            var source = sources.Single(x => x.Id.Value == best.Decision.LinkId);
-            var body = candidates.Single(x => x.LinkId == best.Decision.LinkId && x.Element.Id.Value == best.Decision.FloorId);
-            detail += " Источник: " + source.Name + ", экземпляр " + source.Id.Value +
-                ", перекрытие ID " + best.Decision.FloorId + (body.WorksetName.Length == 0 ? "." : ", рабочий набор «" + body.WorksetName + "».");
+            detail += ProbeEvidence(best) + SourceEvidence(best, sources, candidates, referenceLevel);
             if (whole && confirmed.Select(x => x.Decision.LinkId).Distinct().Count() > 1)
                 detail += " Подтверждённые пробы относятся к нескольким экземплярам; указан источник минимального значения.";
-            if (withoutLevel > 0) detail += levelExists ? " Часть замеров вне диапазона исходного уровня: ближайший пол ниже без подтверждения уровня." : " Уровень элемента не подтверждён: ближайший пол ниже в заданной глубине.";
+            if (whole && confirmed.Any(x => !x.Decision.SameLevel))
+                detail += " Не все подтверждённые пробы относятся к уровню привязки; минимальное значение найдено по фактическим поверхностям.";
             if (best.Decision.Status == MeasurementProbeStatus.Contact) detail += " Контакт с перекрытием (допуск 0,1 мм).";
             if (partial) detail += " Не все требуемые вертикали подтверждены; общий минимум не установлен.";
             return new MeasurementFloorResult { Success = true, Lower = new XYZ(best.Point.X, best.Point.Y, best.Decision.Lower),
                 Floor = new XYZ(best.Point.X, best.Point.Y, best.Decision.Floor), Summary = title, Detail = detail,
                 Probes = probes.Count, Confirmed = confirmed.Count, Missing = missing, LinkId = best.Decision.LinkId, FloorId = best.Decision.FloorId };
         }
+        static string FormatElevation(double? value) => value.HasValue && MeasurementFloorPolicy.Finite(value.Value)
+            ? ToMm(value.Value).ToString("0.0", CultureInfo.GetCultureInfo("ru-RU")) + " мм" : "не определена";
+
+        static string ProbeEvidence(Probe probe)
+        {
+            var decision = probe.Decision;
+            return " Отметка фактического низа элемента (внутренний ноль основной модели): " + FormatElevation(decision.Lower)
+                + ". Кандидатов на вертикали: " + probe.CandidateCount + ", пересечённых перекрытий: " + decision.IntersectedFloorCount
+                + ", пригодных поверхностей ниже: " + decision.EligibleFloorCount + ".";
+        }
+
+        static string SourceEvidence(Probe probe, List<RevitLinkInstance> sources, List<Body> candidates, double? referenceLevel)
+        {
+            var decision = probe.Decision;
+            // ElementId is document-local; never identify a result by floor ID alone.
+            var source = sources.Single(x => x.Id.Value == decision.LinkId);
+            var body = candidates.Single(x => x.LinkId == decision.LinkId && x.Element.Id.Value == decision.FloorId);
+            string detail = " Источник: " + source.Name + ", экземпляр " + source.Id.Value +
+                ", перекрытие ID " + decision.FloorId + (body.WorksetName.Length == 0 ? "." : ", рабочий набор «" + body.WorksetName + "».")
+                + " Отметка фактического верха перекрытия: " + FormatElevation(decision.Floor)
+                + "; уровень его привязки: " + FormatElevation(body.Level) + ".";
+            switch (MeasurementFloorPolicy.ReferenceRelation(referenceLevel, decision.Lower, body.Level, Mm(LevelToleranceMm), Mm(ContactToleranceMm)))
+            {
+                case MeasurementReferenceRelation.ReferenceAboveElement:
+                    return detail + " Уровень привязки элемента расположен выше его низа: не ограничивает поиск фактического пола ниже.";
+                case MeasurementReferenceRelation.DifferentLevel:
+                    return detail + (decision.SameLevelEligibleFloorCount == 0
+                        ? " Внимание: поверхность уровня привязки не найдена. Результат до ближайшей фактической поверхности другого уровня, возможен проём или перепад; этаж не подтверждён."
+                        : " Внимание: ближайшая фактическая поверхность относится к другому уровню привязки перекрытия; проверьте отметку и этаж.");
+                case MeasurementReferenceRelation.UnknownElementLevel:
+                case MeasurementReferenceRelation.UnknownFloorLevel:
+                    return detail + " Уровни привязки не подтверждены: расстояние до фактической поверхности, этаж не определяется по уровню.";
+                default:
+                    return detail;
+            }
+        }
+
         static MeasurementFloorResult Fail(string summary, string detail = "", int probes = 0, int confirmed = 0, int missing = 0)
             => new MeasurementFloorResult { Summary = summary, Detail = detail, Probes = probes, Confirmed = confirmed, Missing = missing };
     }

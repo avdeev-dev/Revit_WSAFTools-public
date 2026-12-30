@@ -33,6 +33,7 @@ namespace VKiPT.Utilities
         internal double Lower, Floor;
         internal long FloorId, LinkId;
         internal bool SameLevel;
+        internal int IntersectedFloorCount, EligibleFloorCount, SameLevelEligibleFloorCount;
     }
 
     // Recognize discipline abbreviations as tokens (including digit suffixes)
@@ -59,14 +60,29 @@ namespace VKiPT.Utilities
         }
     }
 
+    internal enum MeasurementReferenceRelation { UnknownElementLevel, ReferenceAboveElement, UnknownFloorLevel, ApproximateMatch, DifferentLevel }
+
     internal static class MeasurementFloorPolicy
     {
         internal static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
-        internal static bool RequireLevel(double? level, double lower, double tolerance, double maxSearch)
-            => level.HasValue && Finite(level.Value) && lower >= level.Value - tolerance && lower <= level.Value + maxSearch + tolerance;
+        // The Revit reference level describes an attachment/datum, not the
+        // physical floor under a pipe. Compare levels for diagnostics only.
+        internal static bool SameReferenceLevel(double? elementLevel, double? floorLevel, double levelTolerance)
+            => elementLevel.HasValue && floorLevel.HasValue && Finite(elementLevel.Value) && Finite(floorLevel.Value)
+                && Math.Abs(elementLevel.Value - floorLevel.Value) <= levelTolerance;
+
+        internal static MeasurementReferenceRelation ReferenceRelation(double? elementLevel, double lower, double? floorLevel,
+            double levelTolerance, double contactTolerance)
+        {
+            if (!elementLevel.HasValue || !Finite(elementLevel.Value)) return MeasurementReferenceRelation.UnknownElementLevel;
+            if (elementLevel.Value > lower + contactTolerance) return MeasurementReferenceRelation.ReferenceAboveElement;
+            if (!floorLevel.HasValue || !Finite(floorLevel.Value)) return MeasurementReferenceRelation.UnknownFloorLevel;
+            return SameReferenceLevel(elementLevel, floorLevel, levelTolerance)
+                ? MeasurementReferenceRelation.ApproximateMatch : MeasurementReferenceRelation.DifferentLevel;
+        }
 
         internal static MeasurementProbeDecision Resolve(IEnumerable<MeasurementVerticalInterval> element,
-            IEnumerable<MeasurementFloorSegment> floors, bool requireLevel, double maxSearch, double tolerance,
+            IEnumerable<MeasurementFloorSegment> floors, double maxSearch, double tolerance,
             bool uncertain)
         {
             var body = element.Where(x => x.Valid).ToArray();
@@ -74,21 +90,32 @@ namespace VKiPT.Utilities
             if (body.Length == 0) return new MeasurementProbeDecision { Status = MeasurementProbeStatus.NoElement };
             double bottom = body.Min(x => x.Low);
             var floor = floors.Where(x => x.Range.Valid).OrderByDescending(x => x.Range.High).ThenBy(x => x.LinkId).ThenBy(x => x.FloorId).ToArray();
-            // Any actual volumetric intersection with an AR floor at this XY
-            // defeats a positive clearance, even when the floor is on another level.
+            // Workset filtering, bounding boxes and reference levels may not
+            // substitute for a physical ray hit. Choose the highest proved
+            // upper boundary below the actual underside, regardless of datum.
+            // Carry evidence of a different reference level or possible
+            // opening to the UI; a nominal level never creates a floor.
+            var eligible = floor.Where(f => bottom - f.Range.High >= -tolerance && bottom - f.Range.High <= maxSearch + tolerance).ToArray();
+            int hitCount = floor.Select(x => (x.LinkId, x.FloorId)).Distinct().Count();
+            int eligibleCount = eligible.Select(x => (x.LinkId, x.FloorId)).Distinct().Count();
+            int sameLevelCount = eligible.Where(x => x.SameLevel).Select(x => (x.LinkId, x.FloorId)).Distinct().Count();
+            MeasurementProbeDecision Decision(MeasurementProbeStatus status, MeasurementFloorSegment f)
+                => new MeasurementProbeDecision { Status = status, Lower = bottom, Floor = f.Range.High,
+                    FloorId = f.FloorId, LinkId = f.LinkId, SameLevel = f.SameLevel, IntersectedFloorCount = hitCount,
+                    EligibleFloorCount = eligibleCount, SameLevelEligibleFloorCount = sameLevelCount };
+            // Any actual volumetric intersection with an AR/KR floor at this
+            // XY defeats a positive clearance, even on another reference level.
             foreach (var f in floor)
                 if (body.Any(e => Math.Min(e.High, f.Range.High) - Math.Max(e.Low, f.Range.Low) > tolerance))
-                    return new MeasurementProbeDecision { Status = MeasurementProbeStatus.Penetration, Lower = bottom,
-                        Floor = f.Range.High, FloorId = f.FloorId, LinkId = f.LinkId, SameLevel = f.SameLevel };
-            foreach (var f in floor)
+                    return Decision(MeasurementProbeStatus.Penetration, f);
+            if (eligible.Length > 0)
             {
-                if (requireLevel && !f.SameLevel) continue;
-                double d = bottom - f.Range.High;
-                if (d < -tolerance || d > maxSearch + tolerance) continue;
-                return new MeasurementProbeDecision { Status = Math.Abs(d) <= tolerance ? MeasurementProbeStatus.Contact : MeasurementProbeStatus.Confirmed,
-                    Lower = bottom, Floor = f.Range.High, FloorId = f.FloorId, LinkId = f.LinkId, SameLevel = f.SameLevel };
+                var nearest = eligible[0];
+                double distance = bottom - nearest.Range.High;
+                return Decision(Math.Abs(distance) <= tolerance ? MeasurementProbeStatus.Contact : MeasurementProbeStatus.Confirmed, nearest);
             }
-            return new MeasurementProbeDecision { Status = MeasurementProbeStatus.NoFloor, Lower = bottom };
+            return new MeasurementProbeDecision { Status = MeasurementProbeStatus.NoFloor, Lower = bottom,
+                IntersectedFloorCount = hitCount, EligibleFloorCount = eligibleCount, SameLevelEligibleFloorCount = sameLevelCount };
         }
     }
 }

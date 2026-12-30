@@ -58,11 +58,14 @@ jobs:
       - run: python3 tools/update2/visibility-performance-audit.py
       - run: dotnet run --project tools/measure3d-tests/Measure3DTests.csproj -c Release
       - run: python3 tools/measure3d-tests/source_audit.py
+      - run: dotnet run --project tools/measure3d-selection-tests/MeasurementSelectionTests.csproj -c Release
       - run: dotnet run --project tools/measure3d-native-tests/MeasurementNativeTests.csproj -c Release
       - run: dotnet run --project tools/measure3d-floor-tests/MeasurementFloorTests.csproj -c Release
       - run: python3 tools/measure3d-floor-tests/source_audit.py
       - run: dotnet run --project tools/measurement3d-graphics-tests/MeasurementGraphicsTests.csproj -c Release
       - run: python3 tools/measurement3d-graphics-tests/source_audit.py
+      - run: dotnet run --project tools/measurement3d-screen-tests/MeasurementScreenTests.csproj -c Release
+      - run: python3 tools/measurement3d-screen-tests/source_audit.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: UI-source-inventory
@@ -98,6 +101,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'WPF smoke compile failed' }
           & tools/ui-theme-smoke/bin/Release/net48/UIThemeSmoke.exe
           if ($LASTEXITCODE -ne 0) { throw 'WPF theme smoke failed' }
+      - name: Screen overlay Windows HWND rehearsal (simulated viewport)
+        shell: pwsh
+        run: |
+          dotnet build tools/measurement3d-overlay-wpf-tests/OverlayWpfTests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'Screen overlay compile failed' }
+          & tools/measurement3d-overlay-wpf-tests/bin/Release/net48/OverlayWpfTests.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Screen overlay HWND rehearsal failed' }
       - name: Build Core with permanent Bootstrap and Loader pins
         id: build
         shell: pwsh

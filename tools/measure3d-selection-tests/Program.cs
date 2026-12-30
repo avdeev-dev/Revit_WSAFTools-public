@@ -1,0 +1,26 @@
+using Autodesk.Revit.DB;
+using VKiPT.Utilities;
+int count=0;
+void Check(bool ok,string name){if(!ok)throw new Exception(name);Console.WriteLine("PASS "+name);count++;}
+var doc=new Document();var linkDoc=new Document();
+var host=new Element {Document=doc};var linked=new Element {Document=linkDoc};var invalid=new Element {Document=linkDoc,IsValidObject=false};
+var nested=new RevitLinkInstance {Document=linkDoc,Linked=new Document()};
+var link=new RevitLinkInstance {Document=doc,Linked=linkDoc};var unloaded=new RevitLinkInstance {Document=doc};
+doc.Elements[new ElementId(10)]=host;doc.Elements[new ElementId(20)]=link;doc.Elements[new ElementId(30)]=unloaded;
+linkDoc.Elements[new ElementId(10)]=linked;linkDoc.Elements[new ElementId(11)]=invalid;linkDoc.Elements[new ElementId(12)]=nested;
+var ar=new Reference {ElementId=new ElementId(20),LinkedElementId=new ElementId(10)};
+var hr=new Reference {ElementId=new ElementId(10)};
+var off=new MeasurementSurfaceSelection(doc,false);var on=new MeasurementSurfaceSelection(doc,true);
+Check(off.AllowElement(host)&&off.AllowReference(hr,null),"unchecked permits host");
+Check(!off.AllowElement(link)&&!off.AllowReference(ar,null),"unchecked excludes linked references");
+Check(on.AllowElement(host)&&on.AllowReference(hr,null),"checked preserves host even on matching local ID");
+Check(on.AllowElement(link)&&on.AllowReference(ar,null),"checked admits loaded linked reference in same pick");
+Check(!on.AllowElement(unloaded)&&!on.AllowReference(new Reference{ElementId=new ElementId(30),LinkedElementId=new ElementId(10)},null),"unloaded link rejected");
+Check(!on.AllowReference(new Reference{ElementId=new ElementId(20)},null),"whole link without linked element rejected");
+Check(!on.AllowReference(new Reference{ElementId=new ElementId(20),LinkedElementId=new ElementId(11)},null),"invalid linked target rejected");
+Check(!on.AllowReference(new Reference{ElementId=new ElementId(20),LinkedElementId=new ElementId(12)},null),"nested link rejected");
+Check(!on.AllowReference(new Reference{ElementId=new ElementId(20),LinkedElementId=new ElementId(13)},null),"missing linked element rejected");
+Check(!on.AllowElement(linked)&&!on.AllowReference(new Reference{ElementId=new ElementId(999)},null),"foreign or deleted host rejected");
+Check(!on.AllowReference(null,null)&&!on.AllowReference(new Reference{ElementId=ElementId.InvalidElementId},null),"missing references rejected");
+Check(!on.AllowReference(new Reference{ElementId=new ElementId(10),LinkedElementId=new ElementId(10)},null),"inconsistent host/linked identity rejected");
+Console.WriteLine($"{count} mixed surface selection checks passed (Revit doubles; live selection not tested)");

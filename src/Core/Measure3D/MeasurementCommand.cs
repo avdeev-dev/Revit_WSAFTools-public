@@ -28,8 +28,8 @@ namespace VKiPT.Utilities
 
     // Modeless session follows the existing WFAS ExternalEvent ownership pattern.
     // One session per Revit process, including across hot Core versions. No
-    // transactions, sketch planes or model-line creation. Only the explicit
-    // native dimensions mode posts a standard Revit annotation command.
+    // transactions in point/floor measurement, no model-line creation.
+    // Only the explicit native dimensions mode may create a verified dimension.
     internal sealed class MeasurementSession
     {
         internal const string ActivateSlot="VKiPT.Measure3D.Activate",StopSlot="VKiPT.Measure3D.Stop";
@@ -39,9 +39,10 @@ namespace VKiPT.Utilities
         readonly FluentDialog window;
         readonly MeasurementPanel panel;
         readonly TasksBridge bridge;
-        readonly MeasurementGraphics graphics;
+        readonly MeasurementScreenOverlay graphics;
         readonly Action activate,stop;
         bool closed,disposed,busy,stopping,invalidated;
+        string lastOverlayWarning="";
         internal static void Open(UIApplication app,View3D view)
         {
             if(AppDomain.CurrentDomain.GetData(ActivateSlot) is Action present){present();return;}
@@ -58,8 +59,8 @@ namespace VKiPT.Utilities
         {
             this.app=app;document=view.Document;viewId=view.Id;
             window=new FluentDialog(app.MainWindowHandle,"Измерения 3D · "+VersionInfo.Version,530,620,370,430);
-            graphics=new MeasurementGraphics();
-            panel=new MeasurementPanel(window,Measure,()=>Request(ui=>ClearMeasurement(ui,"Измерения очищены."),false),()=>Request(ui=>TryRefreshLinks(),false),()=>window.Close());
+            graphics=new MeasurementScreenOverlay(app,window);
+            panel=new MeasurementPanel(window,Measure,()=>Request(ui=>ClearMeasurement(ui,"Измерения очищены."),false),()=>Request(ui=>TryRefreshLinks(),false),()=>window.Close(),ClearAfterModeChange);
             window.SetBody(panel);bridge=TasksBridge.Create();activate=()=>{
                 if(closed||disposed||busy)return;
                 if(window.WindowState==WindowState.Minimized)window.WindowState=WindowState.Normal;
@@ -68,6 +69,8 @@ namespace VKiPT.Utilities
             stop=StopInApi;
             window.Closed+=(s,e)=>{
                 closed=true;
+                // The screen window must go away even before Revit is idle.
+                try{graphics.Suspend();}catch(Exception ex){CrashLog.Write(ex,"измерения 3D: скрытие наложения");}
                 // Release graphics promptly via the API bridge; Idling disposes
                 // the bridge outside its executing handler, even if a raise fails.
                 if(!busy&&!stopping&&!disposed)bridge.TryRun(ui=>ClearGraphics(ui),out _);
@@ -86,6 +89,27 @@ namespace VKiPT.Utilities
             // document change callback. Clear on the next valid context.
             try{if(!disposed&&e.GetDocument().Equals(document))invalidated=true;}catch{invalidated=true;}
         }
+        void ClearAfterModeChange()
+        {
+            // Pure WPF overlay operation; no Revit API call from the control.
+            try{graphics.Clear();lastOverlayWarning="";}catch(Exception ex){CrashLog.Write(ex,"измерения 3D: очистка при смене режима");}
+        }
+        void UpdateGraphics(UIApplication ui)
+        {
+            try
+            {
+                graphics.Update(ui,(View3D)ui.ActiveUIDocument.ActiveView);
+                string warning=graphics.LastWarning??"";
+                if(warning!=lastOverlayWarning&&!closed&&warning.Length!=0)panel.SetStatus(warning);
+                lastOverlayWarning=warning;
+            }
+            catch(Exception ex)
+            {
+                CrashLog.Write(ex,"измерения 3D: обновление наложения");
+                try{graphics.Suspend();}catch{}
+                if(!closed)panel.SetStatus("Экранное наложение недоступно. Численный результат остаётся в окне.");
+            }
+        }
         void OnIdle(object sender,IdlingEventArgs e)
         {
             if(disposed||busy)return;
@@ -94,6 +118,7 @@ namespace VKiPT.Utilities
             {
                 if(closed||!ExperimentalMode.Enabled||!SameView(ui)){StopInApi();return;}
                 if(invalidated){invalidated=false;ClearMeasurement(ui,"Модель изменилась. Выполните новый замер.");TryRefreshLinks();}
+                else UpdateGraphics(ui);
             }
             catch(Exception ex){CrashLog.Write(ex,"измерения 3D: жизненный цикл");StopInApi();}
         }
@@ -144,7 +169,7 @@ namespace VKiPT.Utilities
                 try
                 {
                     RequireView(ui);
-                    if(hide&&window.IsVisible)window.Hide();
+                    if(hide){graphics.Suspend();if(window.IsVisible)window.Hide();}
                     action(ui);
                 }
                 catch(Autodesk.Revit.Exceptions.OperationCanceledException){if(!closed)panel.SetStatus("Выбор отменён. Предыдущий замер сохранён.");}
@@ -155,34 +180,23 @@ namespace VKiPT.Utilities
                     if(!closed&&!disposed)
                     {
                         panel.SetBusy(false);
-                        if(hide&&!window.IsVisible&&ExperimentalMode.Enabled&&SameView(ui)){window.Show();window.Activate();}
+                        if(hide&&ExperimentalMode.Enabled&&SameView(ui))
+                        {
+                            if(!window.IsVisible){window.Show();window.Activate();}
+                            UpdateGraphics(ui);
+                        }
                     }
                 }
             },out string error)){busy=false;panel.SetBusy(false);panel.SetStatus(error);}
         }
-        void RefreshView(UIApplication ui)
-        {
-            if(SameView(ui))ui.ActiveUIDocument.RefreshActiveView();
-        }
-        void ClearGraphics(UIApplication ui)
-        {
-            try{graphics.Clear();}finally{try{RefreshView(ui);}catch{}}
-        }
+        void ClearGraphics(UIApplication ui){graphics.Clear();lastOverlayWarning="";}
         void ClearMeasurement(UIApplication ui,string text)
         {
             ClearGraphics(ui);if(!closed){panel.ClearResult();panel.SetStatus(string.IsNullOrEmpty(graphics.LastWarning)?text:text+" "+graphics.LastWarning);}
         }
         internal void Measure(MeasurementOptions options)=>Request(ui=>{
             var view=RequireView(ui);var selection=ui.ActiveUIDocument.Selection;
-            if(options.Mode==1)
-            {
-                // In the API context, queue the native command only after its
-                // preconditions are confirmed. Revit owns selection/placement.
-                MeasurementNativeDimension.Post(ui,view);
-                try{ClearGraphics(ui);}catch(Exception ex){CrashLog.Write(ex,"измерения 3D: очистка перед размером");}
-                window.Close();return;
-            }
-            MeasurementReadout result;bool numeric=true;
+            MeasurementReadout result;bool numeric=true,permanent=false;
             if(options.Mode==0)
             {
                 // PointOnElement obtains a real picked surface point. PickPoint
@@ -192,10 +206,17 @@ namespace VKiPT.Utilities
                 XYZ b=PickPoint(selection,"Измерения 3D: укажите вторую точку на поверхности (Esc — отмена)");
                 RequireView(ui);result=MeasurementElement.Between(a,b,options.Direction);
             }
+            else if(options.Mode==1)
+            {
+                result=MeasurementNativeDimension.Create(ui,view,options.DimensionVertical,options.PickLinked,out permanent);
+            }
             else
             {
-                var picked=selection.PickObject(options.PickLinked?ObjectType.LinkedElement:ObjectType.PointOnElement,
-                    "Укажите место замера на поверхности выбранного элемента (Esc — отмена)");
+                // PointOnElement is the single native pick type which can
+                // admit host surfaces and references in loaded links together.
+                var filter=new MeasurementSurfaceSelection(document,options.PickLinked);
+                var picked=selection.PickObject(ObjectType.PointOnElement,filter,
+                    options.PickLinked?"Укажите поверхность элемента основной модели или связи (Esc — отмена)":"Укажите поверхность элемента основной модели (Esc — отмена)");
                 RequireView(ui);var resolved=Resolve(picked,true);
                 RevitLinkInstance link=null;
                 if(!string.IsNullOrEmpty(options.LinkId))
@@ -218,15 +239,17 @@ namespace VKiPT.Utilities
             try
             {
                 graphics.Clear();
-                if(result.Lines.Count>0)graphics.Show(document,view,result.Lines);
-                RefreshView(ui);warning=graphics.LastWarning;
+                if(result.Lines.Count>0)graphics.Show(ui,view,result.Lines);
+                warning=graphics.LastWarning;lastOverlayWarning=warning??"";
             }
             catch(Exception ex){warning="Графика недоступна: "+ex.Message;CrashLog.Write(ex,"измерения 3D: временная графика");try{ClearGraphics(ui);}catch{}}
-            panel.Result(result.Title,result.Detail);panel.SetStatus(warning.Length==0?(numeric?"Замер завершён. Модель не изменена.":"Достоверная высота не получена. Модель не изменена."):warning);
+            string outcome=options.Mode==1?(permanent?"Размер Revit создан в активном виде.":"Временный размер рядом с элементами. Модель не изменена."):
+                numeric?"Замер завершён. Модель не изменена.":"Достоверная высота не получена. Модель не изменена.";
+            panel.Result(result.Title,result.Detail);panel.SetStatus(warning.Length==0?outcome:outcome+" "+warning);
         },true);
         XYZ PickPoint(Selection selection,string prompt)
         {
-            var r=selection.PickObject(ObjectType.PointOnElement,prompt);var p=r?.GlobalPoint;
+            var r=selection.PickObject(ObjectType.PointOnElement,new MeasurementSurfaceSelection(document,true),prompt);var p=r?.GlobalPoint;
             if(p==null||!MeasurementElement.Point(p).Finite)throw new InvalidOperationException("Revit не вернул пространственную точку на поверхности.");
             if(document.GetElement(r.ElementId) is RevitLinkInstance)Resolve(r,true); // validate linked hit coordinates, never guess a transform
             return p;

@@ -16,7 +16,7 @@ namespace VKiPT.Utilities
     {
         internal int Mode; // 0 = two points, 1 = dimensions, 2 = height
         internal MeasurementDirection Direction;
-        internal bool IncludeInsulation, Whole, PickLinked, Structural;
+        internal bool IncludeInsulation, Whole, PickLinked, Structural, DimensionVertical;
         internal string LinkId, FloorWorkset;
         internal double SearchMm;
     }
@@ -25,8 +25,8 @@ namespace VKiPT.Utilities
     {
         readonly FluentDialog window;
         readonly FluentChoice modes;
-        readonly StackPanel options,pointOptions,elementOptions,floorOptions;
-        readonly ComboBox links,worksets,directions;
+        readonly StackPanel options,pointOptions,dimensionOptions,elementOptions,floorOptions;
+        readonly ComboBox links,worksets,directions,dimensionDirection;
         readonly TextBox search;
         readonly CheckBox free,structural,insulation,whole,pickLinked;
         readonly Button begin,clear,refresh;
@@ -34,20 +34,22 @@ namespace VKiPT.Utilities
         readonly Action<MeasurementOptions> submit;
         MeasurementLinkChoice[] available=Array.Empty<MeasurementLinkChoice>();
         int mode;bool busy,ready;
-        internal MeasurementPanel(FluentDialog d,Action<MeasurementOptions> submit,Action clearMeasurement,Action refreshLinks,Action close)
+        internal MeasurementPanel(FluentDialog d,Action<MeasurementOptions> submit,Action clearMeasurement,Action refreshLinks,Action close,Action onModeChanged=null)
         {
             window=d;this.submit=submit;LastChildFill=true;
             var top=new StackPanel();
             modes=new FluentChoice(d,new[]{"Две точки","Размеры","Высота АР / КР"},0);top.Children.Add(modes);
             guide=d.Text("Укажите две точки на поверхностях в 3D-виде.",12,d.Muted);guide.Margin=new Thickness(4);top.Children.Add(guide);
-            options=new StackPanel();pointOptions=new StackPanel();elementOptions=new StackPanel();floorOptions=new StackPanel();
+            options=new StackPanel();pointOptions=new StackPanel();dimensionOptions=new StackPanel();elementOptions=new StackPanel();floorOptions=new StackPanel();
             free=d.Check("Свободное измерение (без ортогональности)",false);pointOptions.Children.Add(free);
             Label(pointOptions,"Направление ортогонального измерения");
             directions=FluentTable.Combo(d,new[]{"Авто (большая составляющая)","Горизонталь","Вертикаль"});directions.SelectedIndex=0;
             pointOptions.Children.Add(directions);free.Checked+=(s,e)=>directions.IsEnabled=false;free.Unchecked+=(s,e)=>directions.IsEnabled=true;options.Children.Add(pointOptions);
-            // Only floor measurement uses these options; native dimensions have their own Revit selection.
-            pickLinked=d.Check("Выбирать элемент из связанной модели",false);elementOptions.Children.Add(pickLinked);
-            insulation=d.Check("Учитывать изоляцию",true);elementOptions.Children.Add(insulation);options.Children.Add(elementOptions);
+            Label(dimensionOptions,"Направление размера");
+            dimensionDirection=FluentTable.Combo(d,new[]{"Горизонтальный размер","Вертикальный размер"});dimensionDirection.SelectedIndex=0;
+            dimensionOptions.Children.Add(dimensionDirection);options.Children.Add(dimensionOptions);
+            pickLinked=d.Check("Выбирать также элементы из связей",false);elementOptions.Children.Add(pickLinked);options.Children.Add(elementOptions);
+            insulation=d.Check("Учитывать изоляцию",true);floorOptions.Children.Add(insulation);
             structural=d.Check("КР — измерять до верхней поверхности плиты",false);floorOptions.Children.Add(structural);
             Label(floorOptions,"Источник пола (авто по имени или конкретный экземпляр)");links=FluentTable.Combo(d,new[]{"Авто: все связи АР"});links.SelectedIndex=0;floorOptions.Children.Add(links);
             sourceHint=d.Text("",12,d.Muted);sourceHint.Margin=new Thickness(4,2,4,4);floorOptions.Children.Add(sourceHint);
@@ -63,10 +65,10 @@ namespace VKiPT.Utilities
             begin.Click+=(s,e)=>Start();clear.Click+=(s,e)=>clearMeasurement();refresh.Click+=(s,e)=>refreshLinks();closeButton.Click+=(s,e)=>close();
             footer.Children.Add(actions);SetDock(footer,Dock.Bottom);Children.Add(footer);
             var report=new StackPanel();title=d.Text("Нет измерений",19,d.Ink);title.FontWeight=FontWeights.SemiBold;title.Margin=new Thickness(4,4,4,6);report.Children.Add(title);
-            details=d.Text("Временные замеры не изменяют модель. В режиме «Размеры» создаётся штатный размер Revit.",13,d.Muted);details.Margin=new Thickness(4);report.Children.Add(details);
+            details=d.Text("Временные замеры не изменяют модель. В режиме «Размеры» штатный размер Revit создаётся только при подтверждённых опорных ссылках.",13,d.Muted);details.Margin=new Thickness(4);report.Children.Add(details);
             var copy=d.MakeButton("Копировать результат");copy.HorizontalAlignment=HorizontalAlignment.Left;copy.Click+=(s,e)=>{try{Clipboard.SetText(title.Text+"\n"+details.Text);status.Text="Результат скопирован.";}catch(Exception ex){status.Text="Не удалось скопировать: "+ex.Message;}};report.Children.Add(copy);
             Children.Add(d.Scroll(d.Panel(report)));
-            modes.Changed+=i=>{mode=i;UpdateMode();};links.SelectionChanged+=(s,e)=>{if(ready)SelectLink();};search.TextChanged+=(s,e)=>UpdateButtons();
+            modes.Changed+=i=>{mode=i;UpdateMode();if(ready){ClearResult();status.Text="";onModeChanged?.Invoke();}};links.SelectionChanged+=(s,e)=>{if(ready)SelectLink();};search.TextChanged+=(s,e)=>UpdateButtons();
             structural.Checked+=(s,e)=>ResetRole();structural.Unchecked+=(s,e)=>ResetRole();
             ready=true;UpdateMode();UpdateSourceHint();
         }
@@ -74,11 +76,12 @@ namespace VKiPT.Utilities
         void UpdateMode()
         {
             pointOptions.Visibility=mode==0?Visibility.Visible:Visibility.Collapsed;
-            elementOptions.Visibility=mode==2?Visibility.Visible:Visibility.Collapsed;
+            dimensionOptions.Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
+            elementOptions.Visibility=mode!=0?Visibility.Visible:Visibility.Collapsed;
             floorOptions.Visibility=mode==2?Visibility.Visible:Visibility.Collapsed;
             refresh.Visibility=mode==2?Visibility.Visible:Visibility.Collapsed;
-            guide.Text=mode==0?"Укажите две точки на поверхностях. По умолчанию — ортогональная горизонталь или вертикаль в модели.":mode==1?"Обычный параллельный размер Revit. Выберите опорные грани/линии элементов и место размера средствами Revit. Размер сохраняется в модели. Нужен ортогональный 3D-вид и подходящая рабочая плоскость.":"Укажите точку на элементе. Измеряется вертикальный просвет до верхней поверхности пола АР или плиты КР ниже элемента.";
-            begin.Content=mode==0?"Выбрать две точки":mode==1?"Параллельный размер Revit":"Измерить высоту";UpdateButtons();
+            guide.Text=mode==0?"Укажите две точки на поверхностях. По умолчанию — ортогональная горизонталь или вертикаль в модели.":mode==1?"Укажите две опорные грани/линии или точки рядом с элементами. Размер будет размещён локально, в выбранном направлении. При поддерживаемой привязке создаётся штатный размер Revit; иначе показывается временный размер без изменения модели.":"Укажите точку на элементе. Измеряется вертикальный просвет до верхней поверхности пола АР или плиты КР ниже элемента.";
+            begin.Content=mode==0?"Выбрать две точки":mode==1?"Поставить размер":"Измерить высоту";UpdateButtons();
         }
         bool Structural=>structural.IsChecked==true;
         MeasurementLinkChoice[] Automatic()=>available.Where(x=>Structural?x.IsStructural:x.IsArchitecture).ToArray();
@@ -131,7 +134,7 @@ namespace VKiPT.Utilities
         {
             if(busy||!begin.IsEnabled)return;
             var direction=free.IsChecked==true?MeasurementDirection.Spatial:directions.SelectedIndex==1?MeasurementDirection.Horizontal:directions.SelectedIndex==2?MeasurementDirection.Vertical:MeasurementDirection.Auto;
-            var request=new MeasurementOptions{Mode=mode,Direction=direction,IncludeInsulation=insulation.IsChecked==true,Whole=whole.IsChecked==true,PickLinked=pickLinked.IsChecked==true,Structural=Structural};
+            var request=new MeasurementOptions{Mode=mode,Direction=direction,IncludeInsulation=insulation.IsChecked==true,Whole=whole.IsChecked==true,PickLinked=pickLinked.IsChecked==true,Structural=Structural,DimensionVertical=dimensionDirection.SelectedIndex==1};
             if(mode==2)
             {
                 if(!ValidSearch(out double mm)||(ExplicitLink()==null&&Automatic().Length==0)){status.Text="Нужна подходящая или вручную выбранная связь и глубина от 100 до 30 000 мм.";return;}

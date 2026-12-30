@@ -7,8 +7,8 @@ void Test(string name, bool ok) { if (!ok) throw new Exception(name); Console.Wr
 MeasurementVerticalInterval I(double a, double b) => new(a, b);
 MeasurementFloorSegment F(long id, double a, double b, bool lvl = true, long link = 0) => new(id, I(a,b),lvl,link);
 MeasurementProbeDecision R(MeasurementVerticalInterval[] element, MeasurementFloorSegment[] floors,
-    bool lvl=true,double depth=6,double tolerance=.0001,bool uncertain=false)
-    => MeasurementFloorPolicy.Resolve(element, floors, lvl, depth, tolerance, uncertain);
+    double depth=6,double tolerance=.0001,bool uncertain=false)
+    => MeasurementFloorPolicy.Resolve(element, floors, depth, tolerance, uncertain);
 bool Near(double x,double y) => Math.Abs(x-y) < 1e-10;
 var e = new[] { I(9,10) };
 var ins = new[] { I(9,10), I(8.7,9), I(10,10.3) };
@@ -17,12 +17,12 @@ Test("select highest actual top below element",d.Status==Confirmed&&d.FloorId==2
 d = R(ins,new[]{F(2,7,8)});
 Test("lowest actual insulation surface included",d.Status==Confirmed&&Near(d.Lower-d.Floor,.7));
 d = R(e,new[]{F(1,2,3,false),F(2,7,8,true)});
-Test("selected level wins over lower floor",d.Status==Confirmed&&d.FloorId==2);
+Test("nearest floor wins independent of attachment level",d.Status==Confirmed&&d.FloorId==2);
 d = R(e,new[]{F(1,2,3,false)},depth:20);
-Test("hole on selected level does not report lower storey",d.Status==NoFloor);
-d = R(e,new[]{F(1,5,6,false)},lvl:false);
+Test("opening: actual lower-storey hit is retained, flagged no matching reference surface",d.Status==Confirmed&&d.FloorId==1&&!d.SameLevel&&d.SameLevelEligibleFloorCount==0);
+d = R(e,new[]{F(1,5,6,false)});
 Test("unconfirmed level may use nearest proved lower floor within range",d.Status==Confirmed&&d.FloorId==1&&!d.SameLevel);
-d = R(e,new[]{F(1,1,2,false)},lvl:false,depth:6);
+d = R(e,new[]{F(1,1,2,false)},depth:6);
 Test("nearest floor beyond chosen depth excluded",d.Status==NoFloor);
 d = R(e,new[]{F(1,2,3)},depth:6);
 Test("exact depth boundary inclusive",d.Status==Confirmed&&Near(d.Lower-d.Floor,6));
@@ -48,11 +48,32 @@ d = R(new[]{I(10,11),I(8.5,9)},new[]{F(1,7,8),F(2,9.5,9.7)});
 Test("floor in void between disconnected vertical solids is not penetration",d.Status==Confirmed&&d.FloorId==1);
 d = R(e,new[]{F(1,double.NaN,8),F(2,8,8),F(3,7,7.5)});
 Test("invalid and zero-length floor intervals not proof",d.Status==Confirmed&&d.FloorId==3);
-Test("finite level within vertical search band confirmed",MeasurementFloorPolicy.RequireLevel(3,8.9,.2,6));
-Test("lower than permitted level offset becomes unconfirmed",!MeasurementFloorPolicy.RequireLevel(3,2.7,.2,6));
-Test("far above level outside search band becomes unconfirmed",!MeasurementFloorPolicy.RequireLevel(3,9.3,.2,6));
-Test("missing level explicitly unconfirmed",!MeasurementFloorPolicy.RequireLevel(null,9,.2,6));
-Test("nonfinite level explicitly unconfirmed",!MeasurementFloorPolicy.RequireLevel(double.NaN,9,.2,6));
+MeasurementReferenceRelation Relation(double? level, double lower, double? floorLevel)
+    => MeasurementFloorPolicy.ReferenceRelation(level, lower, floorLevel, 600, .1);
+Test("floor with nearby nominal level is approximate diagnostic", Relation(0,3000,100)==MeasurementReferenceRelation.ApproximateMatch);
+Test("level below element but different floor level warns", Relation(3000,6000,0)==MeasurementReferenceRelation.DifferentLevel);
+Test("overhead reference datum is diagnostic, not geometric rejection",Relation(3300,3000,0)==MeasurementReferenceRelation.ReferenceAboveElement);
+Test("missing element level explicitly unconfirmed",Relation(null,3000,0)==MeasurementReferenceRelation.UnknownElementLevel);
+Test("nonfinite element reference explicitly unconfirmed",Relation(double.NaN,3000,0)==MeasurementReferenceRelation.UnknownElementLevel);
+Test("missing floor level explicitly unconfirmed",Relation(0,3000,null)==MeasurementReferenceRelation.UnknownFloorLevel);
+Test("nonfinite floor level explicitly unconfirmed",Relation(0,3000,double.PositiveInfinity)==MeasurementReferenceRelation.UnknownFloorLevel);
+Test("level tolerance only affects diagnostic label",MeasurementFloorPolicy.SameReferenceLevel(0,600,600)&&!MeasurementFloorPolicy.SameReferenceLevel(0,601,600));
+var overheadPipe = new[]{I(3050,3150)};
+var sameElevationDuct = new[]{I(3050,3300)};
+var lowerFloorForPipe=F(50,-180,0,MeasurementFloorPolicy.SameReferenceLevel(3300,0,600),link:8);
+var lowerFloorForDuct=F(50,-180,0,MeasurementFloorPolicy.SameReferenceLevel(0,0,600),link:8);
+var p=R(overheadPipe,new[]{F(51,3320,3500,true,8),lowerFloorForPipe},depth:8000);
+var q=R(sameElevationDuct,new[]{lowerFloorForDuct},depth:8000);
+Test("Snowdon-like overhead pipe datum and neighboring duct both measure actual 3050 mm",p.Status==Confirmed&&q.Status==Confirmed&&p.FloorId==50&&q.FloorId==50&&Near(p.Lower-p.Floor,3050)&&Near(q.Lower-q.Floor,3050)&&!p.SameLevel&&q.SameLevel);
+Test("overhead floor above element is not a candidate below",p.IntersectedFloorCount==2&&p.EligibleFloorCount==1&&p.SameLevelEligibleFloorCount==0);
+d=R(overheadPipe,new[]{F(100,-200,0,false,2),F(101,50,100,false,3),F(102,-3200,-3000,true,2)},depth:8000);
+Test("nearer actual finish wins over far floor on nominal level, with matching-level candidate evidence",d.Status==Confirmed&&d.FloorId==101&&d.LinkId==3&&d.EligibleFloorCount==3&&d.SameLevelEligibleFloorCount==1);
+d=R(new[]{I(12100,12200)},new[]{F(42,8940,9100,false,5),F(42,11950,12000,false,9)},depth:8000);
+Test("translated linked surfaces compared in host elevations, nearest actual top wins",d.Status==Confirmed&&d.LinkId==9&&d.FloorId==42&&Near(d.Lower-d.Floor,100));
+d=R(overheadPipe,Array.Empty<MeasurementFloorSegment>(),depth:8000);
+Test("no proved physical top still fails, actual underside diagnostic retained",d.Status==NoFloor&&Near(d.Lower,3050)&&d.IntersectedFloorCount==0);
+d=R(overheadPipe,new[]{lowerFloorForPipe},depth:8000,uncertain:true);
+Test("uncertain geometry never returns a made-up clearance after removing level filter",d.Status==Uncertain);
 // Different linked documents can share identical floor ElementIds. Preserve
 // the link INSTANCE identity and prefer the highest confirmed surface, not
 // the file name or the first loaded instance.
@@ -91,12 +112,11 @@ var random = new Random(93251);
 for (int i=0;i<200;i++)
 {
     var fs = Enumerable.Range(1,20).Select(j=>F(j,random.NextDouble()*8-1,random.NextDouble()*8-1,j%3==0)).ToArray();
-    bool level = i%2==0;
-    var expected = fs.Where(x=>(!level||x.SameLevel)&&x.Range.High<=9.0001&&9-x.Range.High<=6.0001)
+    var expected = fs.Where(x=>x.Range.High<=9.0001&&9-x.Range.High<=6.0001)
         .OrderByDescending(x=>x.Range.High).ThenBy(x=>x.FloorId).ToArray();
-    var found = R(e,fs,lvl:level);
+    var found = R(e,fs);
     if (expected.Length==0 && found.Status!=NoFloor || expected.Length>0 && (found.Status!=Confirmed||found.FloorId!=expected[0].FloorId||!Near(found.Floor,expected[0].Range.High)))
         throw new Exception("randomized fixture " + i);
 }
-Test("200 randomized nearest-level / depth cases match oracle",true);
+Test("200 randomized physical-nearest / depth cases match oracle independently of nominal level",true);
 Console.WriteLine("TOTAL PASS " + passed);
