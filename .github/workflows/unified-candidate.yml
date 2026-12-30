@@ -58,6 +58,7 @@ jobs:
       - run: python3 tools/update2/visibility-performance-audit.py
       - run: dotnet run --project tools/measure3d-tests/Measure3DTests.csproj -c Release
       - run: python3 tools/measure3d-tests/source_audit.py
+      - run: dotnet run --project tools/measure3d-native-tests/MeasurementNativeTests.csproj -c Release
       - run: dotnet run --project tools/measure3d-floor-tests/MeasurementFloorTests.csproj -c Release
       - run: python3 tools/measure3d-floor-tests/source_audit.py
       - run: dotnet run --project tools/measurement3d-graphics-tests/MeasurementGraphicsTests.csproj -c Release

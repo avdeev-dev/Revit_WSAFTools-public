@@ -213,15 +213,18 @@ namespace VKiPT.Utilities
                         }
                     }
                     catch{perPixel=0;}
-                    var strokes=MeasurementGraphicPrimitives.Build(s.Lines,right,up,forward,eye,perPixel,targetDistance,perspective);
-                    if(strokes.Count==0)return;
+                    var frame=MeasurementGraphicPrimitives.Build(s.Lines,right,up,forward,eye,perPixel,targetDistance,perspective);
+                    if(frame.Strokes.Count==0&&frame.Triangles.Count==0)return;
                     // CPU preparation was outside the lock. Synchronize only the
                     // final bounded buffers/flush with scene publication. A clear
                     // that has completed cannot subsequently flush an old scene.
                     lock(gate)
                     {
                         if(!ReferenceEquals(Volatile.Read(ref scene),s)||!s.Matches(view)||DrawContext.IsInterrupted())return;
-                        Draw(s.Origin,strokes);
+                        // Exact line fallback first. Filled, contrasted view-
+                        // sized graphics follow; no render resources survive.
+                        if(frame.Strokes.Count>0)DrawLines(s.Origin,frame.Strokes);
+                        if(frame.Triangles.Count>0)DrawTriangles(s.Origin,frame.Triangles);
                     }
                 }
                 catch(Exception ex)
@@ -235,12 +238,15 @@ namespace VKiPT.Utilities
             {
                 switch(color)
                 {
-                    case 1:return new ColorWithTransparency(27,124,236,0);
-                    case 2:return new ColorWithTransparency(0,170,95,0);
-                    default:return new ColorWithTransparency(236,135,0,0);
+                    case 1:return new ColorWithTransparency(103,181,255,0);
+                    case 2:return new ColorWithTransparency(54,231,168,0);
+                    case MeasurementGraphicPrimitives.DarkInk:return new ColorWithTransparency(17,26,38,0);
+                    case MeasurementGraphicPrimitives.LightInk:return new ColorWithTransparency(250,252,255,0);
+                    case MeasurementGraphicPrimitives.WitnessInk:return new ColorWithTransparency(143,164,188,0);
+                    default:return new ColorWithTransparency(255,190,85,0);
                 }
             }
-            static void Draw(MeasurePoint3 origin,List<MeasurementStroke> strokes)
+            static void DrawLines(MeasurePoint3 origin,List<MeasurementStroke> strokes)
             {
                 int count=strokes.Count;int vertexCount=2*count;
                 // Positions are relative to the first point. This avoids loss
@@ -272,6 +278,51 @@ namespace VKiPT.Utilities
                     try{DrawContext.FlushBuffer(vb,vertexCount,ib,indexShorts,format,effect,PrimitiveType.LineList,0,count);}
                     finally{DrawContext.SetWorldTransform(Transform.Identity);}
                 }
+            }
+            static void DrawTriangles(MeasurePoint3 origin,List<MeasurementTriangle> triangles)
+            {
+                // DC3D index buffers use short ints. Keep every native buffer
+                // well below the signed 16-bit vertex index limit even under
+                // the bounded stress case (64 long component labels).
+                const int trianglesPerBuffer=10000;
+                DrawContext.SetWorldTransform(Transform.CreateTranslation(Point(origin)));
+                try
+                {
+                    for(int offset=0;offset<triangles.Count;offset+=trianglesPerBuffer)
+                    {
+                        if(DrawContext.IsInterrupted())return;
+                        int count=Math.Min(trianglesPerBuffer,triangles.Count-offset);
+                        int vertexCount=3*count;
+                        int vertexFloats=vertexCount*VertexPositionColored.GetSizeInFloats();
+                        int indexShorts=count*IndexTriangle.GetSizeInShortInts();
+                        using(var vb=new VertexBuffer(vertexFloats))using(var ib=new IndexBuffer(indexShorts))
+                        using(var format=new VertexFormat(VertexFormatBits.PositionColored))using(var effect=new EffectInstance(VertexFormatBits.PositionColored))
+                        {
+                            vb.Map(vertexFloats);
+                            try
+                            {
+                                var stream=vb.GetVertexStreamPositionColored();
+                                for(int i=offset;i<offset+count;i++)
+                                {
+                                    var t=triangles[i];var c=Ink(t.Color);
+                                    stream.AddVertex(new VertexPositionColored(Point(t.A-origin),c));
+                                    stream.AddVertex(new VertexPositionColored(Point(t.B-origin),c));
+                                    stream.AddVertex(new VertexPositionColored(Point(t.C-origin),c));
+                                }
+                            }
+                            finally{vb.Unmap();}
+                            ib.Map(indexShorts);
+                            try
+                            {
+                                var stream=ib.GetIndexStreamTriangle();
+                                for(int i=0;i<count;i++)stream.AddTriangle(new IndexTriangle(3*i,3*i+1,3*i+2));
+                            }
+                            finally{ib.Unmap();}
+                            DrawContext.FlushBuffer(vb,vertexCount,ib,indexShorts,format,effect,PrimitiveType.TriangleList,0,count);
+                        }
+                    }
+                }
+                finally{DrawContext.SetWorldTransform(Transform.Identity);}
             }
         }
     }

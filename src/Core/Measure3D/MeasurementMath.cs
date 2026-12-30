@@ -16,6 +16,15 @@ namespace VKiPT.Utilities
         internal readonly double Dx,Dy,Dz,Horizontal,Spatial;
         internal MeasureDistance(double dx,double dy,double dz,double horizontal,double spatial){Dx=dx;Dy=dy;Dz=dz;Horizontal=horizontal;Spatial=spatial;}
     }
+    internal enum MeasurementDirection { Auto, Horizontal, Vertical, Spatial }
+    internal readonly struct MeasureProjection
+    {
+        internal readonly MeasurementDirection Direction;
+        internal readonly MeasurePoint ProjectedEnd;
+        internal readonly double Magnitude;
+        internal MeasureProjection(MeasurementDirection direction,MeasurePoint end,double magnitude)
+        {Direction=direction;ProjectedEnd=end;Magnitude=magnitude;}
+    }
     internal sealed class MeasureBounds
     {
         internal int Count{get;private set;}
@@ -48,13 +57,29 @@ namespace VKiPT.Utilities
             if(!Finite(dx)||!Finite(dy)||!Finite(dz)||!Finite(horizontal)||!Finite(spatial))throw new ArgumentException("Расстояние вне допустимого диапазона.");
             return new MeasureDistance(dx,dy,dz,horizontal,spatial);
         }
+        // Orthogonality is defined in model space, not in the camera plane.
+        // Auto chooses the larger component; the explicit switches also allow
+        // measuring the other component (including an actual zero).
+        internal static MeasureProjection Project(MeasurePoint a,MeasurePoint b,MeasurementDirection direction)
+        {
+            var d=Distance(a,b);
+            if(direction==MeasurementDirection.Auto)
+                direction=Math.Abs(d.Dz)>d.Horizontal?MeasurementDirection.Vertical:MeasurementDirection.Horizontal;
+            switch(direction)
+            {
+                case MeasurementDirection.Horizontal:return new MeasureProjection(direction,new MeasurePoint(b.X,b.Y,a.Z),d.Horizontal);
+                case MeasurementDirection.Vertical:return new MeasureProjection(direction,new MeasurePoint(a.X,a.Y,b.Z),Math.Abs(d.Dz));
+                case MeasurementDirection.Spatial:return new MeasureProjection(direction,b,d.Spatial);
+                default:throw new ArgumentOutOfRangeException(nameof(direction));
+            }
+        }
         internal static string Mm(double feet,bool signed=false)
         {
             double mm=feet*FeetToMm;if(!Finite(mm))throw new ArgumentException("Некорректное расстояние.");
-            // Fixed millimetres, no locale-dependent unit ambiguity. Avoid a
+            // Fixed millimetres with Russian decimal formatting. Avoid a
             // visible negative zero after rounding.
             mm=Math.Round(mm,1,MidpointRounding.AwayFromZero);if(mm==0)mm=0;
-            return mm.ToString(signed?"+0.#;-0.#;0":"0.#",CultureInfo.InvariantCulture)+" мм";
+            return mm.ToString(signed?"+0.#;-0.#;0":"0.#",CultureInfo.GetCultureInfo("ru-RU"))+" мм";
         }
     }
 }

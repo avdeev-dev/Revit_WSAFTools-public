@@ -18,20 +18,38 @@ internal static partial class Program
             Button B(string text)=>Visuals<Button>(pane).Single(x=>Equals(x.Content,text));
             void Click(Button b){b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump(d);}
             var modes=Visuals<FluentChoice>(pane).Single();
+            CheckBox C(string prefix)=>Visuals<CheckBox>(pane).Single(c=>c.Content is TextBlock t&&t.Text.StartsWith(prefix));
             Require(modes.SelectedIndex==0&&B("Выбрать две точки").IsEnabled,"3D point mode usable without links");
-            Click(B("Выбрать две точки"));Require(request!=null&&request.Mode==0&&request.Components,"point request includes horizontal and vertical components");
-            modes.Select(1);Pump(d);Click(B("Выбрать элемент"));Require(request.Mode==1&&request.IncludeInsulation,"element request with insulation default");
-            modes.Select(2);Pump(d);Require(!B("Измерить высоту").IsEnabled,"height requires explicit AR link");
-            pane.SetLinks(new[]{new MeasurementLinkChoice{Id="AR1",Caption="Корпус АР · экз. 1",IsArchitecture=true,Worksets=new[]{"Чистый пол","Плита"}},new MeasurementLinkChoice{Id="KR1",Caption="Корпус КР · экз. 2",IsArchitecture=false}});
-            Pump(d);Require(B("Измерить высоту").IsEnabled,"single recognized AR link selected visibly");
-            var combos=Visuals<ComboBox>(pane).ToArray();var link=combos.Single(c=>c.Items.Contains("Выберите связь АР…"));var workset=combos.Single(c=>c.Items.Contains("Все рабочие наборы"));
-            Require(Equals(link.SelectedItem,"Корпус АР · экз. 1")&&workset.Items.Contains("Чистый пол"),"visible source identity and workset options");
-            workset.SelectedItem="Чистый пол";Click(B("Измерить высоту"));Require(request.Mode==2&&request.LinkId=="AR1"&&request.FloorWorkset=="Чистый пол"&&request.SearchMm==4500,"height request uses exact link and floor workset");
+            var free=C("Свободное измерение");var direction=Visuals<ComboBox>(pane).Single(c=>c.Items.Contains("Вертикаль"));
+            Require(free.IsChecked==false&&direction.IsEnabled&&direction.SelectedIndex==0,"orthogonal auto default; free mode off");
+            Click(B("Выбрать две точки"));Require(request!=null&&request.Mode==0&&request.Direction==MeasurementDirection.Auto,"default auto orthogonal request");
+            direction.SelectedItem="Вертикаль";Click(B("Выбрать две точки"));Require(request.Direction==MeasurementDirection.Vertical,"explicit vertical request");
+            direction.SelectedItem="Горизонталь";Click(B("Выбрать две точки"));Require(request.Direction==MeasurementDirection.Horizontal,"explicit horizontal request");
+            free.IsChecked=true;Pump(d);Require(!direction.IsEnabled,"free checkbox disables orthogonal direction");
+            Click(B("Выбрать две точки"));Require(request.Direction==MeasurementDirection.Spatial,"free spatial mode is opt-in");
+            free.IsChecked=false;Pump(d);Require(direction.IsEnabled,"orthogonal selection restored when unchecked");
+            modes.Select(1);Pump(d);Click(B("Параллельный размер Revit"));Require(request.Mode==1,"native dimension dispatch requested");
+            Require(Visuals<TextBlock>(pane).Any(t=>t.Text.Contains("Размер сохраняется в модели")),"native dimension clearly permanent");
+            modes.Select(2);Pump(d);Require(!B("Измерить высоту").IsEnabled,"height disabled without loaded role or manual link");
+            pane.SetLinks(new[]{new MeasurementLinkChoice{Id="AR1",Caption="Корпус АР · экз. 1",IsArchitecture=true,Worksets=new[]{"Чистый пол","Плита"}},new MeasurementLinkChoice{Id="AR2",Caption="Корпус AR · экз. 3",IsArchitecture=true,Worksets=new[]{"Другой пол","Плита"}},new MeasurementLinkChoice{Id="KR1",Caption="Корпус КР · экз. 2",IsStructural=true,Worksets=new[]{"Конструкции"}}});
+            Pump(d);Require(B("Измерить высоту").IsEnabled,"multiple recognized AR links automatic");
+            var combos=Visuals<ComboBox>(pane).ToArray();var link=combos.Single(c=>c.Items.Contains("Авто: все связи АР"));var workset=combos.Single(c=>c.Items.Contains("Все рабочие наборы"));
+            Require(Equals(link.SelectedItem,"Авто: все связи АР")&&workset.Items.Contains("Чистый пол")&&workset.Items.Contains("Другой пол")&&!workset.Items.Contains("Конструкции"),"default auto and union of AR worksets only");
+            Click(B("Измерить высоту"));Require(request.Mode==2&&request.LinkId==null&&!request.Structural&&request.FloorWorkset==""&&request.IncludeInsulation,"automatic AR all-worksets with insulation default");
+            workset.SelectedItem="Чистый пол";Click(B("Измерить высоту"));Require(request.LinkId==null&&request.FloorWorkset=="Чистый пол"&&request.SearchMm==4500,"auto exact named workset");
+            link.SelectedItem="Корпус АР · экз. 1";workset.SelectedItem="Чистый пол";Click(B("Измерить высоту"));Require(request.LinkId=="AR1"&&request.FloorWorkset=="Чистый пол","manual override with exact link and workset");
+            var kr=C("КР —");kr.IsChecked=true;Pump(d);Require(Equals(link.SelectedItem,"Авто: все связи КР")&&workset.Items.Contains("Конструкции")&&!workset.Items.Contains("Чистый пол")&&workset.SelectedIndex==0,"KR toggle resets stale manual selection/workset");
+            Click(B("Измерить высоту"));Require(request.Structural&&request.LinkId==null,"auto KR request");
+            kr.IsChecked=false;Pump(d);Require(Equals(link.SelectedItem,"Авто: все связи АР"),"return to default role");
             var search=Visuals<TextBox>(pane).Single(t=>t.Text=="4500");search.Text="0";Pump(d);Require(!B("Измерить высоту").IsEnabled,"invalid search depth blocks measurement");
             search.Text="3000";pane.SetBusy(true);Pump(d);Require(!B("Измерить высоту").IsEnabled&&!B("Очистить").IsEnabled&&!modes.IsEnabled,"busy disables actions");
             pane.SetBusy(false);Click(B("Очистить"));Click(B("Обновить связи"));Require(cleared==1&&refresh==1,"clear and refresh actions distinct");
-            pane.SetLinks(new[]{new MeasurementLinkChoice{Id="AR2",Caption="АР 2",IsArchitecture=true},new MeasurementLinkChoice{Id="AR3",Caption="АР 3",IsArchitecture=true}});Pump(d);
-            Require(link.SelectedIndex==0&&!B("Измерить высоту").IsEnabled,"ambiguous AR instances never guessed");
+            pane.SetLinks(new[]{new MeasurementLinkChoice{Id="X1",Caption="Неизвестный источник"}});Pump(d);
+            Require(link.SelectedIndex==0&&!B("Измерить высоту").IsEnabled,"unrecognized linked model never guessed");
+            link.SelectedItem="Неизвестный источник";Pump(d);Require(B("Измерить высоту").IsEnabled,"manual override possible if name unrecognized");
+            Click(B("Измерить высоту"));Require(request.LinkId=="X1","explicit override exact ID");
+            pane.SetLinks(new[]{new MeasurementLinkChoice{Id="AR3",Caption="АР 3",IsArchitecture=true}});Pump(d);
+            Require(link.SelectedIndex==0&&B("Измерить высоту").IsEnabled,"removed manual instance returns to automatic");
             pane.Result("Высота от пола АР: 1234.5 мм","Пол ID 15. Источник АР; проба по реальному телу, длинная строка для проверки переноса при узком окне.");
             d.Width=370;d.Height=430;Pump(d);
             var report=Visuals<TextBlock>(pane).First(x=>x.Text.StartsWith("Высота от пола АР: 1234.5"));
@@ -44,7 +62,7 @@ internal static partial class Program
                 Require(icon!=null&&icon.IsFrozen&&icon.PixelWidth==size&&icon.PixelHeight==size,"measurement icon dimensions and frozen cache");
                 byte[] pixels=new byte[size*size*4];icon.CopyPixels(pixels,size*4,0);Require(pixels.Where((_,i)=>i%4==3).Count(x=>x>16)>=size,"measurement icon is visible");
             }
-            Console.WriteLine("PASS "+Theme(dark)+" — measurement WPF modes, explicit AR link/workset, busy/validation, narrow scroll, native ribbon icon");
+            Console.WriteLine("PASS "+Theme(dark)+" — measurement WPF modes, orthogonal/free, native dimensions, automatic AR/KR and override, busy/validation, narrow scroll, native ribbon icon");
         }
         finally{d.Close();}
     }

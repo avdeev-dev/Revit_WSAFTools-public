@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Windows;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
@@ -29,7 +28,8 @@ namespace VKiPT.Utilities
 
     // Modeless session follows the existing WFAS ExternalEvent ownership pattern.
     // One session per Revit process, including across hot Core versions. No
-    // transactions, sketch planes, model lines, selection or visibility changes.
+    // transactions, sketch planes or model-line creation. Only the explicit
+    // native dimensions mode posts a standard Revit annotation command.
     internal sealed class MeasurementSession
     {
         internal const string ActivateSlot="VKiPT.Measure3D.Activate",StopSlot="VKiPT.Measure3D.Stop";
@@ -57,7 +57,7 @@ namespace VKiPT.Utilities
         MeasurementSession(UIApplication app,View3D view)
         {
             this.app=app;document=view.Document;viewId=view.Id;
-            window=new FluentDialog(app.MainWindowHandle,"Измерения 3D — "+VersionInfo.Full,530,600,370,430);
+            window=new FluentDialog(app.MainWindowHandle,"Измерения 3D · "+VersionInfo.Version,530,620,370,430);
             graphics=new MeasurementGraphics();
             panel=new MeasurementPanel(window,Measure,()=>Request(ui=>ClearMeasurement(ui,"Измерения очищены."),false),()=>Request(ui=>TryRefreshLinks(),false),()=>window.Close());
             window.SetBody(panel);bridge=TasksBridge.Create();activate=()=>{
@@ -132,8 +132,8 @@ namespace VKiPT.Utilities
                     ws=new FilteredWorksetCollector(linked).OfKind(WorksetKind.UserWorkset).ToWorksets().Select(x=>x.Name).OrderBy(x=>x,StringComparer.CurrentCultureIgnoreCase).ToArray();
                     if(ws.Length>1500)throw new InvalidOperationException("Слишком много рабочих наборов в связи "+instance.Name+".");
                 }
-                bool architecture=Regex.IsMatch(instance.Name??"",@"(?<![\p{L}\p{N}])(?:АР|AR)(?![\p{L}\p{N}])",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
-                list.Add(new MeasurementLinkChoice{Id=instance.UniqueId,Caption=$"{instance.Name} · экз. {instance.Id.Value}",Worksets=ws,IsArchitecture=architecture});
+                list.Add(new MeasurementLinkChoice{Id=instance.UniqueId,Caption=$"{instance.Name} · экз. {instance.Id.Value}",Worksets=ws,
+                    IsArchitecture=MeasurementFloor.IsCandidateLink(instance,false),IsStructural=MeasurementFloor.IsCandidateLink(instance,true)});
             }
             panel.SetLinks(list.OrderBy(x=>x.Caption,StringComparer.CurrentCultureIgnoreCase).ToArray());
         }
@@ -174,6 +174,14 @@ namespace VKiPT.Utilities
         }
         internal void Measure(MeasurementOptions options)=>Request(ui=>{
             var view=RequireView(ui);var selection=ui.ActiveUIDocument.Selection;
+            if(options.Mode==1)
+            {
+                // In the API context, queue the native command only after its
+                // preconditions are confirmed. Revit owns selection/placement.
+                MeasurementNativeDimension.Post(ui,view);
+                try{ClearGraphics(ui);}catch(Exception ex){CrashLog.Write(ex,"измерения 3D: очистка перед размером");}
+                window.Close();return;
+            }
             MeasurementReadout result;bool numeric=true;
             if(options.Mode==0)
             {
@@ -182,25 +190,25 @@ namespace VKiPT.Utilities
                 XYZ a=PickPoint(selection,"Измерения 3D: укажите первую точку на поверхности (Esc — отмена)");
                 RequireView(ui);
                 XYZ b=PickPoint(selection,"Измерения 3D: укажите вторую точку на поверхности (Esc — отмена)");
-                RequireView(ui);result=MeasurementElement.Between(a,b,options.Components);
+                RequireView(ui);result=MeasurementElement.Between(a,b,options.Direction);
             }
             else
             {
                 var picked=selection.PickObject(options.PickLinked?ObjectType.LinkedElement:ObjectType.PointOnElement,
-                    options.Mode==2?"Укажите место замера на поверхности выбранного элемента (Esc — отмена)":"Выберите элемент для измерения размеров (Esc — отмена)");
-                RequireView(ui);var resolved=Resolve(picked,options.Mode==2);
-                if(options.Mode==1)result=MeasurementElement.Dimensions(resolved.element,resolved.transform,options.IncludeInsulation);
-                else
+                    "Укажите место замера на поверхности выбранного элемента (Esc — отмена)");
+                RequireView(ui);var resolved=Resolve(picked,true);
+                RevitLinkInstance link=null;
+                if(!string.IsNullOrEmpty(options.LinkId))
                 {
-                    var link=document.GetElement(options.LinkId) as RevitLinkInstance;
-                    if(link==null||!link.IsValidObject||link.GetLinkDocument()==null)throw new InvalidOperationException("Выбранный экземпляр связи АР недоступен. Обновите связи.");
-                    var h=MeasurementFloor.Calculate(document,view,resolved.element,resolved.transform,resolved.point,link,options.FloorWorkset,options.IncludeInsulation,options.Whole,options.SearchMm);
-                    result=new MeasurementReadout{Title=h.Summary,Detail=h.Detail};numeric=h.Success;
-                    if(h.Success&&h.Lower!=null&&h.Floor!=null)
-                    {
-                        var delta=h.Lower.Z-h.Floor.Z;
-                        result.Lines.Add(new MeasurementGraphicLine{A=h.Floor,B=h.Lower,Label=MeasurementElement.Mm(Math.Abs(delta)<=U.Mm(.1)?0:delta),Color=2});
-                    }
+                    link=document.GetElement(options.LinkId) as RevitLinkInstance;
+                    if(link==null||!link.IsValidObject||link.GetLinkDocument()==null)throw new InvalidOperationException("Выбранный экземпляр связи недоступен. Обновите связи.");
+                }
+                var h=MeasurementFloor.Calculate(document,view,resolved.element,resolved.transform,resolved.point,link,options.FloorWorkset,options.IncludeInsulation,options.Whole,options.SearchMm,options.Structural);
+                result=new MeasurementReadout{Title=h.Summary,Detail=h.Detail};numeric=h.Success;
+                if(h.Success&&h.Lower!=null&&h.Floor!=null)
+                {
+                    var delta=h.Lower.Z-h.Floor.Z;
+                    result.Lines.Add(new MeasurementGraphicLine{A=h.Floor,B=h.Lower,Label=MeasurementElement.Mm(Math.Abs(delta)<=U.Mm(.1)?0:delta),Color=2});
                 }
             }
             RequireView(ui);invalidated=false;

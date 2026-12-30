@@ -5,7 +5,7 @@ using static VKiPT.Utilities.MeasurementProbeStatus;
 int passed = 0;
 void Test(string name, bool ok) { if (!ok) throw new Exception(name); Console.WriteLine("PASS " + name); passed++; }
 MeasurementVerticalInterval I(double a, double b) => new(a, b);
-MeasurementFloorSegment F(long id, double a, double b, bool lvl = true) => new(id, I(a,b),lvl);
+MeasurementFloorSegment F(long id, double a, double b, bool lvl = true, long link = 0) => new(id, I(a,b),lvl,link);
 MeasurementProbeDecision R(MeasurementVerticalInterval[] element, MeasurementFloorSegment[] floors,
     bool lvl=true,double depth=6,double tolerance=.0001,bool uncertain=false)
     => MeasurementFloorPolicy.Resolve(element, floors, lvl, depth, tolerance, uncertain);
@@ -53,6 +53,39 @@ Test("lower than permitted level offset becomes unconfirmed",!MeasurementFloorPo
 Test("far above level outside search band becomes unconfirmed",!MeasurementFloorPolicy.RequireLevel(3,9.3,.2,6));
 Test("missing level explicitly unconfirmed",!MeasurementFloorPolicy.RequireLevel(null,9,.2,6));
 Test("nonfinite level explicitly unconfirmed",!MeasurementFloorPolicy.RequireLevel(double.NaN,9,.2,6));
+// Different linked documents can share identical floor ElementIds. Preserve
+// the link INSTANCE identity and prefer the highest confirmed surface, not
+// the file name or the first loaded instance.
+d = R(e,new[]{F(42,1,3,link:9), F(42,7,8,link:2)});
+Test("same local floor ID in separate instances picks highest actual surface", d.Status==Confirmed&&d.LinkId==2&&d.FloorId==42&&Near(d.Floor,8));
+d = R(e,new[]{F(7,7,8,link:9), F(100,7.5,8,link:2)});
+Test("equal top deterministic by link instance before document-local ID", d.Status==Confirmed&&d.LinkId==2&&d.FloorId==100);
+d = R(e,new[]{F(100,7.5,8,link:2), F(7,7,8,link:9)});
+Test("reverse source enumeration gives same deterministic tie", d.Status==Confirmed&&d.LinkId==2&&d.FloorId==100);
+d = R(e,new[]{F(42,9.5,10.5,false,9),F(42,7,8,true,2)});
+Test("penetration in another matching link defeats positive height",d.Status==Penetration&&d.LinkId==9&&d.FloorId==42);
+var pipe = new[] { I(2500,2600) };
+var insulated = new[] { I(2500,2600), I(2470,2500) };
+var slab = F(99,-200,0,link:5);
+var finish = F(100,75,100,link:3);
+d = R(pipe,new[]{slab,finish}, depth:4500);
+Test("finish and slab below: actual highest finish gives 2400 mm",d.Status==Confirmed&&d.LinkId==3&&d.FloorId==100&&Near(d.Lower-d.Floor,2400));
+d = R(insulated,new[]{slab,finish}, depth:4500);
+Test("finish and insulated pipe underside gives 2370 mm",d.Status==Confirmed&&d.LinkId==3&&Near(d.Lower-d.Floor,2370));
+d = R(pipe,Array.Empty<MeasurementFloorSegment>(), depth:4500);
+Test("finish workset selected but opening leaves no confirmed floor",d.Status==NoFloor);
+d = R(pipe,new[]{slab},depth:4500);
+Test("all worksets under finish opening gives slab 2500 mm and source ID",d.Status==Confirmed&&d.LinkId==5&&d.FloorId==99&&Near(d.Lower-d.Floor,2500));
+bool Match(bool kr, params string[] names) => MeasurementLinkRolePolicy.Matches(kr,names);
+Test("Cyrillic and Latin AR tokens are case-insensitive", Match(false,"Проект_ар_01.rvt")&&Match(false,"project-ar_02.rvt")&&!Match(true,"Project_AR.rvt"));
+Test("Cyrillic and Latin KR tokens are case-insensitive", Match(true,"Проект_кр_01.rvt")&&Match(true,"project-kr_02.rvt")&&!Match(false,"Project_KR.rvt"));
+Test("standard Snowdon sample names match correct discipline", Match(false,"Snowdon Towers Sample Architectural.rvt")&&Match(true,"Snowdon Towers Sample Structural.rvt")&&!Match(true,"Snowdon Towers Sample Architectural.rvt"));
+Test("embedded uppercase discipline code with digits", Match(false,"ProjectAR01.rvt")&&Match(true,"LevelКР2.rvt"));
+Test("long Russian role names", Match(false,"Модель Архитектурная.rvt")&&Match(true,"Конструктивная модель.rvt"));
+Test("avoid arbitrary shared and parking substrings", !Match(false,"Shared Parking.rvt")&&!Match(false,"Паркинг и каркас.rvt"));
+Test("combined AR and KR is ambiguous; manual choice required", !Match(true,"Model_AR_KR.rvt")&&!Match(false,"Model_AR_KR.rvt")&&!Match(false,"Model_AR.rvt","Model_KR"));
+Test("role detection can use type or document title", Match(false,"Alias","Project_AR.rvt")&&Match(true,"Alias","Project_KR.rvt"));
+Test("no role for blank names", !Match(false,null,"")&&!Match(true,Array.Empty<string>()));
 // Randomized comparison with independent brute oracle on non-overlapping floors.
 var random = new Random(93251);
 for (int i=0;i<200;i++)

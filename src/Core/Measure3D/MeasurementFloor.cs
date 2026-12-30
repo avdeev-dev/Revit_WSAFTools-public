@@ -13,6 +13,7 @@ namespace VKiPT.Utilities
         internal XYZ Lower, Floor;
         internal string Summary = "", Detail = "";
         internal int Probes, Confirmed, Missing;
+        internal long LinkId, FloorId;
     }
 
     // Read-only, synchronous Revit API work. All solids / elements / transforms
@@ -21,7 +22,7 @@ namespace VKiPT.Utilities
     internal static class MeasurementFloor
     {
         const int MaxProbes = 85, MaxFloorCandidates = 600, MaxGeometryObjects = 16000, MaxIntersections = 16000;
-        const int MaxInsulation = 32;
+        const int MaxInsulation = 32, MaxLinkInstances = 128;
         const double LevelToleranceMm = 600, RayPadMm = 100, ContactToleranceMm = 0.1;
         static double Mm(double n) => UnitUtils.ConvertToInternalUnits(n, UnitTypeId.Millimeters);
         static double ToMm(double n) => UnitUtils.ConvertFromInternalUnits(n, UnitTypeId.Millimeters);
@@ -30,11 +31,16 @@ namespace VKiPT.Utilities
         sealed class Budget
         {
             readonly Stopwatch elapsed = Stopwatch.StartNew();
-            int objects, intersections;
+            int objects, intersections, floorCandidates;
             internal void Check()
             {
                 if (elapsed.ElapsedMilliseconds > 4500)
                     throw new InvalidOperationException("Превышено время измерения геометрии; уменьшите глубину поиска или выделите один элемент.");
+            }
+            internal void FloorCandidate()
+            {
+                Check(); if (++floorCandidates > MaxFloorCandidates)
+                    throw new InvalidOperationException("Слишком много перекрытий рядом во всех связях; уточните связь или уменьшите глубину поиска.");
             }
             internal void Geometry()
             {
@@ -54,6 +60,8 @@ namespace VKiPT.Utilities
             internal List<Solid> Solids;
             internal bool GeometryRead, GeometryComplete;
             internal double? Level;
+            internal long LinkId;
+            internal string WorksetName = "";
         }
         sealed class Probe
         {
@@ -62,24 +70,55 @@ namespace VKiPT.Utilities
             internal bool LevelRequired;
         }
 
+        // Used by both the UI and the calculation to avoid divergent name rules.
+        internal static bool IsCandidateLink(RevitLinkInstance link, bool structural)
+        {
+            if (link == null || !link.IsValidObject) return false;
+            var linked = link.GetLinkDocument();
+            if (linked == null) return false;
+            var typeName = link.Document.GetElement(link.GetTypeId())?.Name;
+            return MeasurementLinkRolePolicy.Matches(structural, link.Name, linked.Title, typeName);
+        }
+
+        static List<RevitLinkInstance> FindSources(Document host, RevitLinkInstance explicitLink, bool structural, Budget budget)
+        {
+            if (explicitLink != null)
+            {
+                if (!explicitLink.IsValidObject || !explicitLink.Document.Equals(host) || explicitLink.GetLinkDocument() == null)
+                    throw new InvalidOperationException("Выбранная связь выгружена или недоступна.");
+                return new List<RevitLinkInstance> { explicitLink };
+            }
+            var sources = new List<RevitLinkInstance>();
+            using (var collector = new FilteredElementCollector(host).OfClass(typeof(RevitLinkInstance)))
+            {
+                int visited = 0;
+                foreach (var link in collector.Cast<RevitLinkInstance>())
+                {
+                    budget.Check();
+                    if (++visited > MaxLinkInstances)
+                        throw new InvalidOperationException("Более 128 экземпляров связей; выберите нужную связь вручную.");
+                    if (IsCandidateLink(link, structural)) sources.Add(link);
+                }
+            }
+            return sources.OrderBy(x => x.Id.Value).ToList();
+        }
+
         internal static MeasurementFloorResult Calculate(Document host, View3D view, Element element,
             Transform elementToHost, XYZ pickedHost, RevitLinkInstance floorLink, string floorWorkset,
-            bool includeInsulation, bool whole, double maxSearchMm)
+            bool includeInsulation, bool whole, double maxSearchMm, bool structural = false)
         {
             try
             {
                 if (host == null || view == null || view.IsTemplate || !view.Document.Equals(host)) return Fail("Откройте 3D-вид исходной модели.");
                 if (element == null || elementToHost == null || !Finite(pickedHost)) return Fail("Не удалось определить элемент и координаты щелчка.");
-                if (!MeasurementFloorPolicy.Finite(maxSearchMm) || maxSearchMm <= 0 || maxSearchMm > 50000)
-                    return Fail("Глубина поиска должна быть больше 0 и не больше 50000 мм.");
-                if (floorLink == null || !floorLink.IsValidObject || !floorLink.Document.Equals(host)) return Fail("Выберите загруженный экземпляр связи АР.");
-                var arch = floorLink.GetLinkDocument();
-                if (arch == null) return Fail("Связь АР выгружена или недоступна.");
-                var floorTransform = floorLink.GetTotalTransform();
-                if (floorTransform == null) return Fail("Не удалось получить координаты выбранной связи АР.");
+                if (!MeasurementFloorPolicy.Finite(maxSearchMm) || maxSearchMm < 100 || maxSearchMm > 30000)
+                    return Fail("Глубина поиска должна быть от 100 до 30000 мм.");
+                string discipline = structural ? "КР" : "АР";
                 floorWorkset = floorWorkset ?? "";
-                if (floorWorkset.Length != 0 && !arch.IsWorkshared) return Fail("Выбранный рабочий набор отсутствует в модели АР без рабочих наборов.");
                 var budget = new Budget();
+                var sources = FindSources(host, floorLink, structural, budget);
+                if (sources.Count == 0)
+                    return Fail("Не найдено загруженных связей " + discipline + " по наименованию. Выберите связь вручную.");
                 var owner = ResolveOwner(element);
                 if (owner == null || !owner.IsValidObject) return Fail("Не обнаружен элемент-хозяин изоляции.");
                 var parts = new List<Body> { CreateBody(owner, elementToHost) };
@@ -109,7 +148,22 @@ namespace VKiPT.Utilities
                 if (points.Count == 0) return Fail("Не найдены точки для геометрического замера.");
 
                 double depth = Mm(maxSearchMm), levelTol = Mm(LevelToleranceMm), tol = Mm(ContactToleranceMm);
-                var candidates = FindFloors(arch, floorTransform, floorWorkset, points, bounds, depth, budget);
+                var candidates = new List<Body>();
+                int participating = 0;
+                foreach (var source in sources)
+                {
+                    budget.Check();
+                    var linked = source.GetLinkDocument();
+                    if (linked == null) return Fail("Связь " + source.Name + " стала недоступна; повторите замер.");
+                    if (floorWorkset.Length != 0 && !linked.IsWorkshared) continue;
+                    var floorTransform = source.GetTotalTransform();
+                    if (floorTransform == null) return Fail("Не удалось получить координаты связи " + source.Name + ".");
+                    participating++;
+                    candidates.AddRange(FindFloors(linked, floorTransform, source.Id.Value, floorWorkset, points, bounds, depth, budget));
+                }
+                if (participating == 0)
+                    return Fail("Выбранный рабочий набор отсутствует в доступных моделях " + discipline + " без рабочих наборов.");
+
                 var level = HostLevel(owner, elementToHost);
                 var probes = new List<Probe>();
                 foreach (var point in points)
@@ -143,13 +197,13 @@ namespace VKiPT.Utilities
                         bool sameLevel = level.HasValue && floor.Level.HasValue && Math.Abs(level.Value - floor.Level.Value) <= levelTol;
                         if (requireLevel && !sameLevel && floor.Bounds.MaxZ < lower - tol) continue;
                         if (!ReadGeometry(floor, budget) || !Ray(floor, point, budget, out var intervals)) { uncertain = true; break; }
-                        floorIntervals.AddRange(intervals.Select(seg => new MeasurementFloorSegment(floor.Element.Id.Value, seg, sameLevel)));
+                        floorIntervals.AddRange(intervals.Select(seg => new MeasurementFloorSegment(floor.Element.Id.Value, seg, sameLevel, floor.LinkId)));
                     }
                     probes.Add(new Probe { Point = point, LevelRequired = requireLevel,
                         Decision = MeasurementFloorPolicy.Resolve(elementIntervals, floorIntervals, requireLevel, depth, tol, uncertain) });
                 }
                 return Finish(probes, whole, sampleDescription, insulationCount, includeInsulation,
-                    floorLink, floorWorkset, maxSearchMm, level.HasValue);
+                    sources, floorLink != null, floorWorkset, maxSearchMm, level.HasValue, structural, candidates);
             }
             catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
             catch (OperationCanceledException) { throw; }
@@ -327,7 +381,7 @@ namespace VKiPT.Utilities
             return result;
         }
 
-        static List<Body> FindFloors(Document arch, Transform toHost, string workset, List<XYZ> points, Box elementBounds,
+        static List<Body> FindFloors(Document arch, Transform toHost, long linkId, string workset, List<XYZ> points, Box elementBounds,
             double depth, Budget budget)
         {
             // Local broad phase: inverse-transform all eight corners of the
@@ -345,19 +399,19 @@ namespace VKiPT.Utilities
             using (var collector = new FilteredElementCollector(arch).OfCategory(BuiltInCategory.OST_Floors).WhereElementIsNotElementType().WherePasses(filter))
             {
                 var found = new List<Body>();
-                int visited = 0;
                 foreach (var e in collector)
                 {
-                    budget.Check();
-                    if (++visited > MaxFloorCandidates) throw new InvalidOperationException("Слишком много перекрытий АР рядом; уменьшите глубину поиска.");
+                    budget.FloorCandidate();
+                    string worksetName = arch.IsWorkshared ? arch.GetWorksetTable().GetWorkset(e.WorksetId)?.Name : "";
                     if (workset.Length > 0)
                     {
-                        var ws = arch.GetWorksetTable().GetWorkset(e.WorksetId);
-                        if (ws == null) throw new InvalidOperationException("Рабочий набор перекрытия не подтверждён.");
-                        if (!string.Equals(ws.Name, workset, StringComparison.Ordinal)) continue;
+                        if (worksetName == null) throw new InvalidOperationException("Рабочий набор перекрытия не подтверждён.");
+                        if (!string.Equals(worksetName, workset, StringComparison.Ordinal)) continue;
                     }
                     var item = CreateBody(e, toHost);
                     item.Level = HostLevel(e, toHost);
+                    item.LinkId = linkId;
+                    item.WorksetName = worksetName ?? "";
                     found.Add(item);
                 }
                 return found;
@@ -365,38 +419,49 @@ namespace VKiPT.Utilities
         }
 
         static MeasurementFloorResult Finish(List<Probe> probes, bool whole, string description, int insulationCount,
-            bool includeInsulation, RevitLinkInstance floorLink, string workset, double depthMm, bool levelExists)
+            bool includeInsulation, List<RevitLinkInstance> sources, bool manual, string workset, double depthMm, bool levelExists,
+            bool structural, List<Body> candidates)
         {
             var confirmed = probes.Where(x => x.Decision.Status == MeasurementProbeStatus.Confirmed || x.Decision.Status == MeasurementProbeStatus.Contact)
-                .OrderBy(x => x.Decision.Lower - x.Decision.Floor).ToList();
+                .OrderBy(x => x.Decision.Lower - x.Decision.Floor).ThenBy(x => x.Decision.LinkId).ThenBy(x => x.Decision.FloorId).ToList();
             int penetration = probes.Count(x => x.Decision.Status == MeasurementProbeStatus.Penetration);
             int missing = probes.Count(x => x.Decision.Status == MeasurementProbeStatus.NoFloor || x.Decision.Status == MeasurementProbeStatus.Uncertain);
             int empty = probes.Count(x => x.Decision.Status == MeasurementProbeStatus.NoElement);
             int withoutLevel = confirmed.Count(x => !x.LevelRequired);
-            string detail = description + ". АР: " + floorLink.Name + ", экземпляр " + floorLink.Id.Value +
+            string discipline = structural ? "КР" : "АР";
+            string surface = structural ? "плиты КР" : "пола АР";
+            string detail = description + ". " + discipline + ": " +
+                (manual ? sources[0].Name + ", экземпляр " + sources[0].Id.Value : "авто, загруженных подходящих экземпляров: " + sources.Count) +
                 (workset.Length == 0 ? ", все рабочие наборы" : ", набор «" + workset + "»") + ". Поиск вниз: " + depthMm.ToString("0") + " мм." +
                 (includeInsulation ? " Учтено объектов изоляции: " + insulationCount + "." : " Без изоляции.");
+            if (!structural && workset.Length == 0) detail += " Верх фактической поверхности перекрытия; чистый пол отдельно не подтверждён.";
             if (whole) detail += " Проб: " + probes.Count + ", подтверждено: " + confirmed.Count + ", без пола/достоверной геометрии: " + missing + ", вне тела: " + empty + ".";
-            if (penetration > 0) return Fail("Вертикальная проба пересекает и элемент, и пол АР" + (whole ? " (проб: " + penetration + ")" : "") + ".", detail + " Положительный просвет не подтверждён.", probes.Count, confirmed.Count, missing);
+            if (penetration > 0) return Fail("Вертикальная проба пересекает элемент и перекрытие " + discipline + (whole ? " (проб: " + penetration + ")" : "") + ".", detail + " Положительный просвет не подтверждён.", probes.Count, confirmed.Count, missing);
             if (confirmed.Count == 0)
             {
                 string reason = probes.All(p => p.Decision.Status == MeasurementProbeStatus.NoElement) ? "Вертикаль не пересекает объёмное тело элемента; выберите другую точку." :
                     probes.Any(p => p.Decision.Status == MeasurementProbeStatus.Uncertain) ? "Полная геометрия не подтверждена; число не выдано." :
-                    probes.Any(p => p.LevelRequired) ? "Под элементом не найден верх пола АР соответствующего уровня в заданной глубине (возможное отверстие)." :
-                    "Под элементом в заданной глубине не найден верх пола АР.";
+                    probes.Any(p => p.LevelRequired) ? "Под элементом не найден верх " + surface + " соответствующего уровня в заданной глубине (возможное отверстие)." :
+                    "Под элементом в заданной глубине не найден верх " + surface + ".";
                 return Fail(reason, detail, probes.Count, 0, missing);
             }
             var best = confirmed[0];
             double height = best.Decision.Status == MeasurementProbeStatus.Contact ? 0 : ToMm(best.Decision.Lower - best.Decision.Floor);
             bool partial = whole && (missing > 0 || (description.StartsWith("Выборка вдоль оси", StringComparison.Ordinal) && empty > 0));
-            string title = (whole ? (partial ? "Частичный минимум подтверждённых проб: " : "Минимум выборки: ") : "Высота от пола АР: ") + height.ToString("0.0", CultureInfo.GetCultureInfo("ru-RU")) + " мм";
-            detail += " Пол ID " + best.Decision.FloorId + ".";
+            string title = (whole ? (partial ? "Частичный минимум подтверждённых проб: " : "Минимум выборки: ") : "Высота от " + surface + ": ") + height.ToString("0.0", CultureInfo.GetCultureInfo("ru-RU")) + " мм";
+            // ElementId is document-local; never identify a result by floor ID alone.
+            var source = sources.Single(x => x.Id.Value == best.Decision.LinkId);
+            var body = candidates.Single(x => x.LinkId == best.Decision.LinkId && x.Element.Id.Value == best.Decision.FloorId);
+            detail += " Источник: " + source.Name + ", экземпляр " + source.Id.Value +
+                ", перекрытие ID " + best.Decision.FloorId + (body.WorksetName.Length == 0 ? "." : ", рабочий набор «" + body.WorksetName + "».");
+            if (whole && confirmed.Select(x => x.Decision.LinkId).Distinct().Count() > 1)
+                detail += " Подтверждённые пробы относятся к нескольким экземплярам; указан источник минимального значения.";
             if (withoutLevel > 0) detail += levelExists ? " Часть замеров вне диапазона исходного уровня: ближайший пол ниже без подтверждения уровня." : " Уровень элемента не подтверждён: ближайший пол ниже в заданной глубине.";
-            if (best.Decision.Status == MeasurementProbeStatus.Contact) detail += " Контакт с полом (допуск 0,1 мм).";
+            if (best.Decision.Status == MeasurementProbeStatus.Contact) detail += " Контакт с перекрытием (допуск 0,1 мм).";
             if (partial) detail += " Не все требуемые вертикали подтверждены; общий минимум не установлен.";
             return new MeasurementFloorResult { Success = true, Lower = new XYZ(best.Point.X, best.Point.Y, best.Decision.Lower),
                 Floor = new XYZ(best.Point.X, best.Point.Y, best.Decision.Floor), Summary = title, Detail = detail,
-                Probes = probes.Count, Confirmed = confirmed.Count, Missing = missing };
+                Probes = probes.Count, Confirmed = confirmed.Count, Missing = missing, LinkId = best.Decision.LinkId, FloorId = best.Decision.FloorId };
         }
         static MeasurementFloorResult Fail(string summary, string detail = "", int probes = 0, int confirmed = 0, int missing = 0)
             => new MeasurementFloorResult { Summary = summary, Detail = detail, Probes = probes, Confirmed = confirmed, Missing = missing };
